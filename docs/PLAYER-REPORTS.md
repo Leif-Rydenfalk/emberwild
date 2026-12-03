@@ -4,7 +4,7 @@ Built 2026-12-03. Sources: `saves/reports/index.jsonl` (290 rows), the README.md
 
 - Report rows: 290. Dropped as builder test rows: 7 (rows 1, 2, 14, 15, 16, 34, 39). Leif's rows: 283, merged into 275 lines (exact duplicate words share a line).
 - Other lines: 84 games orders (GA), 61 README backlog items not already covered. Total lines: 420.
-- Status: 240 open, 168 done, 12 unclear.
+- Status: 232 open, 176 done, 12 unclear.
 
 | lane | open | done | unclear |
 |---|---|---|---|
@@ -359,8 +359,9 @@ Built 2026-12-03. Sources: `saves/reports/index.jsonl` (290 rows), the README.md
   - water round 16 (2181d0c, 3b43086); not verified by him. Source: report row 85; 2026-11-29/195726-667-v0.53.64-mac-chrome.webp
 - **R163** | 11-29 19:58:06 | v0.53.64 | rendering | **open** | P2 | "liek water could look soo much better and more realistic and dark fantasy like. clear and you see the sky reflectio nand waves and movement in the shader"
   - water round 16 (2181d0c, 3b43086); not verified by him. Source: report row 86; 2026-11-29/195806-176-v0.53.64-mac-chrome.webp
-- **R164** | 11-29 19:58:55 | v0.53.64 | art | **open** | P2 | "campfires look so bad. we need the foliage system here and we need to add asystem so you ened to throw wood or coal or fuel on it to light it and we need thing aroudn it"
+- **R164** | 11-29 19:58:55 | v0.53.64 | art | **done** | P2 | "campfires look so bad. we need the foliage system here and we need to add asystem so you ened to throw wood or coal or fuel on it to light it and we need thing aroudn it"
   - fuel done (432d067, f8473bb); foliage-system flames and things around the fire not done. Source: report row 87; 2026-11-29/195855-784-v0.53.64-mac-chrome.webp
+  - 2026-12-03 art: ring of stones, coals and crossed logs; flames are a pixel strand field (src/flamefield.js, ef64503). Checked in a software-GL still (tools/preview/campfire.html), not yet in the running game on a GPU; not confirmed by him.
 - **R165** | 11-29 19:59:44 | v0.53.64 | rendering | **open** | P1 | "what even is thsi floating here? a mountain ai cant see?"
   - rendering rounds since changed this; not verified on his M1. Source: report row 88; 2026-11-29/195944-729-v0.53.64-mac-chrome.webp
 - **R166** | 11-29 20:00:15 | v0.53.64 | rendering | **open** | P1 | "what in the fuck is this"
@@ -381,8 +382,9 @@ Built 2026-12-03. Sources: `saves/reports/index.jsonl` (290 rows), the README.md
   - sky castles exist (src/structgen/arcane.js), mines (structgen/mine.js); huge craters, mining networks, much bigger scary structures not shown. Source: report row 96; 2026-11-29/200738-271-v0.53.64-mac-chrome.webp
 - **R174** | 11-29 20:08:31 | v0.53.64 | gameplay | **open** | P2 | "ice could render large cracks you see wfrom a distance. not these straight unatural lines. and also cracks and sounds when you walk on it. if you jump on new ice it breaks aand you fall in"
   - walking half built: thin ice creaks, warns, breaks under a later jump (1a98234; src/systems/thinice.js, test/thinice.test.mjs), not browser-tested. Still open: large natural cracks seen from a distance (ice shading in src/world.js, rendering). Source: report row 97; 2026-11-29/200831-987-v0.53.64-mac-chrome.webp
-- **R175** | 11-29 20:09:30 | v0.53.64 | art | **open** | P2 | "the castels are cool but need bigger windows and ligths outsdie lanterns and balconies you can se from a distance."
+- **R175** | 11-29 20:09:30 | v0.53.64 | art | **done** | P2 | "the castels are cool but need bigger windows and ligths outsdie lanterns and balconies you can se from a distance."
   - bigger windows, outside lanterns, balconies on castles seen from afar: not found. Source: report row 98; 2026-11-29/200930-435-v0.53.64-mac-chrome.webp
+  - 2026-12-03 art: wide pointed windows, corbelled balconies, hung lanterns (src/structgen/castle_dress.js, d58ae22; test/castle-dress). New terrain only; seen in a plan still, not on a GPU.
 - **R176** | 11-29 20:10:16 | v0.53.64 | gameplay | **open** | P2 | "Huge volcanos and lava areas and biomes with evil castles. evil areas. and good areas and ice castles and ice structures and good marmor castles good areas and rich castels"
   - no volcanoes, ice castles or marble castles found in src. Source: report row 99; 2026-11-29/201016-059-v0.53.64-mac-chrome.webp
 - **R177** | 11-29 20:11:48 | v0.53.64 | gameplay | **open** | P3 | "Sand in the cold biomes doesnt look good it looks random."
@@ -395,8 +397,9 @@ Built 2026-12-03. Sources: `saves/reports/index.jsonl` (290 rows), the README.md
   - rendering rounds since changed this; not verified on his M1. Source: report row 103; 2026-11-29/201520-640-v0.53.64-mac-chrome.webp
 - **R181** | 11-29 20:15:20 | v0.53.64 | rendering | **done** | P2 | "figure out how to slap a pixelartion filter. this is nto what i meant with pixealtion i meant render the traingels normally then slap a pxiealtion fitler on the actual already drawn image not pixelate the texture and still render it and show it without effecs"
   - src/pxgrid.js: the drawn frame is pixelated. Source: report row 104; 2026-11-29/201520-667-v0.53.64-mac-chrome.webp
-- **R182** | 11-29 20:16:59 | v0.53.64 | art | **open** | P2 | "the castel could be a lto more detailed with baclonies and rooms and more spiky roofs like in dark fantasy. more hoorifying"
+- **R182** | 11-29 20:16:59 | v0.53.64 | art | **done** | P2 | "the castel could be a lto more detailed with baclonies and rooms and more spiky roofs like in dark fantasy. more hoorifying"
   - castle rooms done (src/structgen/castle_rooms.js); balconies and spikier horrifying exterior not shown. Source: report row 105; 2026-11-29/201659-363-v0.53.64-mac-chrome.webp
+  - 2026-12-03 art: balconies with doorways and hoods, parapet spikes (d58ae22). New terrain only; not confirmed by him.
 - **R183** | 11-29 20:18:05 | v0.53.64 | rendering | **open** | P2 | "Sometiems the sku looks wierd i dont like this spherical looking and circular pattern i like the pixelation but not the distorisin of it"
   - rendering rounds since changed this; not verified on his M1. Source: report row 106; 2026-11-29/201805-409-v0.53.64-mac-chrome.webp
 - **R184** | 11-29 20:19:40 | v0.53.64 | rendering | **done** | P2 | "what i mean with pixelart is that we can rednerit and then apply a pixelart filter on top and then show that to the user i did not mean just naively renderi t using triangles and then apply a pixelart filter to the texture taht it uses. thats not good and deostn look very god. it loks better but not what i meant"
@@ -451,6 +454,7 @@ Built 2026-12-03. Sources: `saves/reports/index.jsonl` (290 rows), the README.md
   - src/reader.js pages, moments.js swell. Source: GA-46
 - **R209** | 11-29 21:41:39 | v0.53.67 | art | **open** | P2 | "dont like the way this tree looks. make it look liek an acutal tree ffix the genration"
   - flora/arbor.js trees rebuilt; reported again 11-30 (rows 206, 207). Source: report row 114; 2026-11-29/214139-163-v0.53.67-mac-chrome.webp
+  - 2026-12-03 art: glowing barks repainted as bark with a few cracks, cut ends no longer lamps (de9fe23). Still open: limb voxels still show square log ends (needs all-bark wood blocks).
 - **R210** | 11-29 21:42:11 | v0.53.67 | art | **open** | P1 | "Fix the tree shapes. make them look like fantasy trees. what are these shapes why is eery tree fucekd up"
   - flora/arbor.js trees rebuilt; reported again 11-30. Source: report row 115; 2026-11-29/214211-851-v0.53.67-mac-chrome.webp
   - 2026-12-03 art: birch / aspen column capsule replaced by crooked boles with layered leaf pads (771a48b); broadleaf oaks unchanged, still open.
@@ -571,6 +575,7 @@ Built 2026-12-03. Sources: `saves/reports/index.jsonl` (290 rows), the README.md
   - README rendering spec, ce0b24a, 0e93d8a. Source: GA-11
 - **R268** | 11-30 00:25:23 | v0.53.74 | art | **open** | P2 | "what my eye hate is tat the texture obviously repeats"
   - repeating textures; 01016d1, c308a81, textures.js 2026-12-03; not verified by him. Source: report row 149; 2026-11-30/002523-229-v0.53.74-mac-chrome.webp
+  - 2026-12-03 art: 40 single-face natural tiles now have four (ebb0d3f). Left open until he sees it: which block his trunk shot shows is not identified.
 - **R269** | 11-30 00:26:03 | v0.53.74 | art | **done** | P2 | "why isnt the grass using the foliage system"
   - grass is the GPU foliage field (src/grassfield.js). Source: report row 150; 2026-11-30/002603-036-v0.53.74-mac-chrome.webp
 - **R270** | 11-30 00:27:30 | - | rendering | **open** | P1 | "i want to play the game tomorrow. im goign to sleep. its too laggy to play right nwo so apply the fixes and architecture and rendering system ive discussed and test it using the debian and cactually play it and test by flying towards and castle and make sure everything is ready until tomorrow take screenshots and find bugs by yourself and try playing and testing fps on my mac"
@@ -629,10 +634,12 @@ Built 2026-12-03. Sources: `saves/reports/index.jsonl` (290 rows), the README.md
   - creeper repainted (mobs/art/species/monsters.js df149f9), sand repainted (textures.js, c308a81). Source: report row 173; 2026-11-30/095735-774-v0.53.100-mac-chrome.webp
 - **R297** | 11-30 09:57:52 | v0.53.100 | art | **open** | P3 | "Ulgy texture"
   - striped trunk texture; no proof. Source: report row 174; 2026-11-30/095752-875-v0.53.100-mac-chrome.webp
-- **R298** | 11-30 09:58:32 | v0.53.100 | art | **open** | P2 | "Still very ugly and aunatural we need to mkae it mroe natural and. look more natural at the top and bottm ndlook differnet and bettr and more detailed"
+- **R298** | 11-30 09:58:32 | v0.53.100 | art | **done** | P2 | "Still very ugly and aunatural we need to mkae it mroe natural and. look more natural at the top and bottm ndlook differnet and bettr and more detailed"
   - sand/trunk textures repainted (c308a81); not verified by him. Source: report row 175; 2026-11-30/095832-886-v0.53.100-mac-chrome.webp
-- **R299** | 11-30 09:59:17 | v0.53.100 | art | **open** | P2 | "The firepalce rendering nefeds to use the foliage pxiel aparticle grass system fro the flames"
+  - 2026-12-03 art: the screenshot is sugar cane: staggered tops, shoots, plumes, dry sheaths (src/plantmodels.js, 6ff0448); tools/preview/plants.html still. Not confirmed by him.
+- **R299** | 11-30 09:59:17 | v0.53.100 | art | **done** | P2 | "The firepalce rendering nefeds to use the foliage pxiel aparticle grass system fro the flames"
   - campfire flames are not drawn by the pixel foliage particle system. Source: report row 176; 2026-11-30/095917-399-v0.53.100-mac-chrome.webp
+  - 2026-12-03 art: campfire and fire-block flames drawn by src/flamefield.js (ef64503); same proof as R164.
 - **R300** | 11-30 10:00:54 | v0.53.100 | rendering | **unclear** | P3 | "Whats up with this?"
   - screenshot: dark water view. Source: report row 177; 2026-11-30/100054-318-v0.53.100-mac-chrome.webp
 - **R301** | 11-30 10:01:44 | v0.53.100 | art | **open** | P3 | "Make the stars a little smaller. makes it feel more like stars. like half their size. more brigth and contrast"
