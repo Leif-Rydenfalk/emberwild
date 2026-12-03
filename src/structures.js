@@ -1084,8 +1084,9 @@ Object.assign(Structures.prototype, {
     const S = ALL_SPECS[type], g = this.gen, ti = SPEC_TYPES.indexOf(type) + 11;
     if (this.h(gx, 1, gz, ti * 31) > S.p) return null;
     const m = Math.max(S.r + 30, 80);
-    let best = null;
+    let best = null, bestRough = Infinity;
     for (let k = 0; k < 8; k++) {
+      let rough = 0;
       const x = Math.round(gx * S.cell + m + this.h(gx, 2 + k, gz, ti) * (S.cell - 2 * m)), z = Math.round(gz * S.cell + m + this.h(gx, 20 + k, gz, ti) * (S.cell - 2 * m));
       const c = g.col(x, z), bn = g.biomes[c.biome].name;
       if (!biomeOk(type, S.biomes, bn)) continue;
@@ -1105,6 +1106,7 @@ Object.assign(Structures.prototype, {
       else if (S.where === 'fossil') { if (c.h < SEA + 12) continue; }
       else if (S.where === 'landsea') { if (!dry && !((isOcean(bn) || isBeach(bn)) && c.h > SEA - 20)) continue; if (dry && (c.river < 4 || c.road || g._slope(x, z, c.h) > 3)) continue; }
       else if (S.where === 'castle') { const cs = this._castleSite(x, z, c, bn); if (!cs) continue; if (!best || cs.score > best.score) best = Object.assign(cs, { type, kind: type, id: (gx * 7919 + gz * 104729 + ti * 1299709) | 0, gx, gz, r: S.r, living: this.h(gx, 63, gz, ti) < LIVING.castle }); continue; }
+      if (type === 'village') { rough = this.siteRough(x, z, c.h); if (rough >= bestRough) continue; }   // the flattest of the cell's spots, never a ravine
       const s = { type, kind: type, x, z, y: c.h, r: S.r, id: (gx * 7919 + gz * 104729 + ti * 1299709) | 0, gx, gz };
       const u = this.h(gx, 61, gz, ti);
       if (type === 'mine') { s.y = Math.min(c.h - 22, 34 + Math.floor(u * 40)); if ((BIOME_STRUCTURES.mesa_mineshaft || ['badlands']).includes(bn)) { s.y = c.h - 9; s.badlands = true; } }   // badlands mines run shallow, out into the canyon walls
@@ -1123,9 +1125,18 @@ Object.assign(Structures.prototype, {
       if (s.y < 8) continue;
       if (type === 'manor') s.living = this.h(gx, 64, gz, ti) < LIVING.manor;
       if (type === 'homestead') s.living = this.h(gx, 64, gz, ti) < LIVING.homestead;
+      if (type === 'village') { best = s; bestRough = rough; if (rough < 14) break; continue; }
       return s;
     }
     return best;
+  },
+  // how bad the ground round a village would be (Leif v0.53.59: a village sunk in a forest ravine "is the worst possible
+  // location"): walls above, drops below, and sitting lower than the land around. Infinity: not here at all
+  siteRough(x, z, h, r = 60) {
+    let up = 0, down = 0, mean = 0;
+    for (let k = 0; k < 16; k++) for (const f of [0.5, 1]) { const d = this.gen.col(Math.round(x + Math.cos(k * 0.3927) * r * f), Math.round(z + Math.sin(k * 0.3927) * r * f)).h - h; up = Math.max(up, d); down = Math.max(down, -d); mean += d / 32; }
+    if (up > 22 || down > 32 || mean > 5) return Infinity;
+    return up + down * 0.6 + Math.max(0, mean) * 3;
   },
   // a castle wants high ground that commands its surroundings, dry and not too broken on top
   _castleSite(x, z, c, bn) {
