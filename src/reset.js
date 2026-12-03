@@ -1,3 +1,4 @@
+// released 2026-12-03 22:15 with the store-pile duplication fix (802ed7e)
 // A one-time full reset (Leif 2026-12-03: "so reset the world and my inventory i dont care abotu any of it. reset
 // everything once"). Opening the game with ?reset=all, after one confirm, deletes this browser's worlds, caches,
 // settings and cached profile, then loads the game clean. Kept: the player name and the multiplayer token and grant

@@ -13,7 +13,7 @@ import { plaguePit, stationFor } from './village.js';
 import { wagon } from './economy.js';
 import { makeStyle } from './style.js';
 import { SITE_RULES } from '../siterules.js';
-import { composeYard, YARD_MIX, YARD_R } from './yard.js';
+import { composeYard, YARD_MIX, YARD_MIX5, YARD_R } from './yard.js';
 import { household, composeHouse } from './rooms.js';
 
 export function planHomestead(site, T, seed) {
@@ -118,12 +118,14 @@ export function planHomestead(site, T, seed) {
 // ground round the house, every gate and door joined to the front step by paths, a lane out of the yard
 function farmsteadYard(plan, site, s, o) {
   const { P, D, story, rng, surf, living, burned, cx, cz } = o;
-  const mix = burned ? YARD_MIX.burned : site.vacant ? YARD_MIX.vacant : site.starter ? YARD_MIX.starter : YARD_MIX.farmstead;
-  const yard = composeYard(plan, { house: s, cx, cz, R: YARD_R, P, D, story, rng: rng.sub(9), surf, living, burned, seed: P.seed }, mix);
+  const M = SITE_RULES.v >= 5 ? YARD_MIX5 : YARD_MIX;   // (siteRules 5: the well, the privy and the woodpile always asked for)
+  const mix = burned ? M.burned : site.vacant ? M.vacant : site.starter ? M.starter : M.farmstead;
+  const needs = SITE_RULES.v >= 5 && !burned ? ['water', 'heat', 'grow', 'waste'] : null;
+  const yard = composeYard(plan, { house: s, cx, cz, R: YARD_R, P, D, story, rng: rng.sub(9), surf, living, burned, seed: P.seed, needs }, mix);
   site.r = Math.max(site.r, YARD_R + 2);
   // the farmer's chest just inside the field's gate: seeds and the old hoe (the hint, not the harvest)
   const field = yard.mods.find(m => m.name === 'field');
-  if (field && (site.starter || rng.chance(0.65))) {
+  if (field && (site.starter || rng.chance(0.65) || (SITE_RULES.v >= 5 && living))) {   // (siteRules 5: a working farm keeps its tools by the field)
     const [kx, kz] = field.chestAt, ky = field.y + 1, cb = chestFor(story, rng.f());
     plan.op(kx, ky, kz, kx, ky, kz, c => c.set(kx, ky, kz, cb), 2);
     plan.mark(kx, ky, kz, { t: 'chest', table: 'scene:farm', scene: 'farm', kind: plan.kind, rotten: cb !== B.chest });

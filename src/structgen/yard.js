@@ -22,6 +22,7 @@ import { storeIdFor } from '../storepile.js';
 import { BY_NAME as B, BLOCKS } from '../blocks.js';
 import { DIRS, H } from './core.js';
 import { placeHouse } from './houses.js';
+import { DOOR } from './arch.js';
 
 const smooth = t => t * t * (3 - 2 * t);
 const MB = 1;        // the graded bank round a module
@@ -31,7 +32,9 @@ export const YARD_R = 26;   // how far round the house centre a homestead's yard
 // ---------- the module registry ----------
 export const MODULES = Object.create(null);
 // def: { size(rng, o) -> [w, d] (outer footprint, fence included), props(rng, o), maxRise, side: front|side|back|any,
-//        band: [min, max] (blocks out from the house's reserved ground), fenced, gen(plan, m, yard), ok?(o) }
+//        band: [min, max] (blocks out from the house's reserved ground), fenced, gen(plan, m, yard), ok?(o),
+//        serves: the needs of the household it meets (rooms.js NEEDS), uses: the room of the house it supplies (its path
+//        runs to the front door, which opens into the hearth room) }
 export function defineModule(name, def) { return (MODULES[name] = Object.assign({ name, maxRise: 2, side: 'any', band: [0, 10], fenced: false, props: () => ({}) }, def)); }
 
 // plants, leaves and logs: natural cover a footprint or a path clears away (never ground, water or built blocks)
@@ -152,7 +155,7 @@ export class Yard {
         const L = Math.min(reach, reachZ), mx = Math.round(hcx + ca * L - (w - 1) / 2), mz = Math.round(hcz + sa * L - (d - 1) / 2);
         const b = { x0: mx, z0: mz, x1: mx + w - 1, z1: mz + d - 1 }, y = this.fits(def, b);
         if (y === null) continue;
-        const m = Object.assign(b, { i: this.mods.length, name, def, props, y, w, d, rng });
+        const m = Object.assign(b, { i: this.mods.length, name, def, props, y, w, d, rng, terrace: !!def.terrace });
         const saved = this.grade(m);
         // the entrance: a gate (or door, or work side) in the middle of the side that faces the house's front step
         const sides = [0, 1, 2, 3].map(s => { const [dx, dz] = DIRS[s], ex = dx ? (dx > 0 ? b.x1 + 1 : b.x0 - 1) : (b.x0 + b.x1) >> 1, ez = dz ? (dz > 0 ? b.z1 + 1 : b.z0 - 1) : (b.z0 + b.z1) >> 1; return [dx * (this.start.x - ex) + dz * (this.start.z - ez), s, ex, ez]; }).sort((p, q) => q[0] - p[0]);
@@ -169,7 +172,11 @@ export class Yard {
         return m;
       }
     }
-    return def.small ? this.add(name, rng, Object.assign(Object.create(def), def.small, { small: null })) : null;
+    if (def.small) { const r = this.add(name, rng, Object.assign(Object.create(def), def.small, { small: null, noTerrace: true })); if (r || SITE_RULES.v < 5) return r; }
+    // (worlds since siteRules 5) difficult ground: a terrace cut into the slope and built up on its low side, faced with
+    // stone where the fill stands two or more high, for a module that finds no gentler ground
+    if (SITE_RULES.v >= 5 && !def.terrace && !def.noTerrace && def.maxRise < 6) return this.add(name, rng, Object.assign(Object.create(def), def.small || {}, { small: null, terrace: true, maxRise: (def.small?.maxRise ?? def.maxRise) + 4, band: [0, 12] }));
+    return null;
   }
   // a lane out of the yard on the door's side: the way in and out
   lane() {
@@ -189,7 +196,8 @@ export class Yard {
       plan.op(x0, lo - 2, z0, x1, hi + 14, z1, c => c.cols(x0, z0, x1, z1, (x, z) => {
         const k = this.k(x, z), g = this.g[k], want = this.Y[k], inside = this.own[k] === m.i;
         if (this.wet[k] || (!inside && this.bank[k] !== m.i)) return;
-        if (g < want) for (let q = g + 1; q < want; q++) c.set(x, q, z, B.dirt);
+        const face = m.terrace && want - g >= 2 && (!inside || x === m.x0 || x === m.x1 || z === m.z0 || z === m.z1);   // a terrace's stone face
+        if (g < want) for (let q = g + 1; q < want; q++) c.set(x, q, z, face ? (P?.rough ? P.rough(x, q, z) : B.cobblestone) : B.dirt);
         c.set(x, want, z, surf);
         for (let q = want + 1; q <= Math.max(g, want) + 12; q++) { if (q <= g || inside) c.set(x, q, z, 0); else { const b = c.get(x, q, z); if (isCover(b)) c.set(x, q, z, 0); } }
       }), 0);
@@ -206,6 +214,9 @@ export class Yard {
       }), 0);
     }
     for (const m of this.mods) m.def.gen(plan, m, this);
+    // what each part is for: the needs it meets and the room it supplies, joined to the front door by its path
+    this.serves = {}; this.links = [];
+    for (const m of this.mods) { for (const n of m.def.serves || []) (this.serves[n] || (this.serves[n] = [])).push(m.name); this.links.push({ name: m.name, serves: m.def.serves || [], uses: m.def.uses ?? null, gate: m.gate }); }
     plan.yard = this;
   }
 }
@@ -225,6 +236,7 @@ const interior = m => [m.x0 + 1, m.z0 + 1, m.x1 - 1, m.z1 - 1];
 // ---------- the modules ----------
 // a fenced field: rows of one crop along a water channel, a gate facing the house, sometimes a scarecrow
 defineModule('field', {
+  serves: ['grow'], uses: 'pantry',
   maxRise: 4, side: 'back', band: [1, 9], fenced: true,
   props: (rng, o) => ({ crop: rng.pick(CROPS()), scarecrow: rng.chance(0.45) }),
   size: rng => [rng.int(7, 13), rng.int(6, 10)],
@@ -250,6 +262,7 @@ defineModule('field', {
 });
 // an animal pen: grass trodden to dirt, a trough and a bale inside, the beasts (a spawn marker)
 defineModule('pen', {
+  serves: ['grow'], uses: 'pantry',
   maxRise: 3, side: 'side', band: [1, 9], fenced: true,
   props: rng => ({ mob: rng.pick(['sheep', 'cow', 'pig', 'chicken']), n: rng.int(2, 4) }),
   size: rng => [rng.int(6, 10), rng.int(6, 9)],
@@ -269,6 +282,7 @@ defineModule('pen', {
 });
 // a kitchen garden: a small fenced plot of mixed greens, a compost bin in the corner
 defineModule('garden', {
+  serves: ['grow', 'waste'], uses: 'hearth',
   maxRise: 2, side: 'side', band: [0, 6], fenced: true,
   ok: o => !o.burned,
   props: rng => ({ crops: [rng.pick(CROPS()), rng.pick(CROPS())] }),
@@ -287,6 +301,7 @@ defineModule('garden', {
 });
 // a well: a stone kerb over a shaft of water, a roof on posts or a winch beam, the bucket chain hung from it
 defineModule('well', {
+  serves: ['water', 'wash'], uses: 'hearth',
   maxRise: 2, side: 'front', band: [0, 6],
   ok: o => !o.burned,
   props: rng => ({ head: rng.pick(['roof', 'winch']), deep: rng.int(4, 8), postH: rng.int(2, 3) }),
@@ -310,11 +325,14 @@ defineModule('well', {
         for (let a = -1; a <= 1; a++) c.set(x + a, y + postH + 2, z, P?.W?.log ?? B.oak_log);
         if (o.living) c.set(x, y + postH + 1, z, B.iron_chain ?? 0);   // hung from the beam
       }
+      // (siteRules 5) a trough on the far side of the kerb, to wash and water the beasts at
+      if (SITE_RULES.v >= 5 && o.living && m.gate && B.water_trough !== undefined) c.set(2 * x - m.gate[0], y + 1, 2 * z - m.gate[1], B.water_trough);
     }, 1);
   },
 });
 // a woodpile: split logs stacked two high on a chopping stump's ground
 defineModule('woodpile', {
+  serves: ['heat'], uses: 'hearth',
   maxRise: 2, side: 'side', band: [0, 4],
   props: rng => ({ len: rng.int(2, 4), high: rng.int(1, 2) }),
   size: (rng, o, p) => [p.len + 2, 3],
@@ -331,11 +349,14 @@ defineModule('woodpile', {
         c.set(x, y + 1, z, log);
         if (m.props.high > 1 && k < m.props.len - 1 && !o.burned) c.set(x, y + 2, z, log);
       }
+      // (siteRules 5) the chopping block at the row's end, where the wood is split
+      if (SITE_RULES.v >= 5 && o.living) { const k = m.props.len, x = alongX ? m.x0 + 1 + k : m.x0 + 1, z = alongX ? m.z0 + 1 : m.z0 + 1 + k; if (x <= m.x1 && z <= m.z1) c.set(x, y + 1, z, P?.W?.log ?? B.oak_log); }
     }, 1);
   },
 });
 // haystacks: bales stacked by the fields
 defineModule('hay', {
+  serves: ['grow'], uses: 'store',
   maxRise: 2, side: 'back', band: [0, 8],
   props: rng => ({ n: rng.int(2, 4) }),
   size: () => [4, 4],
@@ -348,6 +369,7 @@ defineModule('hay', {
 });
 // a lamp post by the way to the door
 defineModule('lamp', {
+  serves: ['light'], uses: null,
   maxRise: 1, side: 'front', band: [0, 3],
   ok: o => o.living,
   size: () => [3, 3],
@@ -358,6 +380,7 @@ defineModule('lamp', {
 });
 // a shed: a small store house (houses.js) on the module's graded ground, its door toward the house
 defineModule('shed', {
+  serves: ['store', 'work'], uses: 'store',
   maxRise: 3, side: 'side', band: [1, 8], door: true,
   ok: o => o.living,   // (a ruined roof leaves loose tiles hanging: an empty farm has no shed)
   props: rng => ({ sw: rng.pick([5, 5, 6, 7]), style: rng.pick(['plank', 'plank', 'stone']), over: rng.pick([0, 1]) }),
@@ -372,6 +395,47 @@ defineModule('shed', {
   },
 });
 
+// (siteRules 5) a privy behind the house: a plank hut over the pit, a door toward the path, a slab roof
+defineModule('privy', {
+  serves: ['waste'], uses: null,
+  maxRise: 2, side: 'back', band: [2, 10], door: true,
+  ok: o => !o.burned,
+  size: () => [3, 3],
+  gen(plan, m, yard) {
+    const { y } = m, o = yard.o, P = o.P, [gx, gz] = m.gate, [dx] = DIRS[m.side], plank = P?.W?.planks ?? B.oak_planks;
+    plan.op(m.x0, y, m.z0, m.x1, y + 3, m.z1, c => {
+      for (let x = m.x0; x <= m.x1; x++) for (let z = m.z0; z <= m.z1; z++) {
+        const ring = x === m.x0 || x === m.x1 || z === m.z0 || z === m.z1;
+        if (!ring) { c.set(x, y, z, B.composter_1 ?? B.dirt); c.set(x, y + 1, z, 0); c.set(x, y + 2, z, 0); }
+        else if (x === gx && z === gz) { c.set(x, y + 1, z, o.living ? DOOR(dx ? 1 : 0, 0) : 0); c.set(x, y + 2, z, o.living ? DOOR(dx ? 1 : 0, 1) : 0); }
+        else { c.set(x, y + 1, z, plank); c.set(x, y + 2, z, plank); }
+        c.set(x, y + 3, z, P?.W?.slab ?? B.oak_slab);
+      }
+    }, 1);
+  },
+});
+// (siteRules 5) a water butt by the house where there is no well: a cauldron of rainwater and a barrel
+defineModule('butt', {
+  serves: ['water'], uses: 'hearth',
+  maxRise: 2, side: 'side', band: [0, 4],
+  ok: o => !o.burned,
+  size: () => [3, 3],
+  gen(plan, m, yard) {
+    const { y } = m, x = m.x0 + 1, z = m.z0 + 1;
+    plan.op(x, y + 1, z, x + 1, y + 1, z, c => { c.set(x, y + 1, z, B.cauldron ?? B.barrel); c.set(x + 1, y + 1, z, B.barrel); }, 1);
+  },
+});
+// (siteRules 5) a compost heap where no privy or garden finds room
+defineModule('compost', {
+  serves: ['waste'], uses: null,
+  maxRise: 2, side: 'back', band: [0, 8],
+  size: () => [3, 3],
+  gen(plan, m, yard) {
+    const { y } = m, x = m.x0 + 1, z = m.z0 + 1, o = yard.o;
+    plan.op(x, y + 1, z, x, y + 1, z, c => c.set(x, y + 1, z, o.living ? (B.composter_4 ?? B.composter) : (B.composter_1 ?? B.composter)), 1);
+  },
+});
+
 // the mix of a home's yard by how it lives: [module, chance] in placing order (large first)
 export const YARD_MIX = {
   farmstead: [['field', 1], ['field', 0.35], ['pen', 0.7], ['pen', 0.25], ['shed', 0.55], ['garden', 0.5], ['well', 0.6], ['woodpile', 1], ['hay', 0.5], ['lamp', 0.8]],
@@ -379,10 +443,27 @@ export const YARD_MIX = {
   vacant: [['garden', 1], ['field', 0.5], ['well', 0.6], ['woodpile', 1]],
   burned: [['field', 1], ['pen', 0.5], ['woodpile', 1], ['hay', 0.4]],   // (no shed: a burned roof leaves loose tiles)
 };
+// (siteRules 5) every home has water, fuel, food growing and somewhere for its waste: the well, the privy and the woodpile
+// always asked for, then for any need still unmet the next part that meets it
+export const YARD_MIX5 = {
+  farmstead: [['field', 1], ['field', 0.35], ['pen', 0.7], ['pen', 0.25], ['shed', 0.55], ['well', 1], ['garden', 0.5], ['privy', 1], ['woodpile', 1], ['hay', 0.5], ['lamp', 0.8]],
+  starter: [['field', 1], ['garden', 1], ['pen', 0.6], ['well', 1], ['privy', 1], ['woodpile', 1], ['lamp', 1]],
+  vacant: [['garden', 1], ['field', 0.5], ['well', 1], ['privy', 1], ['woodpile', 1]],
+  burned: YARD_MIX.burned,
+  // a village house: the village has the well, the fields and the lanes; a house keeps its garden, woodpile and privy
+  village: [['garden', 0.7], ['woodpile', 1], ['privy', 1]],
+};
+export const YARD_NEEDS = { water: ['well', 'butt'], heat: ['woodpile'], grow: ['field', 'garden'], waste: ['privy', 'compost', 'garden'] };
+
 // compose a yard round a placed house: draw the mix, place each module (its own seeded stream), the lane out, build
+// (o.needs: the needs the yard must meet, rooms.js; o.met: those the village meets already)
 export function composeYard(plan, o, mix) {
   const yard = new Yard(plan, o), rng = o.rng;
   for (const [name, p] of mix) { const r = rng.sub(97 + yard.mods.length * 13 + name.length); if (rng.chance(p)) yard.add(name, r); }
+  if (o.needs && SITE_RULES.v >= 5) for (const need of o.needs) {
+    if ((o.met || []).includes(need) || yard.mods.some(m => (m.def.serves || []).includes(need))) continue;
+    for (const name of YARD_NEEDS[need] || []) if (yard.add(name, rng.sub(311 + need.length * 7 + name.length))) break;
+  }
   yard.lane();
   yard.build();
   return yard;

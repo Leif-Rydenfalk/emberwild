@@ -60,7 +60,7 @@ export const GROUND = [
 const VERT = `
 uniform sampler2D surf, tintMap, cano; uniform vec4 heldLight; uniform vec3 heldLightColor; uniform float surfS, sFine, dens0, gR, time, windStr, pxW, bitsOn;
 uniform vec4 ring;                                       // this draw's lattice: spacing, half side (cells), chebyshev radius, inner radius
-uniform vec4 win;                                        // the lattice rectangle drawn this frame (first column, first row, width): viewWindow
+uniform vec4 win[8];                                     // the lattice bands drawn this frame (first column, first row, width, rows): viewWindow
 uniform vec2 ringR;                                      // the first two rings' radii (density knees)
 uniform vec2 windDir; uniform vec4 push[8]; uniform float pushN;
 uniform vec3 typeTint[11];
@@ -84,10 +84,15 @@ float vibShadow(vec2 ndc, float myDist){
   }
   return wsum > 1e-4 ? acc / wsum : 1.0;
 }
+// the view window's bands (viewWindow; GRASS_BANDS of them): an instance id -> its lattice cell offset in the square
+vec2 bandCell(vec4 B[8], float id){
+  for (int i = 0; i < 8; i++) { vec4 b = B[i]; float n = b.z * b.w; if (id < n) return b.xy + vec2(mod(id, b.z), floor(id / b.z)); id -= n; }
+  return vec2(-1e6);
+}
 void main(){
   float id = float(gl_InstanceID);
   float s = ring.x;
-  vec2 cc = floor(cameraPosition.xz / s) + win.xy + vec2(mod(id, win.z), floor(id / win.z)) - ring.y;   // lattice cell (only the view's rectangle of the square is drawn)
+  vec2 cc = floor(cameraPosition.xz / s) + bandCell(win, id) - ring.y;   // lattice cell (only the view's part of the square is drawn)
   vec2 ctr = (cc + 0.5) * s, dxz = ctr - cameraPosition.xz;
   float cheb = max(abs(dxz.x), abs(dxz.y));
   // the cheap rejections first (most instances of the outer rings end here): outside this ring's band, no grass ground,
@@ -316,17 +321,22 @@ void main(){
 // count, light] [top tile, base y] [hanging tile, length, light] [anchor y, tip tile]. Instances: column x level (0-3
 // standing, 4-11 hanging), rejected in the vertex shader when the column has nothing at that level.
 const PLANT_V = `
-uniform sampler2D plantTex, tintMap, tileInfo; uniform float surfS, time, windStr, plantR, cols, rows; uniform vec2 windDir; uniform vec4 plantWin;
+uniform sampler2D plantTex, tintMap, tileInfo; uniform float surfS, time, windStr, plantR, cols, rows; uniform vec2 windDir; uniform vec4 plantWin[8]; uniform float plantPer;
 uniform vec4 push[8]; uniform float pushN; uniform float modelR;
 uniform vec4 heldLight; uniform vec3 heldLightColor;
 uniform vec3 skyLight, ambient, keyDir, keyRad, torchLight; uniform float fogNear, fogFar;
 varying vec2 vF2; varying vec3 vLight, vTint; varying vec4 vX;   // vF2: tile uv; vX: fog, edge fade, sway amount, stem seed
 flat varying float vTileP, vMf;
 vec4 hash42(vec2 p){ vec4 p4 = fract(vec4(p.xyxy) * vec4(0.1031, 0.1030, 0.0973, 0.1099)); p4 += dot(p4, p4.wzxy + 33.33); return fract((p4.xxyz + p4.yzzw) * p4.zywx); }
+// the view window's bands (viewWindow; GRASS_BANDS of them): an instance id -> its lattice cell offset in the square
+vec2 bandCell(vec4 B[8], float id){
+  for (int i = 0; i < 8; i++) { vec4 b = B[i]; float n = b.z * b.w; if (id < n) return b.xy + vec2(mod(id, b.z), floor(id / b.z)); id -= n; }
+  return vec2(-1e6);
+}
 void main(){
-  float id = float(gl_InstanceID), per = plantWin.z * plantWin.w;   // plantWin: the view's rectangle of the 2 plantR square (viewWindow)
+  float id = float(gl_InstanceID), per = plantPer;   // plantWin: the view's bands of the 2 plantR square (viewWindow), plantPer their cells
   float lv = floor(id / per), ci = id - lv * per;
-  vec2 cell = floor(cameraPosition.xz) + plantWin.xy + vec2(mod(ci, plantWin.z), floor(ci / plantWin.z)) - plantR;
+  vec2 cell = floor(cameraPosition.xz) + bandCell(plantWin, ci) - plantR;
   ivec2 pc = ivec2(mod(cell, surfS)) * ivec2(4, 1);
   bool hang = lv > 3.5; float k = hang ? lv - 4.0 : lv;
   vec4 P0 = floor(texelFetch(plantTex, pc + ivec2(hang ? 2 : 0, 0), 0) * 255.0 + 0.5);
@@ -421,54 +431,86 @@ export const ringInstances = (T) => T.rings.reduce((n, [s, r]) => n + (2 * Math.
 // one the shader would have rejected as off screen. Looking along the ground that is about 40-60 % of the square; looking
 // straight down, all of it. Conservative by construction (the hull of the whole frustum, near and far).
 // cam: the camera drawing it (onBeforeRender); lattice cell i (0..side) of an axis is floor(camPos / s) + i - off;
-// out: [first column, first row, width, height] in cells, clamped to the square
-const _wm = new THREE.Matrix4(), _wv = new THREE.Vector3(), _wp = new Float64Array(16), _wq = new Float64Array(64);
-export function viewWindow(cam, s, side, off, margin, out) {
-  out[0] = 0; out[1] = 0; out[2] = side; out[3] = side;
-  if (!cam || !cam.projectionMatrix || !cam.matrixWorld) return out;
+// out: per band (bands >= 1: the window's rows split into that many bands, each with its own column range, so a wedge-shaped
+// footprint is followed far more tightly than by its bounding box) [first column, first row, width, rows] in cells, clamped
+// to the square; returns the cells covered (sum of width x rows). ylo, yhi (optional): only the part of the frustum between
+// these heights counts (the rings draw ground within 48 blocks of the eye's height: looking down, the frustum's far end
+// deep under the ground no longer widens the window to the whole square)
+const _wm = new THREE.Matrix4(), _wv = new THREE.Vector3(), _wc = new Float64Array(24), _wp = new Float64Array(64), _wq = new Float64Array(128), _wb = new Float64Array(128);
+export const GRASS_BANDS = 8;   // = the shaders' bandCell loop and win[8] / plantWin[8]
+const winBands = () => Array.from({ length: GRASS_BANDS }, (_, i) => new THREE.Vector4(0, 0, i ? 0 : 2, i ? 0 : 2));
+// the uniform bands from viewWindow's out (null: the whole square as one band)
+function setBands(V, W, side) { for (let b = 0; b < V.length; b++) { if (!W) V[b].set(0, 0, b ? 0 : side, b ? 0 : side); else V[b].set(W[b * 4], W[b * 4 + 1], W[b * 4 + 2], W[b * 4 + 3]); } }
+export function viewWindow(cam, s, side, off, margin, out, bands = 1, ylo = -Infinity, yhi = Infinity) {
+  for (let b = 0; b < bands; b++) { out[b * 4] = 0; out[b * 4 + 1] = 0; out[b * 4 + 2] = b ? 0 : side; out[b * 4 + 3] = b ? 0 : side; }
+  if (!cam || !cam.projectionMatrix || !cam.matrixWorld) return side * side;
   const e = cam.matrixWorld.elements, ex = e[12], ez = e[14];
   _wm.copy(cam.projectionMatrix).invert();
-  let n = 0;
   for (let k = 0; k < 8; k++) {
     _wv.set(k & 1 ? 1 : -1, k & 2 ? 1 : -1, k & 4 ? 1 : -1).applyMatrix4(_wm).applyMatrix4(cam.matrixWorld);
-    if (!Number.isFinite(_wv.x) || !Number.isFinite(_wv.z)) return out;
-    _wp[n++] = _wv.x; _wp[n++] = _wv.z;
+    if (!Number.isFinite(_wv.x) || !Number.isFinite(_wv.y) || !Number.isFinite(_wv.z)) return side * side;
+    _wc[k * 3] = _wv.x; _wc[k * 3 + 1] = _wv.y; _wc[k * 3 + 2] = _wv.z;
   }
+  // the frustum within the height slab: its corners inside, and where its 12 edges cross the slab's two planes
+  let n = 0;
+  for (let k = 0; k < 8; k++) { const y = _wc[k * 3 + 1]; if (y >= ylo && y <= yhi) { _wp[n++] = _wc[k * 3]; _wp[n++] = _wc[k * 3 + 2]; } }
+  if (ylo > -Infinity || yhi < Infinity) for (let a = 0; a < 8; a++) for (let bit = 1; bit < 8; bit <<= 1) {
+    if (a & bit) continue;
+    const b = a | bit, ya = _wc[a * 3 + 1], yb = _wc[b * 3 + 1];
+    for (const Y of [ylo, yhi]) if (Number.isFinite(Y) && (ya - Y) * (yb - Y) < 0) { const t = (Y - ya) / (yb - ya); _wp[n++] = _wc[a * 3] + (_wc[b * 3] - _wc[a * 3]) * t; _wp[n++] = _wc[a * 3 + 2] + (_wc[b * 3 + 2] - _wc[a * 3 + 2]) * t; }
+  }
+  if (n < 2) { out[2] = 0; out[3] = 0; return 0; }
   // the square in world xz (cell edges), the hull of the 8 corners clipped to it, its bbox
   const ox = Math.floor(ex / s) - off, oz = Math.floor(ez / s) - off, x0 = ox * s, z0 = oz * s, x1 = (ox + side) * s, z1 = (oz + side) * s;
-  const H = hull8(_wp);   // indices into _wp, counter-clockwise
+  const H = hullN(_wp, n / 2);   // indices into _wp, counter-clockwise
   let m = 0; for (const i of H) { _wq[m++] = _wp[i * 2]; _wq[m++] = _wp[i * 2 + 1]; }
-  m = clipAxis(m, 0, x0 - margin, 1); m = clipAxis(m, 0, x1 + margin, -1); m = clipAxis(m, 1, z0 - margin, 1); m = clipAxis(m, 1, z1 + margin, -1);
-  if (m < 2) { out[2] = 0; out[3] = 0; return out; }
-  let ax = Infinity, bx = -Infinity, az = Infinity, bz = -Infinity;
-  for (let i = 0; i < m; i += 2) { const x = _wq[i], z = _wq[i + 1]; if (x < ax) ax = x; if (x > bx) bx = x; if (z < az) az = z; if (z > bz) bz = z; }
-  const c0 = Math.max(0, Math.floor((ax - margin) / s) - ox), c1 = Math.min(side, Math.ceil((bx + margin) / s) - ox + 1);
+  m = clipAxis(_wq, m, 0, x0 - margin, 1); m = clipAxis(_wq, m, 0, x1 + margin, -1); m = clipAxis(_wq, m, 1, z0 - margin, 1); m = clipAxis(_wq, m, 1, z1 + margin, -1);
+  out[2] = 0; out[3] = 0;
+  if (m < 2) return 0;
+  let az = Infinity, bz = -Infinity;
+  for (let i = 0; i < m; i += 2) { const z = _wq[i + 1]; if (z < az) az = z; if (z > bz) bz = z; }
   const r0 = Math.max(0, Math.floor((az - margin) / s) - oz), r1 = Math.min(side, Math.ceil((bz + margin) / s) - oz + 1);
-  out[0] = c0; out[1] = r0; out[2] = Math.max(0, c1 - c0); out[3] = Math.max(0, r1 - r0);
-  return out;
+  if (r1 <= r0) return 0;
+  const per = Math.ceil((r1 - r0) / bands);
+  let cells = 0;
+  for (let b = 0, ra = r0; b < bands && ra < r1; b++, ra += per) {
+    const rb = Math.min(r1, ra + per);
+    // the polygon within this band's z (cell centres of rows ra..rb-1 lie in [(oz + ra) s, (oz + rb) s]), widened by margin
+    for (let i = 0; i < m; i++) _wb[i] = _wq[i];
+    let mb = clipAxis(_wb, m, 1, (oz + ra) * s - margin, 1); mb = clipAxis(_wb, mb, 1, (oz + rb) * s + margin, -1);
+    if (mb < 2) continue;
+    let ax = Infinity, bx = -Infinity;
+    for (let i = 0; i < mb; i += 2) { const x = _wb[i]; if (x < ax) ax = x; if (x > bx) bx = x; }
+    const c0 = Math.max(0, Math.floor((ax - margin) / s) - ox), c1 = Math.min(side, Math.ceil((bx + margin) / s) - ox + 1);
+    if (c1 <= c0) continue;
+    out[b * 4] = c0; out[b * 4 + 1] = ra; out[b * 4 + 2] = c1 - c0; out[b * 4 + 3] = rb - ra; cells += (c1 - c0) * (rb - ra);
+  }
+  return cells;
 }
-// convex hull (monotone chain) of the 8 xz points in _wp
-const _hi = [0, 1, 2, 3, 4, 5, 6, 7], _hs = [];
-function hull8(P) {
+// convex hull (monotone chain) of the first np xz points in P
+const _hi = [], _hs = [];
+function hullN(P, np) {
+  _hi.length = 0; for (let i = 0; i < np; i++) _hi.push(i);
   _hi.sort((a, b) => P[a * 2] - P[b * 2] || P[a * 2 + 1] - P[b * 2 + 1]);
   const cr = (o, a, b) => (P[a * 2] - P[o * 2]) * (P[b * 2 + 1] - P[o * 2 + 1]) - (P[a * 2 + 1] - P[o * 2 + 1]) * (P[b * 2] - P[o * 2]);
   _hs.length = 0;
+  if (np < 3) { for (const i of _hi) _hs.push(i); return _hs; }
   for (const i of _hi) { while (_hs.length >= 2 && cr(_hs[_hs.length - 2], _hs[_hs.length - 1], i) <= 0) _hs.pop(); _hs.push(i); }
   const lo = _hs.length + 1;
-  for (let k = 6; k >= 0; k--) { const i = _hi[k]; while (_hs.length >= lo && cr(_hs[_hs.length - 2], _hs[_hs.length - 1], i) <= 0) _hs.pop(); _hs.push(i); }
+  for (let k = np - 2; k >= 0; k--) { const i = _hi[k]; while (_hs.length >= lo && cr(_hs[_hs.length - 2], _hs[_hs.length - 1], i) <= 0) _hs.pop(); _hs.push(i); }
   _hs.pop();
   return _hs;
 }
-// Sutherland-Hodgman against one axis-aligned half plane (axis 0 x, 1 z; keep sign * (v - c) >= 0) on the polygon in _wq
-const _wr = new Float64Array(64);
-function clipAxis(m, ax, c, sign) {
+// Sutherland-Hodgman against one axis-aligned half plane (axis 0 x, 1 z; keep sign * (v - c) >= 0) on the polygon in Q (m floats)
+const _wr = new Float64Array(128);
+function clipAxis(Q, m, ax, c, sign) {
   let k = 0;
   for (let i = 0; i < m; i += 2) {
-    const j = (i + 2) % m, ai = _wq[i + ax], aj = _wq[j + ax], di = sign * (ai - c), dj = sign * (aj - c);
-    if (di >= 0) { _wr[k++] = _wq[i]; _wr[k++] = _wq[i + 1]; }
-    if ((di >= 0) !== (dj >= 0)) { const t = di / (di - dj); _wr[k++] = _wq[i] + (_wq[j] - _wq[i]) * t; _wr[k++] = _wq[i + 1] + (_wq[j + 1] - _wq[i + 1]) * t; }
+    const j = (i + 2) % m, ai = Q[i + ax], aj = Q[j + ax], di = sign * (ai - c), dj = sign * (aj - c);
+    if (di >= 0) { _wr[k++] = Q[i]; _wr[k++] = Q[i + 1]; }
+    if ((di >= 0) !== (dj >= 0)) { const t = di / (di - dj); _wr[k++] = Q[i] + (Q[j] - Q[i]) * t; _wr[k++] = Q[i + 1] + (Q[j + 1] - Q[i + 1]) * t; }
   }
-  for (let i = 0; i < k; i++) _wq[i] = _wr[i];
+  for (let i = 0; i < k; i++) Q[i] = _wr[i];
   return k;
 }
 
@@ -517,16 +559,17 @@ export class GrassField {
     share('wmapA', null); share('wmapB', null); share('wphase', 0); share('wspan', 3072);   // the weather field (sky.js CLOUD_FIELD, one look): every uniform the chunk declares must exist here or three throws on upload
     // one draw per ring (its own lattice and segment count); the uniforms are shared, `ring` is per draw
     this.rings = [0, 1, 2].map((i) => {
-      const ring = { value: new THREE.Vector4(1, 1, 0, 0) }, win = { value: new THREE.Vector4(0, 0, 2, 2) };
+      const ring = { value: new THREE.Vector4(1, 1, 0, 0) }, win = { value: winBands() };
       const mesh = new THREE.Mesh(stripGeometry(4), new THREE.ShaderMaterial({ uniforms: Object.assign({}, this.u, { ring, win }), vertexShader: VERT, fragmentShader: FRAG, side: THREE.DoubleSide }));
       mesh.frustumCulled = false; mesh.renderOrder = 0.5; mesh.name = 'grassfield' + i; mesh.visible = false;
       // only the view's rectangle of the square (viewWindow); the full count is back after the draw (stats, tests)
-      const W = [0, 0, 0, 0];
+      const W = new Array(GRASS_BANDS * 4).fill(0);
       mesh.onBeforeRender = (r, sc, cam, geo) => {
         const R = ring.value, side = R.y * 2; const full = geo.instanceCount; mesh.userData.full = full;
-        if (this.noWin || !full) { win.value.set(0, 0, side, side); return; }
-        viewWindow(cam, R.x, side, R.y, 3 + R.x, W);
-        win.value.set(W[0], W[1], Math.max(1, W[2]), 0); geo.instanceCount = Math.min(full, W[2] * W[3]); this.stats.win[i] = geo.instanceCount;
+        if (this.noWin || !full) { setBands(win.value, null, side); return; }
+        // the rings' ground lies within 48 blocks of the eye's height (VERT), a blade reaches ~3 up
+        const ey = cam.matrixWorld.elements[13], n = viewWindow(cam, R.x, side, R.y, 3 + R.x, W, GRASS_BANDS, ey - 50, ey + 53);
+        setBands(win.value, W, side); geo.instanceCount = Math.min(full, n); this.stats.win[i] = geo.instanceCount;
       };
       mesh.onAfterRender = (r, sc, cam, geo) => { if (mesh.userData.full !== undefined) geo.instanceCount = mesh.userData.full; };
       game.scene.add(mesh);
@@ -541,17 +584,18 @@ export class GrassField {
       game.scene.add(this.leafMesh); }
     // plants: the shared plant texels / radius also tell the chunk shader which cross quads to skip (world.js plantTex)
     for (const k of ['plantTex', 'plantS', 'plantR']) if (!wu[k]) wu[k] = { value: k === 'plantTex' ? null : k === 'plantS' ? 1 : 0 };
-    Object.assign(this.u, { plantTex: wu.plantTex, plantR: wu.plantR, plantWin: { value: new THREE.Vector4(0, 0, 2, 2) } });
+    Object.assign(this.u, { plantTex: wu.plantTex, plantR: wu.plantR, plantWin: { value: winBands() }, plantPer: { value: 4 } });
     share('atlas', null); share('tileInfo', null); share('cols', 32); share('rows', 64);
     this.plantMesh = new THREE.Mesh(plantGeometry(), new THREE.ShaderMaterial({ uniforms: this.u, vertexShader: PLANT_V, fragmentShader: PLANT_F, side: THREE.DoubleSide }));
     this.plantMesh.frustumCulled = false; this.plantMesh.renderOrder = 0.5; this.plantMesh.name = 'grassfield-plants'; this.plantMesh.visible = false;
-    { const W = [0, 0, 0, 0], pm = this.plantMesh;   // the view's rectangle of the plant square too (viewWindow), every level
+    { const W = new Array(GRASS_BANDS * 4).fill(0), pm = this.plantMesh;   // the view's bands of the plant square too (viewWindow), every level
+      // (no height slab: a column's plants keep the heights of its last scan, which may lag the eye by more than the scan band)
       pm.onBeforeRender = (r, sc, cam, geo) => {
-        const R = this.u.plantR.value, side = R * 2, full = geo.instanceCount, PW = this.u.plantWin.value; pm.userData.full = full;
-        if (this.noWin || !full || !side) { PW.set(0, 0, side || 2, side || 2); return; }
-        viewWindow(cam, 1, side, R, 3, W);
-        if (!W[2] || !W[3]) { PW.set(0, 0, 1, 1); geo.instanceCount = 0; return; }
-        PW.set(W[0], W[1], W[2], W[3]); geo.instanceCount = Math.min(full, W[2] * W[3] * PLANT_LEVELS); this.stats.win[3] = geo.instanceCount;
+        const R = this.u.plantR.value, side = R * 2, full = geo.instanceCount; pm.userData.full = full;
+        if (this.noWin || !full || !side) { setBands(this.u.plantWin.value, null, side || 2); this.u.plantPer.value = (side || 2) ** 2; return; }
+        const n = viewWindow(cam, 1, side, R, 3, W, GRASS_BANDS);
+        setBands(this.u.plantWin.value, W, side); this.u.plantPer.value = Math.max(1, n);
+        geo.instanceCount = Math.min(full, n * PLANT_LEVELS); this.stats.win[3] = geo.instanceCount;
       };
       pm.onAfterRender = (r, sc, cam, geo) => { if (pm.userData.full !== undefined) geo.instanceCount = pm.userData.full; }; }
     game.scene.add(this.plantMesh);
