@@ -1,0 +1,51 @@
+// Rendering round 17: the grass rings and plants submit only the view's rectangle of their square (src/grassfield.js
+// viewWindow). Checked against brute force: every lattice cell whose root (any height within 40 blocks of the eye, plus
+// the blade's reach) can be on screen lies in the rectangle; and the rectangle is much smaller than the square when the
+// camera looks along the ground.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+const THREE = await import('../vendor/three.module.js');
+const { viewWindow, TIERS } = await import('../src/grassfield.js');
+
+function cam(x, y, z, yaw, pitch) {
+  const c = new THREE.PerspectiveCamera(70, 720 / 389, 0.05, 4000);
+  c.position.set(x, y, z); c.rotation.order = 'YXZ'; c.rotation.set(pitch, yaw, 0);
+  c.updateMatrixWorld(true); c.updateProjectionMatrix();
+  return c;
+}
+const _v = new THREE.Vector3();
+const onScreen = (c, x, y, z) => { const v = _v.set(x, y, z).project(c); return v.z > -1 && v.z < 1 && Math.abs(v.x) <= 1 && Math.abs(v.y) <= 1; };
+
+test('viewWindow: conservative (every cell with an on-screen root is inside) and small looking along the ground', () => {
+  let rnd = 12345; const R = () => ((rnd = (rnd * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
+  const W = [0, 0, 0, 0]; let fracFlat = 0, nFlat = 0, tot = 0, sub = 0;
+  for (let t = 0; t < 24; t++) {
+    const flat = t < 12;
+    const c = cam(R() * 2000 - 1000, 60 + R() * 40, R() * 2000 - 1000, R() * Math.PI * 2, flat ? (R() - 0.5) * 0.4 : (R() - 0.5) * 3.1);
+    for (const [s, rad] of TIERS.full.rings.concat([[1, 24]])) {
+      const half = Math.ceil(rad / s), side = half * 2, margin = 3 + s;
+      viewWindow(c, s, side, half, margin, W);
+      assert.ok(W[0] >= 0 && W[1] >= 0 && W[0] + W[2] <= side && W[1] + W[3] <= side);
+      const ox = Math.floor(c.position.x / s) - half, oz = Math.floor(c.position.z / s) - half;
+      // brute force on a coarser sample of cells (every cell for the coarse rings)
+      const st = Math.max(1, Math.floor(side / 48));
+      for (let j = 0; j < side; j += st) for (let i = 0; i < side; i += st) {
+        const x = (ox + i + 0.5) * s, z = (oz + j + 0.5) * s;
+        let vis = false;
+        for (let dy = -40; dy <= 40 && !vis; dy += 4) for (const [ax, az] of [[0, 0], [2.5, 0], [-2.5, 0], [0, 2.5], [0, -2.5]]) if (onScreen(c, x + ax, c.position.y + dy, z + az)) { vis = true; break; }
+        if (vis) assert.ok(i >= W[0] && i < W[0] + W[2] && j >= W[1] && j < W[1] + W[3], `cell ${i},${j} on screen but outside [${W}] (ring ${s}, test ${t})`);
+      }
+      if (flat) { tot += side * side; sub += W[2] * W[3]; if (s === 1 / 4) { fracFlat += W[2] * W[3] / (side * side); nFlat++; } }
+    }
+  }
+  const mean = fracFlat / nFlat;
+  assert.ok(mean < 0.75, `looking along the ground the window is ${(mean * 100).toFixed(0)} % of the square`);
+  console.log(`# level views: outer ring ${(mean * 100).toFixed(1)} %, all rings + plants ${(sub / tot * 100).toFixed(1)} % of the instances submitted`);
+});
+
+test('viewWindow: looking straight down submits the whole near square; no camera means the whole square', () => {
+  const W = [0, 0, 0, 0];
+  viewWindow(cam(10, 70, 10, 0, -Math.PI / 2 + 0.001), 1 / 16, 192, 96, 3.0625, W);
+  assert.deepEqual(W, [0, 0, 192, 192]);
+  viewWindow(null, 1, 48, 24, 3, W); assert.deepEqual(W, [0, 0, 48, 48]);
+});

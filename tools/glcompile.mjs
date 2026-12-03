@@ -2,7 +2,7 @@
 // what Chrome runs on every GPU). tools/glcheck.mjs parses; this compiles: type errors (uint / int mixing, wrong
 // overloads, unpackHalf2x16, usampler lookups) only show here. The sources get a three.js-like WebGL2 prefix.
 //   node tools/glcompile.mjs          the far forest shaders (src/lod/farforest.js: the chunk shaders patched for the
-//                                     tree library), opaque and LV variants
+//                                     tree library), opaque and LV variants; the grass field's ring, plant and leaf shaders
 // Exit 0 when every program links. Kills only the Chromium it started.
 import http from 'http'; import fs from 'fs'; import path from 'path'; import { spawn } from 'child_process';
 
@@ -25,6 +25,9 @@ const defs = (d) => Object.entries(d).map(([k, v]) => `#define ${k} ${v}`).join(
 const progs = [];
 for (const d of [{ EW_SOLID: '', FAR_UNDER_SURF: '' }, { LV: '', EW_SOLID: '', FAR_UNDER_SURF: '' }]) progs.push({ name: 'farforest ' + JSON.stringify(d), vs: VP + defs(d) + tv, fs: FP + defs(d) + tf });
 
+// the grass field's ring and plant shaders (src/grassfield.js; round 17: the view-window instance mapping)
+{ const G = literals(fs.readFileSync(path.join(ROOT, 'src/grassfield.js'), 'utf8'));
+  for (const [v, f] of [['VERT', 'FRAG'], ['PLANT_V', 'PLANT_F'], ['LEAF_V', 'LEAF_F']]) if (G[v] && G[f]) progs.push({ name: 'grassfield ' + v, vs: VP + fill(G[v]), fs: FP + fill(G[f]) }); else { console.log('FAIL: grassfield ' + v + ' not found'); process.exit(1); } }
 progs.push({ name: 'selftest (must fail)', vs: VP + 'void main() { uint a = 1.0; gl_Position = vec4(float(a)); }', fs: FP + 'void main() { gl_FragColor = vec4(1.0); }' });
 const PAGE = `<!doctype html><canvas id=c></canvas><script>
 window.run = (progs) => { const gl = document.getElementById('c').getContext('webgl2'); if (!gl) return [{ name: 'webgl2', ok: false, log: 'no WebGL2' }];

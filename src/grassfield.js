@@ -60,6 +60,7 @@ export const GROUND = [
 const VERT = `
 uniform sampler2D surf, tintMap, cano; uniform vec4 heldLight; uniform vec3 heldLightColor; uniform float surfS, sFine, dens0, gR, time, windStr, pxW, bitsOn;
 uniform vec4 ring;                                       // this draw's lattice: spacing, half side (cells), chebyshev radius, inner radius
+uniform vec4 win;                                        // the lattice rectangle drawn this frame (first column, first row, width): viewWindow
 uniform vec2 ringR;                                      // the first two rings' radii (density knees)
 uniform vec2 windDir; uniform vec4 push[8]; uniform float pushN;
 uniform vec3 typeTint[11];
@@ -85,8 +86,8 @@ float vibShadow(vec2 ndc, float myDist){
 }
 void main(){
   float id = float(gl_InstanceID);
-  float s = ring.x, side = ring.y * 2.0;
-  vec2 cc = floor(cameraPosition.xz / s) + vec2(mod(id, side), floor(id / side)) - ring.y;   // lattice cell
+  float s = ring.x;
+  vec2 cc = floor(cameraPosition.xz / s) + win.xy + vec2(mod(id, win.z), floor(id / win.z)) - ring.y;   // lattice cell (only the view's rectangle of the square is drawn)
   vec2 ctr = (cc + 0.5) * s, dxz = ctr - cameraPosition.xz;
   float cheb = max(abs(dxz.x), abs(dxz.y));
   // the cheap rejections first (most instances of the outer rings end here): outside this ring's band, no grass ground,
@@ -315,7 +316,7 @@ void main(){
 // count, light] [top tile, base y] [hanging tile, length, light] [anchor y, tip tile]. Instances: column x level (0-3
 // standing, 4-11 hanging), rejected in the vertex shader when the column has nothing at that level.
 const PLANT_V = `
-uniform sampler2D plantTex, tintMap, tileInfo; uniform float surfS, time, windStr, plantR, cols, rows; uniform vec2 windDir;
+uniform sampler2D plantTex, tintMap, tileInfo; uniform float surfS, time, windStr, plantR, cols, rows; uniform vec2 windDir; uniform vec4 plantWin;
 uniform vec4 push[8]; uniform float pushN; uniform float modelR;
 uniform vec4 heldLight; uniform vec3 heldLightColor;
 uniform vec3 skyLight, ambient, keyDir, keyRad, torchLight; uniform float fogNear, fogFar;
@@ -323,9 +324,9 @@ varying vec2 vF2; varying vec3 vLight, vTint; varying vec4 vX;   // vF2: tile uv
 flat varying float vTileP, vMf;
 vec4 hash42(vec2 p){ vec4 p4 = fract(vec4(p.xyxy) * vec4(0.1031, 0.1030, 0.0973, 0.1099)); p4 += dot(p4, p4.wzxy + 33.33); return fract((p4.xxyz + p4.yzzw) * p4.zywx); }
 void main(){
-  float id = float(gl_InstanceID), side = plantR * 2.0, per = side * side;
+  float id = float(gl_InstanceID), per = plantWin.z * plantWin.w;   // plantWin: the view's rectangle of the 2 plantR square (viewWindow)
   float lv = floor(id / per), ci = id - lv * per;
-  vec2 cell = floor(cameraPosition.xz) + vec2(mod(ci, side), floor(ci / side)) - plantR;
+  vec2 cell = floor(cameraPosition.xz) + plantWin.xy + vec2(mod(ci, plantWin.z), floor(ci / plantWin.z)) - plantR;
   ivec2 pc = ivec2(mod(cell, surfS)) * ivec2(4, 1);
   bool hang = lv > 3.5; float k = hang ? lv - 4.0 : lv;
   vec4 P0 = floor(texelFetch(plantTex, pc + ivec2(hang ? 2 : 0, 0), 0) * 255.0 + 0.5);
@@ -411,6 +412,66 @@ export const TIERS = {
 export const defaultTier = (mobile) => (mobile ? 'some' : 'full');
 export const ringInstances = (T) => T.rings.reduce((n, [s, r]) => n + (2 * Math.ceil(r / s)) ** 2, 0);
 
+// Rendering round 17 (Leif 2026-12-03: "optimize the rendering also. the rendering is waht lags"): the rings and the plants
+// used to submit their whole square around the camera every frame (152 k blade + 27.6 k plant instances, 757 k triangles on
+// Leif's M1), and the vertex shader threw away what lay behind you. Each draw now submits only the rectangle of its square
+// that the view frustum's ground footprint can touch (the camera's 8 frustum corners, their xz hull clipped to the square,
+// widened by `margin` blocks for a blade's reach and sway). The same cells map to the same blades (the lattice and every
+// hash are unchanged; only which instance ids are submitted changes), so nothing pops: a blade outside the rectangle is
+// one the shader would have rejected as off screen. Looking along the ground that is about 40-60 % of the square; looking
+// straight down, all of it. Conservative by construction (the hull of the whole frustum, near and far).
+// cam: the camera drawing it (onBeforeRender); lattice cell i (0..side) of an axis is floor(camPos / s) + i - off;
+// out: [first column, first row, width, height] in cells, clamped to the square
+const _wm = new THREE.Matrix4(), _wv = new THREE.Vector3(), _wp = new Float64Array(16), _wq = new Float64Array(64);
+export function viewWindow(cam, s, side, off, margin, out) {
+  out[0] = 0; out[1] = 0; out[2] = side; out[3] = side;
+  if (!cam || !cam.projectionMatrix || !cam.matrixWorld) return out;
+  const e = cam.matrixWorld.elements, ex = e[12], ez = e[14];
+  _wm.copy(cam.projectionMatrix).invert();
+  let n = 0;
+  for (let k = 0; k < 8; k++) {
+    _wv.set(k & 1 ? 1 : -1, k & 2 ? 1 : -1, k & 4 ? 1 : -1).applyMatrix4(_wm).applyMatrix4(cam.matrixWorld);
+    if (!Number.isFinite(_wv.x) || !Number.isFinite(_wv.z)) return out;
+    _wp[n++] = _wv.x; _wp[n++] = _wv.z;
+  }
+  // the square in world xz (cell edges), the hull of the 8 corners clipped to it, its bbox
+  const ox = Math.floor(ex / s) - off, oz = Math.floor(ez / s) - off, x0 = ox * s, z0 = oz * s, x1 = (ox + side) * s, z1 = (oz + side) * s;
+  const H = hull8(_wp);   // indices into _wp, counter-clockwise
+  let m = 0; for (const i of H) { _wq[m++] = _wp[i * 2]; _wq[m++] = _wp[i * 2 + 1]; }
+  m = clipAxis(m, 0, x0 - margin, 1); m = clipAxis(m, 0, x1 + margin, -1); m = clipAxis(m, 1, z0 - margin, 1); m = clipAxis(m, 1, z1 + margin, -1);
+  if (m < 2) { out[2] = 0; out[3] = 0; return out; }
+  let ax = Infinity, bx = -Infinity, az = Infinity, bz = -Infinity;
+  for (let i = 0; i < m; i += 2) { const x = _wq[i], z = _wq[i + 1]; if (x < ax) ax = x; if (x > bx) bx = x; if (z < az) az = z; if (z > bz) bz = z; }
+  const c0 = Math.max(0, Math.floor((ax - margin) / s) - ox), c1 = Math.min(side, Math.ceil((bx + margin) / s) - ox + 1);
+  const r0 = Math.max(0, Math.floor((az - margin) / s) - oz), r1 = Math.min(side, Math.ceil((bz + margin) / s) - oz + 1);
+  out[0] = c0; out[1] = r0; out[2] = Math.max(0, c1 - c0); out[3] = Math.max(0, r1 - r0);
+  return out;
+}
+// convex hull (monotone chain) of the 8 xz points in _wp
+const _hi = [0, 1, 2, 3, 4, 5, 6, 7], _hs = [];
+function hull8(P) {
+  _hi.sort((a, b) => P[a * 2] - P[b * 2] || P[a * 2 + 1] - P[b * 2 + 1]);
+  const cr = (o, a, b) => (P[a * 2] - P[o * 2]) * (P[b * 2 + 1] - P[o * 2 + 1]) - (P[a * 2 + 1] - P[o * 2 + 1]) * (P[b * 2] - P[o * 2]);
+  _hs.length = 0;
+  for (const i of _hi) { while (_hs.length >= 2 && cr(_hs[_hs.length - 2], _hs[_hs.length - 1], i) <= 0) _hs.pop(); _hs.push(i); }
+  const lo = _hs.length + 1;
+  for (let k = 6; k >= 0; k--) { const i = _hi[k]; while (_hs.length >= lo && cr(_hs[_hs.length - 2], _hs[_hs.length - 1], i) <= 0) _hs.pop(); _hs.push(i); }
+  _hs.pop();
+  return _hs;
+}
+// Sutherland-Hodgman against one axis-aligned half plane (axis 0 x, 1 z; keep sign * (v - c) >= 0) on the polygon in _wq
+const _wr = new Float64Array(64);
+function clipAxis(m, ax, c, sign) {
+  let k = 0;
+  for (let i = 0; i < m; i += 2) {
+    const j = (i + 2) % m, ai = _wq[i + ax], aj = _wq[j + ax], di = sign * (ai - c), dj = sign * (aj - c);
+    if (di >= 0) { _wr[k++] = _wq[i]; _wr[k++] = _wq[i + 1]; }
+    if ((di >= 0) !== (dj >= 0)) { const t = di / (di - dj); _wr[k++] = _wq[i] + (_wq[j] - _wq[i]) * t; _wr[k++] = _wq[i + 1] + (_wq[j + 1] - _wq[i + 1]) * t; }
+  }
+  for (let i = 0; i < k; i++) _wq[i] = _wr[i];
+  return k;
+}
+
 // a blade strip of K segments: vertices (x = -0.5 / 0.5 across, y = t along the blade), K quads
 function stripGeometry(K) {
   const pos = [], idx = [];
@@ -433,7 +494,8 @@ export const PLANT_LEVELS = 12;   // 0-3 a standing stack, 4-11 a hanging strand
 
 export class GrassField {
   constructor(game) {
-    this.game = game; this.tier = 'off'; this.active = false; this.stats = { instances: 0, scanMs: 0, cols: 0 };
+    this.game = game; this.tier = 'off'; this.active = false; this.stats = { instances: 0, scanMs: 0, cols: 0, win: [0, 0, 0, 0] };   // win: instances submitted at the last draw (rings 0-2, plants; viewWindow)
+    this.noWin = /[?&]gfwin=0(&|$)/.test(globalThis.location?.search || '');   // ?gfwin=0: the whole squares, for A/B
     const wu = game.world.uniforms, gu = game.grass?.u;
     this.S = 0; this.surf = null; this.R = 0;
     this.u = {
@@ -455,11 +517,20 @@ export class GrassField {
     share('wmapA', null); share('wmapB', null); share('wphase', 0); share('wspan', 3072);   // the weather field (sky.js CLOUD_FIELD, one look): every uniform the chunk declares must exist here or three throws on upload
     // one draw per ring (its own lattice and segment count); the uniforms are shared, `ring` is per draw
     this.rings = [0, 1, 2].map((i) => {
-      const ring = { value: new THREE.Vector4(1, 1, 0, 0) };
-      const mesh = new THREE.Mesh(stripGeometry(4), new THREE.ShaderMaterial({ uniforms: Object.assign({}, this.u, { ring }), vertexShader: VERT, fragmentShader: FRAG, side: THREE.DoubleSide }));
+      const ring = { value: new THREE.Vector4(1, 1, 0, 0) }, win = { value: new THREE.Vector4(0, 0, 2, 2) };
+      const mesh = new THREE.Mesh(stripGeometry(4), new THREE.ShaderMaterial({ uniforms: Object.assign({}, this.u, { ring, win }), vertexShader: VERT, fragmentShader: FRAG, side: THREE.DoubleSide }));
       mesh.frustumCulled = false; mesh.renderOrder = 0.5; mesh.name = 'grassfield' + i; mesh.visible = false;
+      // only the view's rectangle of the square (viewWindow); the full count is back after the draw (stats, tests)
+      const W = [0, 0, 0, 0];
+      mesh.onBeforeRender = (r, sc, cam, geo) => {
+        const R = ring.value, side = R.y * 2; const full = geo.instanceCount; mesh.userData.full = full;
+        if (this.noWin || !full) { win.value.set(0, 0, side, side); return; }
+        viewWindow(cam, R.x, side, R.y, 3 + R.x, W);
+        win.value.set(W[0], W[1], Math.max(1, W[2]), 0); geo.instanceCount = Math.min(full, W[2] * W[3]); this.stats.win[i] = geo.instanceCount;
+      };
+      mesh.onAfterRender = (r, sc, cam, geo) => { if (mesh.userData.full !== undefined) geo.instanceCount = mesh.userData.full; };
       game.scene.add(mesh);
-      return { mesh, ring, K: 4 };
+      return { mesh, ring, win, K: 4 };
     });
     this.mesh = this.rings[0].mesh;   // visibility probe (grass.js, tests)
     // falling leaves: one quad per column around the camera (see LEAF_V)
@@ -470,10 +541,19 @@ export class GrassField {
       game.scene.add(this.leafMesh); }
     // plants: the shared plant texels / radius also tell the chunk shader which cross quads to skip (world.js plantTex)
     for (const k of ['plantTex', 'plantS', 'plantR']) if (!wu[k]) wu[k] = { value: k === 'plantTex' ? null : k === 'plantS' ? 1 : 0 };
-    Object.assign(this.u, { plantTex: wu.plantTex, plantR: wu.plantR });
+    Object.assign(this.u, { plantTex: wu.plantTex, plantR: wu.plantR, plantWin: { value: new THREE.Vector4(0, 0, 2, 2) } });
     share('atlas', null); share('tileInfo', null); share('cols', 32); share('rows', 64);
     this.plantMesh = new THREE.Mesh(plantGeometry(), new THREE.ShaderMaterial({ uniforms: this.u, vertexShader: PLANT_V, fragmentShader: PLANT_F, side: THREE.DoubleSide }));
     this.plantMesh.frustumCulled = false; this.plantMesh.renderOrder = 0.5; this.plantMesh.name = 'grassfield-plants'; this.plantMesh.visible = false;
+    { const W = [0, 0, 0, 0], pm = this.plantMesh;   // the view's rectangle of the plant square too (viewWindow), every level
+      pm.onBeforeRender = (r, sc, cam, geo) => {
+        const R = this.u.plantR.value, side = R * 2, full = geo.instanceCount, PW = this.u.plantWin.value; pm.userData.full = full;
+        if (this.noWin || !full || !side) { PW.set(0, 0, side || 2, side || 2); return; }
+        viewWindow(cam, 1, side, R, 3, W);
+        if (!W[2] || !W[3]) { PW.set(0, 0, 1, 1); geo.instanceCount = 0; return; }
+        PW.set(W[0], W[1], W[2], W[3]); geo.instanceCount = Math.min(full, W[2] * W[3] * PLANT_LEVELS); this.stats.win[3] = geo.instanceCount;
+      };
+      pm.onAfterRender = (r, sc, cam, geo) => { if (pm.userData.full !== undefined) geo.instanceCount = pm.userData.full; }; }
     game.scene.add(this.plantMesh);
     this.plantR = 0;
     this.byName = BY_NAME;   // the game's block table (probes / dioramas: tools and specs look plants up by name)
