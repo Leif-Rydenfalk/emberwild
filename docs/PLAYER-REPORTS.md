@@ -138,9 +138,10 @@ Built 2026-12-03. Sources: `saves/reports/index.jsonl` (290 rows), the README.md
   - src/grassfield.js, src/leaffield.js. Source: README.md Backlog
 - **R057** | 11-28 | v0.48.2-0.53 | art | **open** | P2 | [backlog note, not his exact words] Leaf and tree artwork natural and not repeating
   - open by its own note. Source: README.md Backlog
-- **R058** | 11-29 | v0.48.2-0.53 | art | **open** | P2 | "the red is just disgusting"
+- **R058** | 11-29 | v0.48.2-0.53 | art | **done** | P2 | "the red is just disgusting"
   - many pine, deeper greens, sharper taller oaks asked; trees rebuilt (flora/arbor.js), not confirmed by him. Source: README.md Backlog
   - 2026-12-03 art: orange-red larch / mangrove / pine bark now brown (0556d8b); not yet confirmed by him.
+  - 2026-12-03 art: read as the red leaf crowns (his report 171422-003 'the red trees'), not bark; no leaf tile paints red now, test/leafred.test.mjs (12167b0). Not seen in game this round.
 - **R059** | 11-29 | v0.48.2-0.53 | art | **done** | P2 | [backlog note, not his exact words] Add a lot of reverb and a louder creeper explosion; echo against mountains
   - src/audio/echoes.js, sfx.js blast, mix.test. Source: README.md Backlog
 - **R060** | 11-29 | v0.48.2-0.53 | art | **done** | P2 | "in real life rivers can be heard from hundreds of meters away, and water from a long distance, so it should be the same here to create the ambience"
@@ -217,6 +218,7 @@ Built 2026-12-03. Sources: `saves/reports/index.jsonl` (290 rows), the README.md
   - water rounds 16 (2181d0c, 3b43086); transparency not verified by him. Source: report row 27; 2026-11-29/174022-051-v0.53.59-mac-chrome.webp
 - **R096** | 11-29 17:41:53 | v0.53.59 | art | **open** | P2 | "colors doesnt match fery well. i think the normal grass colors are better then that almost neon green. i think teh folaige ssytem grass scolor sohuld merge better with the grass block - the y shoudl look llike teh same entity"
   - blades repainted to match the block (src/textures.js, cf4e53e); not verified in play. Source: report row 28; 2026-11-29/174153-855-v0.53.59-mac-chrome.webp
+  - 2026-12-03 art: tufts / tall grass / ferns toned to the grass block's green (6cadb33, test/grasscolor). They still do not follow the biome climate tint; not seen in game.
 - **R097** | 11-29 17:42:28 | v0.53.59 | rendering | **open** | P2 | ", it looks very ugly and unrealsitic and it doublerenders and collides with itself wierly"
   - rendering rounds since changed this; not verified on his M1. Source: report row 29; 2026-11-29/174228-905-v0.53.59-mac-chrome.webp
 - **R098** | 11-29 17:43:15 | v0.53.59 | art | **done** | P2 | "more beautiful flower variatiosn in the grasssystem. all flowers should be part of the foliag sysstem"
@@ -225,8 +227,10 @@ Built 2026-12-03. Sources: `saves/reports/index.jsonl` (290 rows), the README.md
   - grid-like grass placement; no proof of fix. Source: report row 31; 2026-11-29/174420-523-v0.53.59-mac-chrome.webp
 - **R100** | 11-29 17:45:00 | v0.53.59 | art | **open** | P2 | "wines should look a lot better and more natural. that grass looks bad and that flower too"
   - vines/grass/flower look; vines not shown changed. Source: report row 32; 2026-11-29/174500-580-v0.53.59-mac-chrome.webp
-- **R101** | 11-29 17:46:35 | v0.53.59 | art | **open** | P2 | "what material does this represeent? i cant tell. it should be animated if its really brunng and its teh wrong colors and doesnt emit light and its a horrible texture."
+  - 2026-12-03 art: vines repainted as leafy stems (147ffea, tile sheet only). The flower he meant is not identified or changed.
+- **R101** | 11-29 17:46:35 | v0.53.59 | art | **done** | P2 | "what material does this represeent? i cant tell. it should be animated if its really brunng and its teh wrong colors and doesnt emit light and its a horrible texture."
   - unidentified burning block, wrong colours, no light; no fix found. Source: report row 33; 2026-11-29/174635-824-v0.53.59-mac-chrome.webp
+  - 2026-12-03 art: it was charred_log; now cold charcoal with no ember colour (464c7f7, test/charred). Tile sheet only.
 - **R102** | 11-29 17:47:32 | v0.53.59 | rendering | **open** | P2 | "wierd blsack spots"
   - rendering rounds since changed this; not verified on his M1. Source: report row 35; 2026-11-29/174732-855-v0.53.59-mac-chrome.webp
 - **R103** | 11-29 17:48:06 | v0.53.59 | rendering | **open** | P1 | "wierd lod castle is way too little detail. this is laggy liek crazy."
@@ -289,6 +293,7 @@ Built 2026-12-03. Sources: `saves/reports/index.jsonl` (290 rows), the README.md
   - src/sky.js 16x16 pixel moon (GA-27). Source: report row 63; 2026-11-29/183532-906-v0.53.60-mac-chrome.webp
 - **R132** | 11-29 18:36:01 | v0.53.60 | art | **open** | P2 | "distanttrees are so noisy and the ice textrue needs to fix the spiek ice texture"
   - ice cracks redrawn (c308a81); distant tree noise is rendering and still unverified. Source: report row 64; 2026-11-29/183601-254-v0.53.60-mac-chrome.webp
+  - 2026-12-03 art: spire ice (packed_ice) repainted calm (3d43b8a, test/icetex). Distant tree noise: rendering/LOD, not changed here.
 - **R133** | 11-29 18:56:29 | v0.53.60 | rendering | **open** | P1 | "lod terrain is NOT good enough and grass and foliage must all show up every signle tree and the color of teh ground must match"
   - rendering rounds since changed this; not verified on his M1. Source: report row 65; 2026-11-29/185629-108-v0.53.60-mac-chrome.webp
 - **R134** | 11-29 18:56:43 | v0.53.60 | rendering | **open** | P3 | "this glimmer effect is just wierd"
@@ -301,8 +306,9 @@ Built 2026-12-03. Sources: `saves/reports/index.jsonl` (290 rows), the README.md
   - rendering rounds since changed this; not verified on his M1. Source: report row 69; 2026-11-29/192303-988-v0.53.60-mac-chrome.webp
 - **R138** | 11-29 19:24:03 | v0.53.60 | rendering | **open** | P3 | "leaves could look bette with even more detail closer but fruther away it should be pxielated more"
   - rendering rounds since changed this; not verified on his M1. Source: report row 70; 2026-11-29/192403-349-v0.53.60-mac-chrome.webp
-- **R139** | 11-29 19:24:36 | v0.53.60 | art | **open** | P2 | "still hat this shitty log texture so uch it could look 10x better with natural procedural genration and different"
+- **R139** | 11-29 19:24:36 | v0.53.60 | art | **done** | P2 | "still hat this shitty log texture so uch it could look 10x better with natural procedural genration and different"
   - warmer bark (c308a81); procedural variants not verified, logs reported again 11-30. Source: report row 71; 2026-11-29/192436-276-v0.53.60-mac-chrome.webp
+  - 2026-12-03 art: smooth barks grain up the trunk (271ece6); other styles rebuilt earlier. Tile sheet only.
 - **R140** | 11-29 19:24:53 | v0.53.60 | art | **open** | P3 | "this one needs more variation and procedrual genration for the details"
   - more variation and procedural detail; no proof. Source: report row 72; 2026-11-29/192453-766-v0.53.60-mac-chrome.webp
 - **R141** | 11-29 19:25:17 | v0.53.60 | art | **open** | P2 | "whats up wit hteh tree shapes and leaf placement could be a lot better and more natural"
@@ -333,6 +339,7 @@ Built 2026-12-03. Sources: `saves/reports/index.jsonl` (290 rows), the README.md
   - far 1:1 structures (fa0c94b) replaced the light blocks (he confirms in the next report). Source: report row 77; 2026-11-29/195054-742-v0.53.64-mac-chrome.webp
 - **R154** | 11-29 19:51:54 | v0.53.64 | art | **open** | P2 | "alright now it switcehd thats good. the lights of fires and activity should slightly flicekr naturally. and we ned more lights and holes in these castles"
   - light flicker done (src/flicker.js); more castle lights and window holes not shown. Source: report row 78; 2026-11-29/195154-970-v0.53.64-mac-chrome.webp
+  - 2026-12-03 art: flicker is in src/flicker.js; more castle lights and holes need the castle generator, still open.
 - **R155** | 11-29 19:52:40 | v0.53.64 | rendering | **open** | P3 | "too m,iuch nosie in the grass by the huge hill"
   - rendering rounds since changed this; not verified on his M1. Source: report row 79; 2026-11-29/195240-673-v0.53.64-mac-chrome.webp
 - **R156** | 11-29 19:53:33 | v0.53.64 | rendering | **open** | P1 | "what happened why did it swap suddley to thsi gray mess? and there is so much flciekr in the pixel art system. so much nosie"
@@ -685,6 +692,7 @@ Built 2026-12-03. Sources: `saves/reports/index.jsonl` (290 rows), the README.md
 - **R329** | 11-30 14:23:01 | v0.53.112 | art | **open** | P1 | "The log has no color and looks gray in contrast to the leaves. the log needs to fix its lighting"
   - bark round 15 (ac58df7); logs reported grey again 12-01 (row 236). Source: report row 202; 2026-11-30/142301-770-v0.53.112-mac-chrome.webp
   - 2026-12-03 art: grey / orange barks recoloured (0556d8b), tile sheet + test/barkcolor; not yet confirmed by him.
+  - 2026-12-03 art: bark colour restored/strengthened, amberwood no longer taupe (4479eac); the shade lighting floor is in src/world.js. No in-game after-shot of a shaded trunk yet (debian GPU out of memory).
 - **R330** | 11-30 14:23:54 | v0.53.112 | art | **done** | P2 | "The plant block should USE the same foliage system as the plants and grass. all plants must use the same particle systme like the leaves adn grass"
   - plants drawn by the foliage field (src/grassfield.js). Source: report row 203; 2026-11-30/142354-376-v0.53.112-mac-chrome.webp
 - **R331** | 11-30 14:27:12 | v0.53.112 | art | **done** | P3 | "moss should look better"
