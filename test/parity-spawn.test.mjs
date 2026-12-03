@@ -59,8 +59,8 @@ test('bestiary: new kinds exist with brains and spawn rows; elites are named, to
   const { g } = setup(); g.player.vel = { x: 0, z: 0 }; g.player.hurt = () => true; g.ticks = 10;
   const st = { type: 'deep_stalker', def: MOBS.deep_stalker, pos: { x: 6, y: 65, z: 0 }, vel: { x: 0, y: 0, z: 0 }, ai: { cd: 0 }, h: 2.2, w: 0.8, onGround: true, hurt: 0 };
   const c = { dx: -6, dy: 0, dz: 0, dist: 6, target: true, game: g, face() {} };
-  AI.stalker(null, st, c); assert.ok(!st.mem, 'a still player is not heard');
-  g.player.vel = { x: 0.1, z: 0 }; AI.stalker(null, st, c); assert.ok(st.mem, 'footsteps are');
+  AI.deepstalker(null, st, c); assert.ok(!st.mem, 'a still player is not heard');
+  g.player.vel = { x: 0.1, z: 0 }; AI.deepstalker(null, st, c); assert.ok(st.mem, 'footsteps are');
 });
 
 test('structure markers: carts on mine rails (chest carts with loot), pen livestock kept with their chunk, the keep boss with guards; once only', async () => {

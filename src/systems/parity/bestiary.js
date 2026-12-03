@@ -24,10 +24,10 @@ D('burrower', { display: 'Burrower', ai: 'zombie', hostile: true, w: 0.8, h: 0.6
   model: () => quad({ body: '#7a6a5a', bw: 8, bh: 6, bl: 12, hw: 6, hh: 5, hd: 5, leg: 3, lw: 2, eye: '#f0d060', tusk: '#e8e0c8' }) });
 D('glow_crawler', { display: 'Glow Crawler', ai: 'spider', hostile: true, climbs: true, w: 0.9, h: 0.5, health: 12, damage: 2, speed: 0.14, xp: 5, drops: [[B.string, 0, 2, 1], [B.sunshard_dust ?? B.string, 0, 1, 0.3]],
   model: () => quad({ body: '#1a3a3a', head: '#2a5a5a', bw: 10, bh: 5, bl: 10, hw: 7, hh: 5, hd: 5, leg: 4, lw: 1.5, eye: '#60ffd0', glowEye: true, legs6: true }) });
-D('deep_stalker', { display: 'Deep Stalker', ai: 'stalker', hostile: true, w: 0.8, h: 2.2, health: 40, damage: 7, speed: 0.11, xp: 15, drops: [[B.hush_shard ?? B.bone, 1, 2, 1]],
+D('deep_stalker', { display: 'Deep Stalker', ai: 'deepstalker', hostile: true, w: 0.8, h: 2.2, health: 40, damage: 7, speed: 0.11, xp: 15, drops: [[B.hush_shard ?? B.bone, 1, 2, 1]],
   model: () => biped({ skin: '#2a2e34', shirt: '#1a1e24', pants: '#14181c', eye: '#2a2e34', tall: true, s: 1.15 }) });
 // hunts by sound alone: steps, broken blocks; blind to a still, quiet player
-AI.stalker = (E, e, c) => {
+AI.deepstalker = (E, e, c) => {   // its own name: 'stalker' is the forest's (mobs/forest.js) and this overwrote it
   const g = c.game, p = g.player;
   if (e.hurt > 8) e.mem = { x: p.pos.x, y: p.pos.y, z: p.pos.z, t: g.ticks };
   const moving = p && !p.sneak && Math.hypot(p.vel?.x || 0, p.vel?.z || 0) > 0.03 && c.dist < 16;

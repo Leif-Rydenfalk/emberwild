@@ -3,7 +3,7 @@
 // effects (saturation, bowls, poisoning). Node-safe: no three.js, no document; tests drive it with
 // test/fakeworld.mjs. Ids come from src/content/farming.js, which calls install() after registering.
 import { BLOCKS, ITEMS, BY_NAME as B } from './blocks.js';
-import { system, UI_SCREENS, BE_TYPES } from './registry.js';
+import { system, HOOKS, UI_SCREENS, BE_TYPES } from './registry.js';
 import { EFFECTS } from './effects.js';
 import { mulberry, seedFromString } from './noise.js';
 import { speciesFor, PROFILES } from './flora/species.js';
@@ -343,7 +343,7 @@ export function pickBerries(game, x, y, z, rng = rand) {
 export function trample(game, x, y, z) {
   const w = game.world; if (!isFarmland(w.get(x, y, z))) return false;
   const a = w.get(x, y + 1, z);
-  if (CROP[a] || (a > 0 && BLOCKS[a]?.shape === 'cross')) { const d = BLOCKS[a]; setB(game, x, y + 1, z, 0); if (d.drop) drop(game, d.drop, 1, x, y + 1, z); }
+  if (CROP[a] || (a > 0 && BLOCKS[a]?.shape === 'cross')) { const d = BLOCKS[a]; setB(game, x, y + 1, z, 0); for (const h of HOOKS.cropLost) h(game, x, y + 1, z); if (d.drop) drop(game, d.drop, 1, x, y + 1, z); }
   setB(game, x, y, z, B.dirt);
   return true;
 }
@@ -369,6 +369,7 @@ function plantOn(game, hit, stack) {
     if (hit.n[1] !== 0 || !cocoaSupport(w, hit.x + hit.n[0], hit.y, hit.z + hit.n[2])) return false;
     const x = hit.x + hit.n[0], z = hit.z + hit.n[2]; if (w.get(x, hit.y, z) !== 0) return false;
     setB(game, x, hit.y, z, base);
+    for (const h of HOOKS.sow) h(game, x, hit.y, z, base);
   } else {
     if (hit.n[1] !== 1 || w.get(hit.x, hit.y + 1, hit.z) !== 0) return false;
     const soil = CROP_KINDS[kind]?.soil;
@@ -376,6 +377,7 @@ function plantOn(game, hit, stack) {
     if (soil === 'ashsoil' && hit.id !== B.ashsoil) return false;
     if (soil === 'ground' && !isSoil(hit.id)) return false;
     setB(game, hit.x, hit.y + 1, hit.z, base);
+    for (const h of HOOKS.sow) h(game, hit.x, hit.y + 1, hit.z, base);
   }
   game.audio?.place?.('grass');
   if (game.player?.mode !== 'creative') game.player?.consumeHeld?.();

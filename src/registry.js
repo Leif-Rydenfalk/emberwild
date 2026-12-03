@@ -22,6 +22,6 @@ export function system(s) { const i = SYSTEMS.findIndex(x => x.name === s.name);
 //   click(game, 'attack' | 'use') -> true: a parity thing under the crosshair took the click (carts, boats); main.js attackOrMine / use
 //   inventory(game) -> true: this hook opened its own screen for the inventory key (riding a horse: its saddle, armour and packs); main.js keys
 //   fieldAt(field, x, y, z, f) -> a field to use instead (living things on top of the block field: pets at home, src/pets); src/magic/field.js at
-export const HOOKS = { playerMove: [], playerHurt: [], render: [], projectileHit: [], effectAdd: [], spawnMul: [], craft: [], click: [], mobSteer: [], place: [], blockDrop: [], fieldAt: [], inventory: [], loot: [], recipes: [] };   // recipes: (api {shaped, shapeless}) run once by finalizeRecipes, for packages recipes.js imports (no cycle)
+export const HOOKS = { playerMove: [], playerHurt: [], render: [], projectileHit: [], effectAdd: [], spawnMul: [], craft: [], click: [], mobSteer: [], place: [], blockDrop: [], sow: [], cropLost: [], fieldAt: [], inventory: [], loot: [], recipes: [] };   // recipes: (api {shaped, shapeless}) run once by finalizeRecipes, for packages recipes.js imports (no cycle)
 // shared services one package offers others: SERVICES.nav = { navigate, findPath, profileOf, unsafeStep, standable, cachedGet } (src/systems/parity/ai/nav.js)
 export const SERVICES = {};

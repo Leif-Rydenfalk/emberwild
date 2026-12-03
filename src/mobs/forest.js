@@ -28,7 +28,7 @@ def('hollowstag', { display: 'Hollowstag', w: 1.3, h: 2.6, health: 60, speed: 0.
 // (src/mobs/art/species/forest.js: the crouch, the freeze, the circling lean, the leap, the stag's lowered charge):
 // roam | flee | stalk | freeze | circle | hunt. A def with leap springs at you from a few blocks (e.leap counts the
 // ticks of the jump for the animator); a def with charge runs you down faster once it commits.
-AI.stalker = (E, e, c) => {
+export const stalk = AI.stalker = (E, e, c) => {
   const g = c.game, p = g.player, ai = e.ai;
   if (e.health < (ai.hp ?? e.def.health)) ai.angry = 600;
   ai.hp = e.health; if (ai.angry > 0) ai.angry--;

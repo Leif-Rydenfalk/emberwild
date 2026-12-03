@@ -4,7 +4,8 @@ import assert from 'node:assert/strict';
 import '../src/content/index.js';
 const { MOBS } = await import('../src/entities.js');
 await import('../src/mobs/forest.js');
-const { NIGHTKIN, tickKin, speak, touch, DARK } = await import('../src/mobs/nightfolk.js');
+const { NIGHTKIN, tickKin, speak, touch, DARK, given, nightfolk } = await import('../src/mobs/nightfolk.js');
+const { AI } = await import('../src/registry.js');
 const { state } = await import('../src/systems/rarenights.js');
 
 function world({ light = 0 } = {}) {
@@ -35,4 +36,21 @@ test('the mourner speaks and leaves a shard; the moonstag only for one who creep
   speak({ game: g, ent: m }); assert.ok(m.dead); assert.equal(drops.length, 1);
   touch({ game: g, ent: s }); assert.ok(!s.dead && s.ai.shy > 0); assert.equal(drops.length, 1);
   g.player.sneak = true; touch({ game: g, ent: s }); assert.ok(s.dead); assert.equal(drops[1][1], 3);
+});
+test('one night gives two shards of mourners and one stag, even after a reload', () => {
+  for (const [kind, use, gifts] of [['green', speak, 2], ['silver', touch, 1]]) {
+    nightfolk.load(null);
+    const { g, list, drops } = world(); g.player.sneak = true; state.on = kind;
+    for (let k = 0; k < 40; k++) { tickKin(g); for (const e of live(list)) use({ game: g, ent: e }); if (k === 20) nightfolk.load(nightfolk.save()), state.on = kind; }
+    assert.equal(drops.length, gifts, kind);
+  }
+  nightfolk.load(null); state.on = null; assert.equal(given.day, -1);
+});
+test('a redmaw does not come in on someone in lamplight until struck', () => {
+  const mk = () => ({ def: MOBS.redmaw, pos: { x: 0, y: 65, z: 8 }, vel: { x: 0, y: 0, z: 0 }, ai: { cd: 0 }, health: MOBS.redmaw.health, hurt: 0, w: 0.7 });
+  const c = (light) => ({ dist: 4, dx: 0, dy: 0, dz: -4, target: true, face() {}, game: { daylight: 0, player: { pos: { x: 0, y: 65, z: 4 }, yaw: 0, health: 20, hurt() { throw new Error('hit in the light'); } }, world: { blockLightAt: () => light } } });
+  const e = mk();
+  for (let k = 0; k < 50; k++) { const r = AI.redmaw({}, e, c(14)); assert.ok(r.mz >= 0, 'backs off, never closer'); }
+  assert.equal(MOBS.redmaw.ai, 'redmaw');
+  const dark = mk(); AI.redmaw({ list: [] }, dark, { ...c(0), dist: 12, dz: -12 }); assert.notEqual(dark.ai.mode, 'roam');
 });

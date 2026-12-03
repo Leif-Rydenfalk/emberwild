@@ -6,7 +6,7 @@
 //            sworn within reach eats one each. Nothing is eaten unless you offer it.
 // No per-frame work: two hooks and the follower's own once-a-second step. Pure (node tests drive it).
 import { HOOKS, system } from '../registry.js';
-import { ITEMS, BLOCKS } from '../blocks.js';
+import { ITEMS, BLOCKS, BY_NAME as B } from '../blocks.js';
 import { hash3 } from '../noise.js';
 import { topProps } from '../itemprops.js';
 import { unitsOf } from '../magic/essence.js';
@@ -26,13 +26,23 @@ function placeName(g, x, z, nouns, salt) {
 export const fieldName = (g, x, z) => placeName(g, x, z, FIELD, 41);
 export const hearthName = (g, x, z) => placeName(g, x, z, HEARTH, 83);
 
+function remember(g, x, y, z) {
+  sown.add(posKey(g, x, y, z));
+  while (sown.size > HOME.max) sown.delete(sown.values().next().value);
+}
+// carrots, potatoes and beet seeds are planted by farming.js; wheat seeds are placed like a block, and main.js
+// refuses them after this hook, so the same conditions are asked here first
+HOOKS.sow.push(remember);
+HOOKS.cropLost.push((g, x, y, z) => { sown.delete(posKey(g, x, y, z)); });
 HOOKS.place.push((g, o) => {
   if (BLOCKS[o?.place]?.crop !== 0) return;
-  sown.add(posKey(g, o.x, o.y, o.z));
-  while (sown.size > HOME.max) sown.delete(sown.values().next().value);
+  const w = g.world;
+  if (w.get && (!BLOCKS[Math.max(0, w.get(o.x, o.y, o.z))]?.replaceable || w.get(o.x, o.y, o.z) < 0 || w.get(o.x, o.y - 1, o.z) !== B.farmland)) return;
+  remember(g, o.x, o.y, o.z);
 });
 // breaking a crop you sowed: ripe, it comes up Home-grown; either way the furrow is forgotten
 HOOKS.blockDrop.unshift((g, x, y, z, id) => {
+  if (BLOCKS[id]?.crop === undefined) sown.delete(posKey(g, x, y + 1, z));   // the soil goes: the crop on it is lost
   if (BLOCKS[id]?.crop === undefined) return undefined;
   const k = posKey(g, x, y, z);
   if (!sown.delete(k) || BLOCKS[id].crop < 3) return undefined;
