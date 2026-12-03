@@ -131,7 +131,7 @@ test('FarForest (main thread): a worker message fills the library texture once, 
   const lift = new Float32Array(T * T).fill(0); lift[5] = 6;
   const VS = 'attribute vec2 fc;\nattribute float born; varying float vBorn;\nvoid main() {\n  vec3 p = position;\n  vec4 mv = viewMatrix * vec4(p, 1.0);\n  gl_Position = projectionMatrix * mv;\n  vBorn = born;\n}';
   const FS = 'void main() {\n  vec4 t = vec4(1.0);\n#ifndef EW_SOLID\n  // The opaque material\n#endif\n  gl_FragColor = t;\n}';
-  const hmap = { image: { data: new Float32Array(T * T * 4 * 4).fill(100) }, ups: 0, addLayerUpdate() { this.ups++; }, needsUpdate: false };
+  const hmap = { image: { data: new Float32Array(T * T * 4 * 4).fill(100), width: T }, ups: 0, addLayerUpdate() { this.ups++; }, needsUpdate: false };
   const lod = { game: { mobile: false, world: { mats: { opaque: { vertexShader: VS, fragmentShader: FS, uniforms: {}, defines: { EW_SOLID: '' }, side: THREE.FrontSide } } } }, uniforms: { lodProj: { value: null }, mask: { value: null }, maskInfo: { value: null } }, group: new THREE.Group(), tiles: new Map(), hmap, PH: 99, farTiles: true };
   const F = new FarForest(lod);
   assert.ok(F.on);
@@ -163,4 +163,19 @@ test('FarForest (main thread): a worker message fills the library texture once, 
     }
   }
   assert.equal(checked, drawn);
+  // a near tile (cells of 4) inside the forest tile, its sprite trees not in yet: it lends the same trees, each on the
+  // near tile's own ground (layer 2: dry at y 77), so no tree vanishes on approach; its sprites in, the lending stops
+  const L2 = hmap.image.data.subarray(2 * T * T * 4, 3 * T * T * 4); for (let k = 0; k < T * T; k++) { L2[k * 4] = 77; L2[k * 4 + 1] = -1; }
+  lod.tiles.set(S + ':' + x0 + ':' + z0, t);
+  const near = { x: x0, z: z0, size: S / 2, ready: true, preview: false, layer: 2, box: true };
+  const inNear = Array.from({ length: nTrees }, (_, i) => i * FOREST_STRIDE).filter(j => inst[j] < x0 + S / 2 && inst[j + 2] < z0 + S / 2 && meshed.has(inst[j + 3])).length;
+  assert.ok(inNear > 3, `${inNear} trees in the near tile`);
+  F.dirty = true; F.fill([near]);
+  assert.equal(F.stats.trees, inNear, 'the near tile shows every tree of its square');
+  assert.equal(F.stats.borrowed, 1);
+  for (const me of F.meshes) if (me) for (let i = 0; i < me.geometry.instanceCount; i++) assert.equal(me.geometry.attributes.ti.array[i * 4 + 1], 77, 'on the near ground');
+  near.preview = true; F.dirty = true; F.fill([near]);
+  assert.equal(F.stats.trees, 0, 'a preview tile lends nothing (its heights are not the final ground)');
+  near.preview = false; near.trees = new Float32Array(0); F.dirty = true; F.fill([near]);
+  assert.equal(F.stats.trees, 0, 'its sprites are in: the voxel trees leave');
 });

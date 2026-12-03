@@ -14,7 +14,7 @@
 // Tiles with cells of 8 blocks draw the 2-block voxel model, cells of 16 the 4-block one (a voxel ~1-2 far pixels).
 import * as THREE from '../../vendor/three.module.js';
 import { farVertex } from './farvert.js';
-import { FOREST_STRIDE } from './forestgen.js';
+import { FOREST_STRIDE, tileGround } from './forestgen.js';
 import { VSTRIDE } from './treelib.js';
 
 const TW = 512, VPL = TW * TW, L0 = 2, LMAX = 8;   // library texture: layers of 262144 vertices (4 MB), 2 at first, doubled when full, up to 8
@@ -33,7 +33,8 @@ export const TREE_PULL = `
   int tk = tMir ? (tc == 1 ? 2 : tc == 2 ? 1 : tc == 4 ? 3 : tc == 5 ? 2 : 0) : (tc == 3 ? 0 : tc == 4 ? 2 : tc == 5 ? 3 : tc);   // mirrored: reversed winding
   vec4 tcp = lodProj * (viewMatrix * vec4(ti.xyz + vec3(0.0, 8.0, 0.0), 1.0));
   float tmg = 22.0 * max(abs(lodProj[0][0]), abs(lodProj[1][1]));
-  tDead = float(tq) >= tm.y || tcp.w < -22.0 || abs(tcp.x) > tcp.w + tmg || abs(tcp.y) > tcp.w + tmg;
+  tDead = float(tq) >= tm.y || tcp.w < -22.0 || abs(tcp.x) > tcp.w + tmg || abs(tcp.y) > tcp.w + tmg
+    || dot(ti.xz - cameraPosition.xz, ti.xz - cameraPosition.xz) < 1600.0;   // never within 40 blocks: a 2-block voxel tree there is a wall of giant leaf blocks (the chunks bring the real tree)
   uvec4 td = uvec4(512u << 22 | 1024u << 10 | 512u, 0u, 0u, 0u);
   if (!tDead) { int tv = int(tm.x + 0.5) + tq * 4 + tk; td = texelFetch(treeVox, ivec3(tv & 511, (tv >> 9) & 511, tv >> 18), 0); }
   vec3 tp = vec3(float(td.r & 1023u) - 512.0, float((td.r >> 10) & 4095u) - 1024.0, float(td.r >> 22) - 512.0) * 0.5 - vec3(0.5, 0.0, 0.5);
@@ -150,7 +151,8 @@ export class FarForest {
   // the instance buffers from the shown tiles (lod.js update, when the picked set changes or trees arrive). A shown far
   // tile whose trees are not in yet borrows the trees inside it from a coarser or finer tile that has them (the same
   // trees: placement does not depend on the tile), so a level switch never takes the forest away. Near tiles (cells of
-  // 2-4: their sprite trees, lod/fartrees.js) never borrow: a far tile's trees stand on its coarse ground.
+  // 2-4) draw their sprite trees (lod/fartrees.js); until those arrive they borrow the voxel trees too, each set on the
+  // near tile's own ground (its height layer), so a tree never vanishes on approach when the tile turns finer.
   fill(picked) {
     if (!this.on) return;
     // the view: tiles outside a widened view cone are not submitted at all (their trees would only be culled vertex by
@@ -168,16 +170,17 @@ export class FarForest {
     const tiles = this.lod.tiles, key = (x, z, s) => s + ':' + x + ':' + z, SL = this.slotList;
     const n = new Int32Array(B1 + 1), TI = this._ti || (this._ti = []), TM = this._tm || (this._tm = []);
     let total = 0, nt = 0, borrowed = 0, quads = 0;
-    const put = (L, f, x0, z0, x1, z1) => {
+    const put = (L, f, x0, z0, x1, z1, gr = null) => {
       for (let i = 0; i < L.length && total < MAXI; i += FOREST_STRIDE) {
         const x = L[i], z = L[i + 2]; if (x < x0 || x >= x1 || z < z0 || z >= z1) continue;
+        const y = gr ? gr(x, z) : L[i + 1]; if (!(y === y)) continue;   // re-grounded: water or a cliff on the finer tile
         const s = SL[L[i + 3]]; if (!s) continue;
         const r = s.f[f] || s.f[f === 2 ? 4 : 2]; if (!r) continue;
         let b = B0; while ((1 << b) < r.quads && b < B1) b++;
         if (r.quads > 1 << B1) continue;
         let A = TI[b], M = TM[b], k = n[b];
         if (!A || A.length < (k + 1) * 4) { const a2 = new Float32Array(Math.max(1024, (k + 1) * 2) * 4), m2 = new Float32Array(a2.length / 2); if (A) { a2.set(A); m2.set(M); } TI[b] = A = a2; TM[b] = M = m2; }
-        A[k * 4] = x; A[k * 4 + 1] = L[i + 1]; A[k * 4 + 2] = z; A[k * 4 + 3] = L[i + 4];
+        A[k * 4] = x; A[k * 4 + 1] = y; A[k * 4 + 2] = z; A[k * 4 + 3] = L[i + 4];
         M[k * 2] = r.off; M[k * 2 + 1] = r.quads;
         n[b] = k + 1; total++; quads += r.quads;
       }
@@ -195,7 +198,17 @@ export class FarForest {
       if (!seen(t)) { culled++; continue; }
       const S = t.size, x1 = t.x + S, z1 = t.z + S, cell = S / 64, f = cell >= 16 ? 4 : 2;
       if (t.forest) { put(t.forest, t.forestF || f, t.x, t.z, x1, z1); nt++; continue; }
-      if (cell > 16 || cell <= 4) continue;
+      if (cell <= 4) {   // a near tile: sprites once they are in, until then the forest's trees on this tile's ground
+        if (t.trees || t.preview || !(t.layer >= 0) || t.layer === this.lod.PH) continue;
+        const H = this.lod.hmap?.image, T = H?.width; if (!T) continue;
+        const gr = tileGround(H.data.subarray(t.layer * T * T * 4, (t.layer + 1) * T * T * 4), T, t.x, t.z, cell, t.box !== false, 4);
+        for (let P = S * 2; P <= S * 8; P *= 2) {
+          const p = tiles.get(key(Math.floor(t.x / P) * P, Math.floor(t.z / P) * P, P));
+          if (p?.forest) { put(p.forest, 2, t.x, t.z, x1, z1, gr); borrowed++; break; }
+        }
+        continue;
+      }
+      if (cell > 16) continue;
       let done = false;
       for (let P = S * 2; P <= S * 8 && !done; P *= 2) {
         const p = tiles.get(key(Math.floor(t.x / P) * P, Math.floor(t.z / P) * P, P));
