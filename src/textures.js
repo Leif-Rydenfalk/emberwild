@@ -1593,9 +1593,13 @@ Object.assign(painters, {
     }
   },
   packed_ice: (i, r) => {
-    const rp = R('#5a80c8', '#7aa0e0', '#98bcf2', '#bad4fa', '#e0eeff');
-    const C2 = cells(r, 6, 5);
-    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) { const k = at(x, y), e = C2.d2[k] - C2.d1[k]; px(i, x, y, e < 0.7 ? rp[4] : pick(rp, 0.2 + C2.tone[C2.id[k]] * 0.5 + (e < 1.6 ? 0.2 : 0))); }
+    // glacier ice (Leif: "the ice texture needs to fix the spike ice texture"): the old cell net with white borders read
+    // as a chain-link lattice up a whole frost spire. Now: a dense cloudy body in soft sideways pressure bands, close
+    // tones (calm from far off), and one or two short pale healed cracks
+    const rp = R('#6f93cc', '#7ea2d8', '#8cb0e2', '#9bbeea', '#aecdf0');
+    const H = fbm(r, [[2, 4, 0.6], [4, 8, 0.4]]);
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) px(i, x, y, pick(rp, 0.12 + H[at(x, y)] * 0.76 + lightOf(H, x, y) * 0.7));
+    for (let k = 0; k < 2; k++) walk(r, (r() * 16) | 0, (r() * 16) | 0, 4 + ((r() * 4) | 0), (x, y) => pxw(i, x, y, hex('#c6dcf6')), k ? -1 : 1);
   },
   trodden_path: (i, r) => {
     const rp = R('#5a4228', '#74583a', '#8a6c48', '#a08260', '#b89a78');
