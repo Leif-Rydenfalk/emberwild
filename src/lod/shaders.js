@@ -461,15 +461,14 @@ void main() {
   vec3 lit = skyLight + ambient, key = keyRad * max(dot(n, keyDir), 0.0) * 0.9;
   vec3 c;
   if (vWet > 0.99) {
-    // water: world-space swell in three wavelengths (7, 45, 300 m); each fades out once its wavelength nears
-    // the pixel footprint, so far sea keeps visible swell, a bluer-than-horizon reflection and sun glitter
-    // without moire. Darker body than the sky so it never reads as pale ground.
+    // water: the chunk water's surface (lod/watershade.js): the same wave field calming with distance like the chunk,
+    // the same Fresnel and glint. Darker body than the sky so it never reads as pale ground.
     vec3 V = normalize(vWorld - cameraPosition);
-    // one water look (lod/watershade.js): the chunk sea's wind-aligned waves, Fresnel and glint, faded at the footprint
+    // one water look (lod/watershade.js): the chunk sea's wind-aligned waves, Fresnel and glint, calming with distance
     // round 12 (night sea too bright a blue): the body under the moon darkens and greys with the night grade (post.js night)
     float nW = clamp((0.5 - daylight) / 0.25, 0.0, 1.0);
     vec3 wb = alb * (lit + key); wb = mix(wb, vec3(dot(wb, vec3(0.2126, 0.7152, 0.0722))), 0.45 * nW) * (1.0 - 0.7 * nW);
-    c = lodWater(wb, V, vWorld.xz, fw);
+    c = lodWater(wb, V, vWorld.xz, length(vWorld - cameraPosition));
   } else {
     // the chunk shader's face shades (top 1, z sides 0.8, x sides 0.62, bottom 0.5), blended by the normal so
     // smooth far facets shade like the blocks they stand for
@@ -669,12 +668,12 @@ void main() {
   float fw = max(max(fwidth(vWorld.x), fwidth(vWorld.z)), fwidth(vWorld.y));   // world metres per pixel
   vec3 c;
   if (kind == 2) {
-    // water (= the LOD sea before): depth colour, world-space swell fading at the pixel footprint, sky reflection, glint
+    // water (= the LOD sea before): depth colour, then the shared chunk-water surface (lod/watershade.js)
     vec3 body = mix(vec3(0.26, 0.6, 0.96), vec3(0.13, 0.36, 0.86), clamp(vDepth * 2.0, 0.0, 1.0)) * vCol * 2.0;
     vec3 V = normalize(vWorld - cameraPosition);
     float nW = clamp((0.5 - daylight) / 0.25, 0.0, 1.0);   // round 12: = the LOD sea's night body
     vec3 wb = pow(body, vec3(2.2)) * 0.75 * (skyLight + ambient + keyRad * max(keyDir.y, 0.0) * 0.9); wb = mix(wb, vec3(dot(wb, vec3(0.2126, 0.7152, 0.0722))), 0.45 * nW) * (1.0 - 0.7 * nW);
-    c = lodWater(wb, V, vWorld.xz, fw);
+    c = lodWater(wb, V, vWorld.xz, length(vWorld - cameraPosition));
   } else {
     // the chunk's macro variation (two octaves at ~11 and ~37 blocks) and simulated block texture, fading at the footprint
     vec3 bp = floor(vWorld - n * 0.02);

@@ -89,11 +89,26 @@ test('surface ring patches over a river carry the real water surface at every le
 test('the LOD sea uses the chunk water wave field and Fresnel (one look near and far)', async () => {
   const world = readFileSync(new URL('../src/world.js', import.meta.url), 'utf8');
   const lodSh = readFileSync(new URL('../src/lod/shaders.js', import.meta.url), 'utf8');
-  const { LOD_WATER_GLSL: W } = await import('../src/lod/watershade.js');
-  const lam = '7.0 / (1.0 + fi * 0.93 + fi * fi * 0.12)', fres = '0.05 + 0.95 * pow(1.0 - max(dot(';
-  assert.ok(world.includes(lam) && W.includes(lam), 'the same five wavelengths (7 .. 1.2 blocks) near and far');
-  assert.ok(world.includes(fres) && W.includes(fres), 'the same Fresnel law near and far');
-  assert.match(W, /uniform vec2 windDir; uniform float windStr;/, 'far waves run with the shared wind');
-  assert.ok((lodSh.match(/c = lodWater\(wb, V, vWorld\.xz, fw\);/g) || []).length === 2, 'both LOD water branches (tiles, sections) use it');
-  assert.ok(!/0\.06 \+ 0\.5 \* pow\(1\.0 - clamp\(-V\.y/.test(lodSh), 'the old LOD-only Fresnel is gone');
+  const { LOD_WATER_GLSL: W, WAVE_GLSL } = await import('../src/lod/watershade.js');
+  // one source: world.js pastes the shared block and keeps no copy of its own
+  assert.ok(world.includes('${WAVE_GLSL}') && W.includes(WAVE_GLSL), 'chunk water and LOD sea paste the same WAVE_GLSL');
+  assert.equal((world.match(/vec2 waveSlope\(/g) || []).length, 0, 'world.js keeps no hand copy of waveSlope');
+  assert.match(world, /sl = ws \* \([^;]*\) \* waveFade\(vFog\);/, 'chunk waves calm with waveFade');
+  assert.match(world, /float frL = seaFresnel\(-Vd\.y, 1\.0\);/, 'chunk far weight is the LOD sea law (review: was the old 0.06 + 0.5 Schlick^5 law)');
+  for (const src of [world, lodSh, W]) assert.ok(!/0\.06 \+ 0\.5 \* pow/.test(src), 'the old LOD-only Fresnel is gone everywhere');
+  assert.ok(!/45\.0|300\.0/.test(W), 'no long single-heading swells (they drew straight stripes over the far sea)');
+  assert.match(W, /float wf = waveFade\(d\);/, 'the LOD waves calm with the same distance law');
+  assert.match(W, /if \(reflOn > 0\.5\)/, 'the LOD glint obeys the water-reflection option');
+  assert.equal((lodSh.match(/c = lodWater\(wb, V, vWorld\.xz, length\(vWorld - cameraPosition\)\);/g) || []).length, 2, 'both LOD water branches (tiles, sections) use it');
+  // numbers: evaluate the shared GLSL helpers in JS and check the hand-over (both sides flat past 120 blocks)
+  const fn = (name) => { const m = WAVE_GLSL.match(new RegExp(`float ${name}\\(([^)]*)\\)\\{ return ([^;]+); \\}`)); return new Function(...m[1].split(',').map((x) => x.trim().split(' ')[1]), 'smoothstep', 'clamp', 'mix', 'pow', 'min', `return ${m[2]};`); };
+  const ss = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+  const cl = (x, a, b) => Math.min(b, Math.max(a, x)), mx = (a, b, t) => a + (b - a) * t;
+  const fade = (d) => fn('waveFade')(d, ss, cl, mx, Math.pow, Math.min), fres = (c, r) => fn('seaFresnel')(c, r, ss, cl, mx, Math.pow, Math.min);
+  assert.equal(fade(20), 1); assert.equal(fade(120), 0); assert.equal(fade(400), 0);
+  for (const cv of [0.05, 0.1, 0.3, 0.6, 0.9]) {
+    const chunkFar = fres(cv, 1), lodFar = fres(cv, 1) * mx(0.92, 1, ss(48, 160, 200));
+    assert.ok(Math.abs(chunkFar - lodFar) < 1e-9, `same reflection weight at the hand-over (cos ${cv})`);
+  }
+  assert.ok(Math.abs(fres(0.1, 1) - 0.58) < 1e-9 && fres(0.3, 1) > 0.4 && fres(0.3, 1) < 0.45, 'the reviewer\'s numbers: 0.58 at cos 0.1, ~0.43 at cos 0.3');
 });

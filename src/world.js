@@ -22,6 +22,7 @@ import { filterRGB, lightColor } from './light.js';
 import { FLICKER_GLSL, FlickerField } from './flicker.js';   // light flicker: band-limited noise per source, never a sine
 import { waterlogged } from './fluids.js';
 import { TONE_GLSL, makeWaterNormals, CLOUD_FIELD, EVIL_GLSL } from './sky.js';
+import { WAVE_GLSL } from './lod/watershade.js';   // the one water surface (waves, distance calm, sea Fresnel) shared with the LOD sea
 import { isBladePlant } from './grass.js';
 import { PROBE_GLSL } from './render/vibrant/probeglsl.js';   // Vibrant voxel GI probe lookup   // plants drawn as pixel blades near the camera (tileInfo flag 16)   // HDR finish (ewOut) shared with sky, clouds, particles, LOD
 import { api, apiBase } from './profile.js';   // /api on this origin or the shared ops-1 server
@@ -147,24 +148,9 @@ ${EVIL_GLSL}
 #endif
 uniform sampler2D waterN;   // sky.js makeWaterNormals: tileable wave normals (linear-filtered here: smooth water)
 uniform vec2 windDir; uniform float windStr;   // the shared wind (waves run with it)
-// water surface detail (water builder): two octaves of the wave normal map, scrolled with the wind (or along the
-// flow of a sloped river), scaled by shore distance (open sea rough, ponds calm). Returns the xz slope.
-vec2 waveSlope(vec2 p, vec2 flow, float rough){
-  // r15: ONE wave field (Leif: "small waves that follow the flow", "waves coherent"): five travelling sine components that all run
-  // along the same heading (the wind, or the flow of a sloped river) with small angle offsets and incommensurate wavelengths
-  // (7 .. 1.2 blocks), phase speed ~ sqrt(wavelength) like real water waves. The slope is the analytic derivative, so crests are
-  // long, aligned and coherent (not scrolling noise); the same function in the LOD sea (lod/shaders.js) is the far view's swell.
-  vec2 hd = windDir * (0.35 + 0.55 * windStr) + flow * 1.2; float hl = length(hd); vec2 D = hl > 1e-3 ? hd / hl : vec2(1.0, 0.0);
-  float sp = 0.6 + 0.8 * min(hl, 1.5);
-  vec2 s = vec2(0.0);
-  for (int i = 0; i < 5; i++) {
-    float fi = float(i), lam = 7.0 / (1.0 + fi * 0.93 + fi * fi * 0.12), k = 6.2832 / lam, ang = (fract(fi * 0.618 + 0.13) - 0.5) * 0.9;
-    vec2 Di = vec2(D.x * cos(ang) - D.y * sin(ang), D.x * sin(ang) + D.y * cos(ang));
-    float a = (0.9 - 0.13 * fi) * (i < 3 ? 0.5 + 0.5 * rough : 0.6 + 0.4 * rough);
-    s += Di * a * cos(k * dot(Di, p) - time * sp * sqrt(k) * 1.1 + fi * 1.7);
-  }
-  return s * 0.75;
-}
+// water surface (water builder): the one wave field, its distance calm and the sea Fresnel are shared with the LOD sea
+// (lod/watershade.js WAVE_GLSL: waveSlope, waveFade, seaFresnel), so the near and the far water cannot drift apart
+${WAVE_GLSL}
 uniform float hfog, hfogH, fogSky, wet;   // wet: 0..1 ground wetness (rain builds it, it dries after; main.js)
 uniform float aoK, reflOn, leafFast, fogK, scatterK;   // Options (settings baseline v3): AO strength, water reflections, fast leaves, fog, volumetric in-scatter
 float hfogAmt(vec3 cam, vec3 p, float dens, float H){
@@ -1000,7 +986,7 @@ void main() {
     vec2 wq = floor(vWorld.xz * 16.0) / 16.0 + 1.0 / 32.0;
     // far out the texel-snapped wave field aliases into moire rings (a texel is a fraction of a pixel): it calms to the
     // mean surface with distance
-    vec2 ws = waveSlope(wq, flow, rough), sl = ws * (0.09 + 0.24 * rough + 0.3 * slope) * (1.0 - smoothstep(32.0, 120.0, vFog));
+    vec2 ws = waveSlope(wq, flow, rough), sl = ws * (0.09 + 0.24 * rough + 0.3 * slope) * waveFade(vFog);
     vec3 wv0 = normalize(vec3(-sl.x, 1.0, -sl.y));
     vec3 wn = normalize(mix(wv0, Nu, slope * 0.5));
     vec3 Vd = normalize(vWorld - cameraPosition);
@@ -1075,7 +1061,7 @@ void main() {
       // (open sea: a broad glittering path, a pond: a sharp dot); Classic keeps a flat-normal sky Fresnel only
       vec3 nR = wn;
       vec3 R = reflect(Vd, nR); R.y = abs(R.y);   // waves never mirror below the horizon
-      float fr = 0.05 + 0.95 * pow(1.0 - max(dot(-Vd, nR), 0.0), 2.6);   // r15 wet: a stronger reflection at mid angles (was 0.02 + Schlick^5)
+      float fr = 0.05 + 0.95 * pow(1.0 - max(dot(-Vd, nR), 0.0), 2.6);   // r15 wet: a stronger reflection at mid angles (was 0.02 + Schlick^5); = seaFresnel before its cap
       fr = min(1.0, fr + ripA);   // the crest texels catch the sky
       // grazing views (Leif: water at a low angle read as a pale white mirror): a wavy surface never mirrors fully - the
       // facets tilted toward you show the water's body between the reflecting ones, more so the rougher it is - so the
@@ -1115,8 +1101,9 @@ void main() {
         if (wCP && wS.a < 0.99) { vec4 sk = screenSky(rv); float ka = sk.a * (1.0 - trA) * (1.0 - wS.a) * mix(0.12, 1.0, skyV); float A = wS.a + ka; if (A > 1e-3) wS = vec4((wS.rgb * wS.a + sk.rgb * ka) / A, A); }
 #endif
       }
-      // far out the LOD sea's own Fresnel (0.06 + 0.5 Schlick, x 0.7): the ring water meets it without a step
-      float frL = (0.06 + 0.5 * pow(1.0 - clamp(-Vd.y, 0.0, 1.0), 5.0)) * 0.7;
+      // far out the LOD sea's weight (lod/watershade.js lodWater: seaFresnel of the calm open sea, the same law and cap as
+      // fr here): the ring water meets it without a step (round 16 review: this was still the old LOD law, 2-4x weaker)
+      float frL = seaFresnel(-Vd.y, 1.0);
       wRefl = refl - wGlint; wW = mix(fr * 0.92, frL, smoothstep(48.0, 160.0, vFog)) * (1.0 - wFoam * 0.6);
       c = mix(c, refl, fr * 0.92); alpha = mix(alpha, 1.0, fr);
     } else {
