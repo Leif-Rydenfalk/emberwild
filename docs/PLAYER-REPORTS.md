@@ -4,7 +4,7 @@
 
 - Whole ledger now: 226 open, 182 done, 12 unclear (420 lines).
 - This round: 19 done, 44 open with a reason (stuck or partial), 25 open and not reached, 6 rejected in review and open.
-- Urgent: R144 can freeze the game or MP server (endless loop in src/spawns.js); not fixed.
+- R144 freeze (endless loop in src/spawns.js) fixed in 8227b7c, node test only.
 - Not tied to a report, open: test/villagers 'cartography_table has a recipe' fails and test/budget never exits (both also at fd6aad7); test/gen-identity fails 3 of 4 on HEAD (worldgen/flora owner); test/farforest failed 0/2 without the art changes (not re-run); test/shaderdefines test 2 fails (also true of HEAD before the art commit); main.js enchant fallback counts only the exact 'bookshelf' id (read only). The ui lane was given no further reports.
 
 Built 2026-12-03. Sources: `saves/reports/index.jsonl` (290 rows), the README.md Backlog section, `~/dev/mc-lod/ops1-takeover/ORDERS-WEEK-2026-12-03.md` section 3 games (GA-n), `agent/GA-TRIAGE-2026-12-03.md`.
@@ -377,6 +377,7 @@ Built 2026-12-03. Sources: `saves/reports/index.jsonl` (290 rows), the README.md
   - a walled-in floor (ravine, gorge, pit) is dark at noon: monsters spawn there and the undead there do not burn (176c20c; src/spawns.js deepShade, test/shadespawn.test.mjs through findSpot). c923c45 alone had almost no effect. A single cliff foot with open sky on the other side stays safe. Not yet seen in play. Source: report row 76; 2026-11-29/192641-758-v0.53.60-mac-chrome.webp
   - 2026-12-03 fix (e150869): only natural ground counts as a wall, so trunks, canopies and buildings no longer darken floors at noon; real-worldgen forests 0 dark (test/shadespawn.test.mjs). Not seen in play.
   - 2026-12-03 round: reopened, URGENT: e150869 can loop forever and freeze the game or MP server. src/spawns.js topTerrain repeats while w.top returns -1 (unloaded column) and low <= -1; reproduced with HeadlessWorld.top (killed after 20 s), not in a browser. Fix: stop when the lookup returns -1 or does not go lower; add a negative-y unloaded-column test.
+  - 2026-12-03 night: loop fixed (8227b7c, test/shadespawn.test.mjs 7/7). Not seen in play.
 - **R145** | 11-29 19:33:03 | - | rendering | **done** | P3 | "so the pixaltion system is a stylized version of anti aliasing. we can render many pixels as one pixle and therefore simulate a bigger antialiasing + get a faster rendering adn make it look better nad more detail, in theraoy"
   - src/pxgrid.js. Source: GA-31
 - **R146** | 11-29 19:33:22 | - | gameplay | **done** | P3 | "publish everything"

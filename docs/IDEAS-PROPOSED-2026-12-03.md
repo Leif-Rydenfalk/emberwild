@@ -18,16 +18,18 @@ out. Check what already exists first (several are partly built).
 
 ## State, 2026-12-03 night (node tests and smoke only; none of it seen or played in a browser yet)
 
-- 0 built (src/storepile.js): woodpile, stone stack, coal heap, sack stack, earth heap; recipe 3 sticks + 1 of the good.
+- 0 built (src/storepile.js): woodpile, stone stack, coal heap, sack stack, earth heap; recipe 3 sticks + 1 of the good
+  (woodpile: most logs; coal heap: coal or charcoal; the others only cobblestone, wheat, dirt). Silk Touch gives the empty pile.
   Use puts the held stack on or takes one off; sneak + use does everything; funnels work; breaking drops everything.
 - 1 built (src/villagers/livedin.js; store woodpiles in village yards in new worlds only, siteRules 3).
 - 2 built (realm/orders.js 'build', structgen/additions.js): a sealed writ saying "build a barn / well / balcony /
   granary / tower / bedroom", used on a wall or the ground; a willing villager near, wood and stone in a chest by it.
+  Refused, sigil kept, when anything of yours is in the way.
 - 3 built (src/villagers/grow.js): child -> bedroom, food -> granary, wealth -> tower.
-- 4 was already there (src/works surroundings model: library-forge, enchanting hall, lava round a kiln).
-- 5 was already there for structures (src/audio/callers.js, src/audio/far.js); player-built places do not call.
+- 4 built on the existing src/works surroundings model (8f1efd6).
+- 5 built (182df06) on src/audio/callers.js and far.js.
 - 6 built (src/villagers/rumor.js).
 - 7 built (src/systems/livingshelves.js).
 - 8 not built. Food already carries a maker's story (magic/identity.js); own-farm memory and the army bonus are not.
-- 9 not built.
+- 9 built (3df33c9, src/deep/depth.js; new worlds only, siteRules 4).
 - 10 built (src/systems/rarenights.js): red, green and silver nights; no creatures of their own yet.
