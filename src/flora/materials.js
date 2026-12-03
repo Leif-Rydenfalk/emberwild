@@ -21,7 +21,7 @@ export const FAMILY_DEFS = [
   { name: 'mangrove', temp: [0.2, 1], humid: [0.4, 1], bark: { c: [14, 0.24, 0.29], pattern: 'twist' }, heart: [10, 0.5, 0.45], leaf: { c: [100, 0.42, 0.24], style: 'broad', jitter: 6 } },
   { name: 'willow', temp: [-0.2, 0.8], humid: [0.3, 1], bark: { c: [38, 0.32, 0.31], pattern: 'furrow' }, heart: [55, 0.3, 0.62], leaf: { c: [92, 0.38, 0.33], style: 'frond' } },
   { name: 'acacia', temp: [0.35, 1], humid: [-0.8, 0.2], bark: { c: [22, 0.28, 0.34], pattern: 'plates' }, heart: [18, 0.65, 0.55], leaf: { c: [80, 0.38, 0.29], style: 'broad', jitter: 6 } },
-  { name: 'bottlewood', temp: [0.4, 1], humid: [-1, 0.1], bark: { c: [20, 0.3, 0.6], pattern: 'smooth' }, heart: [35, 0.4, 0.72], leaf: { c: [96, 0.4, 0.29], style: 'broad' } },
+  { name: 'bottlewood', temp: [0.4, 1], humid: [-1, 0.1], bark: { c: [20, 0.34, 0.6], pattern: 'smooth' }, heart: [35, 0.4, 0.72], leaf: { c: [96, 0.4, 0.29], style: 'broad' } },
   { name: 'juniper', temp: [0, 1], humid: [-1, 0], bark: { c: [22, 0.36, 0.42], pattern: 'twist' }, heart: [345, 0.35, 0.55], leaf: { c: [165, 0.3, 0.25], style: 'scale', blossom: [228, 0.3, 0.42] } },
   { name: 'jacaranda', temp: [0.2, 1], humid: [-0.4, 0.6], bark: { c: [20, 0.2, 0.25], pattern: 'furrow' }, heart: [28, 0.4, 0.5], leaf: { c: [272, 0.42, 0.5], style: 'blossom', blossom: [276, 0.42, 0.66], base: [118, 0.4, 0.27] } },
   // ---- magical families: rare huge magical forests ----
@@ -35,9 +35,9 @@ export const FAMILY_DEFS = [
 // ------------------------------------------------------------ bark
 // bark kit (paint.js barkKit, 2026-11-29): the real bark type of every natural wood; several procedural variants each
 export const BARK_KIT = {
-  fir: ['scaly'], larch: ['plated', { inner: 1 }], frostbirch: ['birch', { innerCol: [150, 128, 108, 255] }], beech: ['smooth', { lichen: 1 }],
+  fir: ['scaly'], larch: ['plated', { inner: 1 }], frostbirch: ['birch', { innerCol: [150, 128, 108, 255] }], beech: ['smooth', { lichen: 0.3 }],
   maple: ['furrow'], linden: ['furrow'], cherry: ['smooth', { lenticels: 7, lichen: 0.3 }], aspen: ['birch', { aspen: 1, innerCol: [140, 124, 100, 255] }],
-  mahogany: ['furrow', { moss: 1 }], kapok: ['smooth', { lichen: 0.8 }], mangrove: ['furrow', { moss: 1 }], willow: ['furrow', { moss: 1 }],
+  mahogany: ['furrow', { moss: 1 }], kapok: ['smooth', { lichen: 0.25 }], mangrove: ['furrow', { moss: 1 }], willow: ['furrow', { moss: 1 }],
   acacia: ['plated', { shed: 0.05 }], bottlewood: ['smooth', { lichen: 0.4 }], juniper: ['furrow', { lichen: 0.2 }], jacaranda: ['furrow'],
 };
 // (2026-11-30, Leif "little contrast between tree logs and leaves"): dark natural barks sat at about the leaves' own

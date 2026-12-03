@@ -244,7 +244,13 @@ export function barkKit(style, base, o = {}) {
       }
     } else {   // smooth
       const lent = o.lenticels ?? 0;
-      for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) T[at(x, y)] = 3.4 + (low(x, y) - 0.5) * 2.2 + (mid(x, y) - 0.5) * 0.8 + (fib(x, y) - 0.5) * 0.5;
+      // (Leif: "this shitty log texture ... could look 10x better with natural procedural generation"): the grain runs UP the
+      // trunk (long fibre streaks and a few wandering creases, lit on their right wall), not square camouflage blotches
+      for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) T[at(x, y)] = 3.5 + (low(x, 0) - 0.5) * 1.2 + (fib(x, y) - 0.5) * 1.5 + (mid(x, y) - 0.5) * 0.3;
+      for (let k = 0, m = 3 + ((r() * 2) | 0); k < m; k++) {
+        let x = Math.round(k * 16 / m + r() * 3); const y0 = (r() * 16) | 0, l = 7 + ((r() * 9) | 0);
+        for (let q = 0; q < l; q++) { const end = q === 0 || q === l - 1; if (q % 4 === 3 && r() < 0.6) x += r() < 0.5 ? -1 : 1; T[at(x, y0 + q)] = end ? 2.4 : 1.4; T[at(x + 1, y0 + q)] += end ? 0.5 : 1.1; }
+      }
       for (let k = 0, m = 2 + ((r() * 3) | 0); k < m; k++) { const x0 = (r() * 16) | 0, y0 = (r() * 16) | 0, l = 3 + ((r() * 5) | 0); for (let q = 0; q < l; q++) { T[at(x0 + q, y0)] -= 0.7; T[at(x0 + q, y0 + 1)] += 0.35; } }   // ring wrinkles
       for (let k = 0; k < lent; k++) { const x0 = (r() * 16) | 0, y0 = (r() * 16) | 0, l = 2 + ((r() * 3) | 0); for (let q = 0; q < l; q++) T[at(x0 + q, y0)] = 1.3; }
       if (r() < 0.22) { const cx = (r() * 16) | 0, cy = (r() * 16) | 0; for (let q = -3; q <= 3; q++) { T[at(cx + q, cy + (Math.abs(q) >> 1))] = 1.1; T[at(cx + q, cy + (Math.abs(q) >> 1) + 1)] += 0.5; } }   // branch scar chevron
