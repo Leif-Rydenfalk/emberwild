@@ -692,7 +692,12 @@ export class Audio {
   pluck(t, f, v) { this.music.note('harp', t, f, v * 1.5, 2.2); }
 
   // ---------------------------------------------------------------- the 'audio' system
+  // GA-52: steady audio cost was ~2.9 ms of every 50 ms tick on the M1: the slow-moving systems (folk, emitters, horror,
+  // arcana) run every 2nd-4th tick, each on its own phase so no tick carries them all, with dt scaled by the stride
+  // (the same time passes, in fewer, larger steps). stagger=false (tests, ?audiofull) restores every-tick.
+  stag(phase, every) { return this.stagger === false || this.tickN % every === phase; }
   tickSystem(game) {
+    this.tickN = (this.tickN | 0) + 1;
     if (this.game !== game) this.attach(game);
     this.lastTick = Date.now();
     if (!this.ctx) return;
@@ -709,9 +714,9 @@ export class Audio {
     lap('ax');
     this.prop.tick(); lap('prop');   // (listen, ax and prop were one 'listen+prop' bucket: 1.9 ms a tick on debian)
     this.ambience.tick(game, 0.05); this.underTick(); this.duckTick(); lap('ambience');
-    try { this.folk.tick(game, 0.05); } catch (e) { if (!this.folkErr) { this.folkErr = true; console.error('audio folk', e); } }
+    if (this.stag(0, 2)) try { this.folk.tick(game, 0.1); } catch (e) { if (!this.folkErr) { this.folkErr = true; console.error('audio folk', e); } }
     lap('folk');
-    try { this.emitters.tick(game, 0.05); } catch (e) { if (!this.emitErr) { this.emitErr = true; console.error('audio emitters', e); } }
+    if (this.stag(1, 2)) try { this.emitters.tick(game, 0.1); } catch (e) { if (!this.emitErr) { this.emitErr = true; console.error('audio emitters', e); } }
     lap('emitters');
     // (far, callers and caves each their own step: 'far+caves' was one bucket of 470-2574 ms spikes on Leif's M1)
     try { this.farCalls.tick(game); } catch (e) { if (!this.farErr) { this.farErr = true; console.error('audio far calls', e); } }
@@ -735,7 +740,7 @@ export class Audio {
       try { this.director.tick(game, 0.05); } catch (e) { if (!this.dirErr) { this.dirErr = true; console.error('audio director', e); } }
     } else if (st && !st.musicOn && !game.musicEnabled) { if (this.musicBus && this.musicBus.gain.value > 0) this.musicBus.gain.value = 0; if (this.player.playing || this.player.dread) this.player.stop(1); }
     lap('music');
-    try { this.horror.tick(game, 0.05); } catch (e) { if (!this.horrorErr) { this.horrorErr = true; console.error('audio horror', e); } }
+    if (this.stag(0, 3)) try { this.horror.tick(game, 0.15); } catch (e) { if (!this.horrorErr) { this.horrorErr = true; console.error('audio horror', e); } }
     lap('horror');   // (round 4: horror+moods split; a 51 ms tick on debian had no breakdown)
     watchCoverage(this, game);
     this.watchBreath(game);
@@ -743,7 +748,7 @@ export class Audio {
     lap('coverage+breath+caveMood');
     try { this.moods.tick(game); } catch (e) { if (!this.moodErr) { this.moodErr = true; console.error('audio moods', e); } }
     lap('moods');
-    try { this.arcanaScape.tick(game, 0.05); } catch (e) { if (!this.arcErr) { this.arcErr = true; console.error('audio arcana', e); } }
+    if (this.stag(2, 4)) try { this.arcanaScape.tick(game, 0.2); } catch (e) { if (!this.arcErr) { this.arcErr = true; console.error('audio arcana', e); } }
     lap('arcana');
     if (this.probeT === 100 || this.probeT % 600 === 0) this.sendReport(game);    // 5 s in, then every 30 s
     // F3: the mood meter under the debug lines (ui.js rewrites them every few ticks, before the systems run)
