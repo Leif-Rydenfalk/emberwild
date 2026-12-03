@@ -10,4 +10,4 @@
 // A leaf module with no imports: importing it never changes the order the block registrations load in.
 export const SITE_RULES = { v: 0 };
 // the rule a world made now gets (main.js, server-mp)
-export const SITE_RULES_NOW = 4;
+export const SITE_RULES_NOW = 5;
