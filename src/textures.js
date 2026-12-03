@@ -1980,6 +1980,12 @@ const VARIANT_PLAN = [
     'amberwood_leaves', 'gloam_leaves', 'veil_leaves', 'canopy_log', 'elder_log', 'duskwood_log', 'amberwood_log', 'gloam_log', 'veil_log',
     'spore_turf_side', 'violet_turf_side', 'fungal_turf_side', 'leaf_litter_side', 'trodden_path_side', 'obsidian', 'hush_vein']
     .map(n => [n, 3, 0, /_side|_log$/.test(n) ? 0 : 1]),
+  // R268 / R373 ("the texture obviously repeats"): the natural ground, rock and fungus that still had one face each
+  ...['sandstone', 'sandstone_top', 'fired_clay', 'rust_clay', 'cream_clay', 'umber_clay', 'rose_clay', 'forest_floor', 'forest_floor_side',
+    'needle_floor', 'needle_floor_side', 'frosted_needle_floor', 'frosted_needle_floor_side', 'podzol_top', 'podzol_side', 'scorched_earth', 'blighted_soil',
+    'blighted_soil_side', 'rich_soil', 'withered_grass_top', 'withered_grass_side', 'soul_silt', 'packed_mud', 'mushroom_stem', 'cap_stem', 'cap_block', 'cap_red', 'cap_tan', 'cap_glow',
+    'giant_fungus_stem', 'giant_fungus_cap', 'marble', 'black_marble', 'smooth_basalt', 'tidestone', 'dark_tidestone', 'riftstone', 'deep_rock', 'colossus_stone', 'spire_stone']
+    .map(n => [n, 4, 0, /_side|_stem|sandstone$/.test(n) ? 0 : 1]),
 ];
 // 2026-11-29 (Leif: "so many more variations"): every rugged masonry tile and every bark side gets 8 (the shader's
 // maximum); the last two masonry variants are the rare battered ones. Appended at registration (see ruggedPlan()).
