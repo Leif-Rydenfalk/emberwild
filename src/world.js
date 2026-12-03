@@ -2391,7 +2391,7 @@ export class World {
     let changed = grp.cullSig === null, any = false;
     for (let i = 0; i < cl.length; i++) {
       const e = cl[i];
-      const f = (cull && !this.visAt(e[1], e[2], e[3])) || this.held(this.cols.get(e[4]), e[3]) ? 1 : lfOn && e[5] && lf.covers(e[1] * 16, e[2] * 16) ? 2 : 0;
+      const f = (cull && !this.visAt(e[1], e[2], e[3])) || this.held(this.cols.getN(e[1], e[2]), e[3]) ? 1 : lfOn && e[5] && lf.covers(e[1] * 16, e[2] * 16) ? 2 : 0;
       if (f === 1) hidden++;
       if (f) any = true;
       if (f !== fl[i]) { fl[i] = f; changed = true; }
