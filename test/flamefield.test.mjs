@@ -29,4 +29,21 @@ for (const l of listeners) l(3, 64, 2, B.campfire, B.campfire_out);
 assert.strictEqual(f.geo.instanceCount, 0);
 for (let i = 0; i < MAX_FIRES + 10; i++) for (const l of listeners) l(i, 64, 5, 0, B.campfire);
 assert.strictEqual(f.geo.instanceCount, MAX_FIRES * STRANDS, 'capped');
+
+// a fire put out in the middle of a sweep, after its cell was visited, does not come back when the pass ends
+cells.clear(); const g2 = new FlameField(game);
+cells.set('-28,52,-28', B.fire_0); g2.update(1 / 60);          // the first cell of the pass
+assert.ok(g2.found.size === 1, 'visited');
+cells.clear(); for (const l of listeners) l(-28, 52, -28, B.fire_0, 0);
+for (let i = 0; i < 40; i++) g2.update(1 / 60);
+assert.strictEqual(g2.known.size, 0, 'stays out');
+
+// the fire-block tile paints no flames: only the ember bed, 3 texels high at most (R299)
+const { painterFor } = await import('../src/textures.js');
+const { mulberry } = await import('../src/noise.js');
+for (const n of ['fire', 'pale_flame']) {
+  const img = new Uint8ClampedArray(1024); painterFor(n)(img, mulberry(5), 0);
+  let top = 16; for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) if (img[(y * 16 + x) * 4 + 3] > 0) top = Math.min(top, y);
+  assert.ok(top >= 13, n + ' ember bed only, top row ' + top);
+}
 console.log('flamefield OK');

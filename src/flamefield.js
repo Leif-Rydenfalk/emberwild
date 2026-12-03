@@ -76,7 +76,8 @@ export class FlameField {
     // a fire lit or put out shows at once, without waiting for the sweep to come round
     game.world?.blockListeners?.push((x, y, z, old, b) => {
       const k = flameKind(BLOCKS[b]), key = x + ',' + y + ',' + z;
-      if (k) this.known.set(key, [x, y, z, k]); else if (!this.known.delete(key)) return;
+      // the half-done sweep too: a fire put out after its cell was visited must not come back when the pass ends
+      if (k) { this.known.set(key, [x, y, z, k]); this.found.set(key, [x, y, z, k]); } else { const a = this.found.delete(key); if (!this.known.delete(key) && !a) return; }
       this.pick();
     });
   }

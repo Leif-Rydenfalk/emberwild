@@ -24,14 +24,16 @@ R(666, 'bubble_rise', { ...WATER, tex: 'bubble_rise', flow: 0, bubble: 1 });
 R(667, 'bubble_sink', { ...WATER, tex: 'bubble_sink', flow: 0, bubble: -1 });
 
 // fire: four ages (668-671) and the pale flame that burns forever on ashsoil (672)
-const flame = (core, mid, tip) => paint((px, r) => {
+// the tile is only the glowing bed a fire sits on (a few coal and ember texels, 3 px high at most): the flames
+// themselves are the strand field of src/flamefield.js, no painted flame planes (R299)
+const flame = (core, mid, coal) => paint((px, r) => {
   for (let x = 0; x < 16; x++) {
-    const h = 6 + ((Math.sin(x * 1.7) * 0.5 + 0.5) * 7 + r() * 3) | 0;
-    for (let y = 0; y < h; y++) { const t = y / h; px(x, 15 - y, t < 0.35 ? core : t < 0.75 ? mid : tip); }
+    const h = 1 + (r() * 2.4 | 0);
+    for (let y = 0; y < h; y++) { if (y && r() < 0.3) continue; const t = r(); px(x, 15 - y, y === h - 1 && t < 0.5 ? coal : t < 0.3 ? core : t < 0.75 ? mid : coal); }
   }
 });
-addPainter('fire', flame([255, 240, 150, 255], [255, 150, 30, 255], [210, 60, 10, 230]));
-addPainter('pale_flame', flame([230, 255, 255, 255], [110, 220, 240, 255], [40, 120, 170, 220]));
+addPainter('fire', flame([255, 200, 80, 255], [230, 90, 15, 255], [52, 24, 20, 255]));
+addPainter('pale_flame', flame([200, 250, 255, 255], [70, 175, 205, 255], [22, 36, 48, 255]));
 const FIRE = { shape: 'cross', tex: 'fire', solid: false, opaque: false, cutout: true, light: 15, hardness: 0, replaceable: true, drop: 0, sound: 'wool', anim: 1, fire: true, hidden: true };
 for (let a = 0; a < 4; a++) R(668 + a, 'fire_' + a, { ...FIRE, age: a });
 R(672, 'pale_flame', { ...FIRE, tex: 'pale_flame', light: 10, age: 0, eternal: true });
