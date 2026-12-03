@@ -22,7 +22,7 @@ test('tiers: nested lattices (each coarser spacing a multiple of the finest), se
 test('ground table covers the grass block and keeps type ids within 4 bits', () => {
   assert.ok(GROUND.length <= 16);
   assert.equal(GROUND[1].names[0], 'grass'); assert.equal(BY_NAME.grass, 2);
-  for (const g of GROUND) if (g) { assert.ok(g.dens > 0 && g.dens <= 1); assert.equal(g.tint.length, 3); }
+  for (const g of GROUND) if (g) { assert.ok(g.dens >= 0 && g.dens <= 1); if (g.names.includes('dirt') || g.names.includes('dirt_path')) assert.equal(g.dens, 0, 'no grass on dirt'); if (g.names.includes('grass')) assert.equal(g.dens, 1, 'grass never thinned'); assert.equal(g.tint.length, 3); }
 });
 
 test('surface scan: one chunk column into the toroidal surface map (height, type, light, plant bit)', async () => {
@@ -128,4 +128,11 @@ test('late sections: a column scanned before its ground section streamed in is r
   const n = gf.stats.cols; let scans = 0; const sc = gf.scanColumn.bind(gf); gf.scanColumn = (...a) => { scans++; return sc(...a); };
   for (let i = 0; i < 30; i++) gf.update(1 / 60);
   assert.equal(scans, 0, 'stable: no endless rescans');
+});
+
+test('the shader density table matches GROUND (dirt, mud and paths bare; grass full)', async () => {
+  const fs = await import('node:fs');
+  const src = fs.readFileSync(new URL('../src/grassfield.js', import.meta.url), 'utf8');
+  const dm = /float\[11\]\(([^)]*)\)/.exec(src)[1].split(',').map(Number);
+  assert.deepEqual(dm, GROUND.map((g) => g ? g.dens : 0));
 });

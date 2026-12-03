@@ -41,8 +41,8 @@ export const GROUND = [
   { names: ['grass', 'meadow_grass', 'lush_grass'], dens: 1, tint: [0.30, 0.56, 0.22], flowers: true, tall: true },
   { names: ['moss_block', 'moss_carpet', 'glow_moss', 'deep_moss', 'glowmoss_block'], dens: 0.7, tint: [0.30, 0.62, 0.30], flowers: false, tall: false, short: true },
   { names: ['podzol', 'rooted_dirt'], dens: 0.45, tint: [0.42, 0.50, 0.22], flowers: true, tall: true },
-  { names: ['dirt', 'ashsoil', 'coarse_dirt', 'packed_mud'], dens: 0.3, tint: [0.50, 0.58, 0.26], flowers: false, tall: false },
-  { names: ['mud', 'farmland'], dens: 0.3, tint: [0.44, 0.60, 0.30], flowers: false, tall: true },
+  { names: ['dirt', 'ashsoil', 'coarse_dirt', 'packed_mud'], dens: 0, tint: [0.50, 0.58, 0.26], flowers: false, tall: false },
+  { names: ['mud', 'farmland'], dens: 0, tint: [0.44, 0.60, 0.30], flowers: false, tall: true },
   { names: ['snowy_grass'], dens: 0.2, tint: [0.62, 0.64, 0.50], flowers: false, tall: false, short: true },
   // the grass-block families (foliage builder, Leif 2026-11-29: "all grass blocks and variations need designs"): their own
   // colours (not the biome tint), blades and ground cover (groundcover.js); `alt` names take the family's second palette
@@ -50,8 +50,10 @@ export const GROUND = [
   { names: ['spore_turf', 'fungal_turf', 'violet_turf'], alt: ['violet_turf'], dens: 0.5, tint: [0.56, 0.5, 0.58], abs: true, short: true },   // 7 mycelium-likes: lilac-grey fuzz, glowing spore stalks
   { names: ['ember_turf', 'glimmer_turf'], alt: ['glimmer_turf'], dens: 0.6, tint: [0.62, 0.16, 0.1], abs: true, short: true },              // 8 nylium-likes (the Ember realm): wiry crimson / teal, ember tips
   { names: ['withered_grass', 'blighted_soil'], dens: 0.5, tint: [0.55, 0.5, 0.3], abs: true },                                              // 9 withered: straw and grey
-  // 10 paths (Leif 2026-11-29: "all types of dirt need this grass, even paths, but a smaller amount of grass and shorter")
-  { names: ['trodden_path', 'dirt_path', 'grass_path'], dens: 0.12, tint: [0.46, 0.54, 0.26], short: true },
+  // dirt, mud, farmland and paths grow nothing (Leif 2026-12-01: "i dont think dirt should have any grass at all. only grass
+  // blocks"; replaces the 11-29 ask for sparse grass on all dirt). Their entries stay for the ground type and its twigs / stones
+  // 10 paths
+  { names: ['trodden_path', 'dirt_path', 'grass_path'], dens: 0, tint: [0.46, 0.54, 0.26], short: true },
 ];
 
 // ---------- shaders ----------
@@ -117,7 +119,7 @@ void main(){
   float th = thBase;
   // density per 4x4 fine block by distance: dens0 at the feet, 4 at the first knee, 1 at the second, then the far ring complete
   float dens = d < ringR.x ? mix(dens0, 4.0, smoothstep(2.0, ringR.x, d)) : mix(4.0, 1.0, smoothstep(ringR.x, ringR.y, d));
-  const float DM[11] = float[11](0.0, 1.0, 0.7, 0.45, 0.0, 0.3, 0.2, 0.5, 0.6, 0.5, 0.12);
+  const float DM[11] = float[11](0.0, 1.0, 0.7, 0.45, 0.0, 0.0, 0.2, 0.5, 0.6, 0.5, 0.0);   // = GROUND dens: dirt, mud, paths bare
   float alt = T.b > 127.5 ? 1.0 : 0.0;
   float dm = DM[int(type)] * (mod(floor(T.b / 64.0), 2.0) > 0.5 ? 0.6 : 1.0);    // fewer blades where a plant block already stands
   float fallK = floor(texelFetch(cano, ti, 0).b * 255.0 + 0.5);   // a leaf crown this far above the ground (0 = none)
