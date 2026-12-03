@@ -4,11 +4,11 @@ Built 2026-12-03. Sources: `saves/reports/index.jsonl` (290 rows), the README.md
 
 - Report rows: 290. Dropped as builder test rows: 7 (rows 1, 2, 14, 15, 16, 34, 39). Leif's rows: 283, merged into 275 lines (exact duplicate words share a line).
 - Other lines: 84 games orders (GA), 61 README backlog items not already covered. Total lines: 420.
-- Status: 245 open, 163 done, 12 unclear.
+- Status: 243 open, 165 done, 12 unclear.
 
 | lane | open | done | unclear |
 |---|---|---|---|
-| gameplay | 30 | 70 | 3 |
+| gameplay | 28 | 72 | 3 |
 | ui | 7 | 23 | 0 |
 | art | 57 | 44 | 4 |
 | rendering | 151 | 26 | 5 |
@@ -31,7 +31,7 @@ Built 2026-12-03. Sources: `saves/reports/index.jsonl` (290 rows), the README.md
 - **R003** | 11-27 | v0.48.2-0.53 | gameplay | **done** | P1 | [backlog note, not his exact words] Stronghold portal room must always exist
   - f32812b, test/sanctum.test.mjs. Source: README.md Backlog
 - **R004** | 11-27 | v0.48.2-0.53 | gameplay | **open** | P2 | [backlog note, not his exact words] Ember Realm mobs at classic balance; exact Nether balance, biomes and parity
-  - Nether mobs f32812b; parity not verified. Source: README.md Backlog
+  - Ember Realm mob health, damage and xp checked against classic values 2026-12-03 (match; test/realm-mobs.test 8/8); biomes and full parity still missing. Source: README.md Backlog
 - **R005** | 11-27 | v0.48.2-0.53 | gameplay | **done** | P2 | [backlog note, not his exact words] Eye leads to the portal room, flies visibly with sounds
   - src/structgen/eye.js, src/ambientfx.js EyeFlight. Source: README.md Backlog
 - **R006** | 11-27 | v0.48.2-0.53 | art | **open** | P3 | [backlog note, not his exact words] Ember Realm must feel horrifying (sound and sight)
@@ -92,8 +92,8 @@ Built 2026-12-03. Sources: `saves/reports/index.jsonl` (290 rows), the README.md
   - mobs.test 17/17. Source: README.md Backlog
 - **R034** | 11-28 | v0.48.2-0.53 | gameplay | **done** | P1 | [backlog note, not his exact words] Enemy, pet, villager and raid AI tested in real villages; NPCs climb 1-block steps and wedges
   - ai-village.test 8/8. Source: README.md Backlog
-- **R035** | 11-28 | v0.48.2-0.53 | gameplay | **open** | P2 | [backlog note, not his exact words] Villagers open doors, are shorter, less creepy, faces readable at night
-  - doors done (ai-village.test); height, creepiness and faces not verified. Source: README.md Backlog
+- **R035** | 11-28 | v0.48.2-0.53 | gameplay | **done** | P2 | [backlog note, not his exact words] Villagers open doors, are shorter, less creepy, faces readable at night
+  - doors (test/ai-village.test 8/8), shorter villagers with a big nose and a lit face floor (test/mobart.test "faces", 14/14, re-run 2026-12-03); "less creepy" not confirmed by him. Source: README.md Backlog
 - **R036** | 11-28 | v0.48.2-0.53 | art | **open** | P3 | [backlog note, not his exact words] Every mob has step, ambient and action sounds
   - not verified. Source: README.md Backlog
 - **R037** | 11-28 | v0.48.2-0.53 | gameplay | **done** | P1 | [backlog note, not his exact words] Knockback exactly like classic
@@ -174,7 +174,7 @@ Built 2026-12-03. Sources: `saves/reports/index.jsonl` (290 rows), the README.md
 - **R074** | 11-29 17:14:22 | v0.53.58 | rendering | **open** | P2 | "the alisasing and noise iscrazy on the red trees"
   - rendering rounds since changed this; not verified on his M1. Source: report row 9; 2026-11-29/171422-003-v0.53.58-mac-chrome.webp
 - **R075** | 11-29 17:15:21 | v0.53.58 | gameplay | **open** | P2 | "paths are outsdie of the ground isntead of is ide it"
-  - paths sit on the land instead of in it; no fix found. Source: report row 10; 2026-11-29/171521-994-v0.53.58-mac-chrome.webp
+  - cause found: the "paths" are the valley field walls placed on top of the ground (src/terrain/compose/valley.js "field walls in the open floor", put at h + 1, dashed and diagonal), seed 540647223 near -777,-709. Needs a generator change (GEN_VERSION). Source: report row 10; 2026-11-29/171521-994-v0.53.58-mac-chrome.webp
 - **R076** | 11-29 17:16:16 | - | art | **open** | P2 | "the colors and world needs even more light and dark contrast and saturatio nand popping colors."
   - needs a measurement on his M1 (agent/GA-TRIAGE-2026-12-03.md Still open). Source: GA-34
 - **R077** | 11-29 17:20:11 | v0.53.58 | rendering | **open** | P2 | "bloom looks bad. make it hdr and less noticable and distracting"
@@ -735,8 +735,8 @@ Built 2026-12-03. Sources: `saves/reports/index.jsonl` (290 rows), the README.md
   - tall nightfiend, see-through ghosts, glowing eyes (mobs/horror.js, mobs/ghost.js, horror-mobs.test 9/9). Source: report row 226; 2026-11-30/145224-828-v0.53.112-mac-chrome.webp
 - **R354** | 11-30 14:54:00 | v0.53.112 | art | **open** | P2 | "The torch needs to have flames and flicker and particles and look a lot more animted and alive and interact iwth the rain with sounds constnatly"
   - flame light flickers (src/flicker.js) and hisses in rain (systems/cold.js); animated flames and particles not shown. Source: report row 227; 2026-11-30/145400-135-v0.53.112-mac-chrome.webp
-- **R355** | 11-30 14:54:56 | v0.53.112 | gameplay | **open** | P1 | "we need a freezing effect. fi you dont have a torch or armor and shelter when its raining like this you should get cold adn freeze"
-  - chill builds (src/systems/cold.js, 6908caa) but freeze damage is OFF (a93cac7) until biome, dimension, roofs, campfire and a warning are handled. Source: report row 228; 2026-11-30/145456-997-v0.53.112-mac-chrome.webp
+- **R355** | 11-30 14:54:56 | v0.53.112 | gameplay | **done** | P1 | "we need a freezing effect. fi you dont have a torch or armor and shelter when its raining like this you should get cold adn freeze"
+  - freezing is on and warns before it hurts (402f103, 42a65dd; src/systems/cold.js, test/cold.test.mjs); not yet confirmed by him in play. Source: report row 228; 2026-11-30/145456-997-v0.53.112-mac-chrome.webp
 - **R356** | 11-30 14:56:05 | - | gameplay | **done** | P2 | "growing should depend on deltatime and servrer not client side performance."
   - src/growth.js, growth.test 12/12. Source: GA-8
 - **R357** | 12-01 00:13:26 | v0.53.134 | gameplay | **done** | P1 | "These are not my things and the main things ive had in my base or chests. these are just chests ive looted. thats not something that sohuld be saved. its chests ive looted and its the trash i didnt bother ot pick up... so even worse"
@@ -838,7 +838,7 @@ Built 2026-12-03. Sources: `saves/reports/index.jsonl` (290 rows), the README.md
 - **R405** | 12-01 21:51:56 | v0.53.134 | gameplay | **done** | P1 | "found a glciht where the chunk didnt update si i could keep breaking the same copper 20 times and got a stack of copper from one ore blcok"
   - edits persist whatever the mesh shows (src/world.js, editpersist.test 4/4). Source: report row 279; 2026-12-01/215156-887-v0.53.134-mac-chrome.webp
 - **R406** | 12-01 21:52:57 | v0.53.134 | gameplay | **open** | P1 | "Whats this randomly excevated chunk"
-  - randomly excavated chunk; no cause or fix found. Source: report row 280; 2026-12-01/215257-444-v0.53.134-mac-chrome.webp
+  - cause found: the world generator itself (the report dump matches gen 20 and 22 block for block): a cave mouth of the composed valley (src/terrain/compose/valley.js valleyCaveMouths) opens a trench in flat meadow at seed 921958034, x -110 z 310, and leaves single grass blocks floating; TP.valley=false removes them. Needs a generator change (GEN_VERSION). Source: report row 280; 2026-12-01/215257-444-v0.53.134-mac-chrome.webp
 - **R407** | 12-01 21:53:34 | v0.53.134 | art | **done** | P1 | "Why si grass not showing up"
   - grass rescan of half-empty columns (src/grassfield.js, ac58df7). Source: report row 281; 2026-12-01/215334-513-v0.53.134-mac-chrome.webp
 - **R408** | 12-01 21:57:10 | v0.53.134 | rendering | **open** | P1 | "... so many bgus because chiunk genration is slow"
