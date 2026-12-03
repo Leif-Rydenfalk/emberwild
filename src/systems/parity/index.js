@@ -1,5 +1,6 @@
 // Parity package (main thread): classic mechanics registered through src/registry.js (SYSTEMS, HOOKS, item hooks).
 // Each module installs itself on import; content (ids) lives in src/content/parity.js.
+import '../thinice.js';   // thin ice creaks, then breaks under a jump
 import './thrown.js';   // thrown things that carry a stack (spears, pearls): never lost
 import './combat.js';   // shield, crossbow, spear, mace, spyglass, rift pearl, golden gear
 import './blocks.js';   // falling blocks, anvil wear, iron doors, gel and honey, crawl/swim pose

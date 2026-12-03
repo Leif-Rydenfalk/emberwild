@@ -5,6 +5,7 @@ import { BLOCKS, BY_NAME as B } from './blocks.js';
 import { system } from './registry.js';
 import { ignite } from './fire.js';
 import { farTick, fogFor } from './farstorm.js';
+import { noteNewIce } from './systems/newice.js';
 import { FAMILY } from './terrain/biomes.js';   // v9: biome variants inherit their parent's weather
 
 const DAY = 24000;
@@ -121,7 +122,7 @@ function surfaceRandomTick(game, x, y, z, id) {
   if (!d) return false;
   if (id === B.water && w.get(x, y + 1, z) === 0) {
     const c = climateAt(game, x, z);
-    if ((c.temp < -0.45 || c.biome.startsWith('snowy')) && exposed(game, x, y + 1, z) && Math.random() < 0.1) { w.set(x, y, z, B.ice); return true; }
+    if ((c.temp < -0.45 || c.biome.startsWith('snowy')) && exposed(game, x, y + 1, z) && Math.random() < 0.1) { w.set(x, y, z, B.ice); noteNewIce(x, y, z); return true; }
     return false;
   }
   if (d.snowLayer) {
