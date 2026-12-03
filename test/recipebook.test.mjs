@@ -37,3 +37,20 @@ test('collecting unlocks: newlyUnlocked reports what a new thing opened up, once
   assert.ok(fresh.some(e => e.out === B.stone_pickaxe || e.out === B.furnace || e.out === B.kiln || /cobble/.test(e.name.toLowerCase())), 'cobblestone opens its recipes');
   assert.deepEqual(RB.newlyUnlocked(done, seen, new Set()), [], 'and only once');
 });
+
+const CK = await import('../src/cooking.js');
+const EN = await import('../src/enchant.js');
+test('the blast kiln and smoke oven books list only what each can cook', () => {
+  CK.useTables(R.SMELT, R.FUEL);   // what content/alchemy.js hands over in the game
+  const of = (st) => RB.smeltEntries().filter(e => CK.recipeFor(st, e.groups[0].ids[0]) !== null).map(e => e.groups[0].ids[0]);
+  const blast = of('blast'), oven = of('oven'), ore = B.raw_iron ?? B.iron_ore;
+  assert.ok(blast.includes(ore) && !blast.includes(B.raw_beef)); assert.ok(oven.includes(B.raw_beef) && !oven.includes(ore));
+});
+test('book luck reaches the enchant roll: no luck changes nothing, luck deepens the place', () => {
+  const f = { asp: {}, mag: 0, power: 0 };
+  assert.equal(EN.luckField(f, 0), f); assert.equal(EN.luckField(null, 0), null);
+  const l = EN.luckField(null, 1); assert.ok(l.power >= 0.5 && EN.placeBias(l).levelAdd >= 0 && EN.placeBias(l).flatten > 0);
+  assert.ok(EN.placeBias(l).curse === 0, 'luck never curses');
+  const total = (field) => { let t = 0; for (let s = 0; s < 400; s++) for (const o of EN.rollEnchants(B.diamond_sword ?? B.iron_sword, 15, s, field)) for (const e of o.list) t += e.lvl; return t; };
+  assert.ok(total(l) > total(null), 'lucky tables roll more enchantment levels');
+});

@@ -9,6 +9,7 @@ import { FX_CTX, EFFECTS } from '../effects.js';
 import { raycast } from '../physics.js';
 import * as BR from '../brewing.js';
 import * as CK from '../cooking.js';
+import { smeltEntries } from '../recipebook.js';
 import * as SM from '../smithing.js';
 import { cuts } from '../stonecut.js';
 import { canMerge, mixInto, tailCopy } from '../magic/essence.js';   // similar things bundle; each item keeps its essence
@@ -451,6 +452,9 @@ function kilnScreen(station, glyph) {
       else l = st.n;
       if (!l) arr[i] = null;
     });
+    // the recipe book here too, with only what this oven can cook: a click puts the input in
+    ui.attachRecipeBook?.(scr, smeltEntries().filter(e => CK.recipeFor(station, e.groups[0].ids[0]) !== null),
+      { station: () => s, apply: (e) => { ui.fillFrom(e, s, 0, 1); scr.redraw?.(); } });
     scr.redraw();
   };
 }

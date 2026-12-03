@@ -6,7 +6,7 @@ import { matchRecipe, SMELT, FUEL, RECIPES, craftResult, consumeGrid, smeltSourc
 import { statDef } from './materials.js';
 import { ADV, BY_ID } from './advancements.js';
 import { BY_NAME } from './blocks.js';
-import { ENCHANTS, ENCH_BY_KEY, rollEnchants, enchantName, anvilCombine, grind, countBookshelves, migrateStack, applyOffer, nextSeed, enchantability, sigil, roman, playerGrowth, growField, canTable } from './enchant.js';
+import { ENCHANTS, ENCH_BY_KEY, rollEnchants, enchantName, anvilCombine, grind, countBookshelves, migrateStack, applyOffer, nextSeed, enchantability, sigil, roman, playerGrowth, growField, luckField, canTable } from './enchant.js';
 import { price } from './trades.js';
 import { stampBought } from './magic/identity.js';   // bought gear: the villager's own make, one of a kind per sale
 import { EFFECTS } from './effects.js';
@@ -1920,7 +1920,7 @@ export class UI {
       let field = hit && g.aura?.at ? enchantFieldAt(g, hit.x, hit.y + 1, hit.z) : null;   // the field and the base around the table
       if (hall) field = hall.field(field);   // the hall round the ring: more shelves, crystal and relic shelves, the room (src/works)
       const grow = playerGrowth(p, ep?.magic || 0);   // Leif: power grows with play (what you enchanted, magic near, your level)
-      offers = slots[0] && canTable(slots[0]) ? rollEnchants(slots[0], bookshelves, g.enchantSeed, growField(field, grow)) : [];
+      offers = slots[0] && canTable(slots[0]) ? rollEnchants(slots[0], bookshelves, g.enchantSeed, luckField(growField(field, grow), ep?.luck)) : [];
       opts.innerHTML = '';
       for (let k = 0; k < 3; k++) {
         const o = offers.find(x => x.slot === k);

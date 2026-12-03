@@ -201,6 +201,13 @@ export function growField(field, g) {
   const f = field || { asp: {}, mag: 0, power: 0 };
   return { ...f, power: +(1 - (1 - (f.power || 0)) * (1 - GROW.HOME * g)).toFixed(4), mag: Math.max(f.mag || 0, PLACE.NEUTRAL + 0.01), grow: g };
 }
+// good books beyond the classic fifteen shelves (shelves.js enchantPower luck, 0..1) deepen the place: rarer picks
+// come up more often and reach a little further. Only ever adds; no luck = the field unchanged.
+export function luckField(field, luck) {
+  if (!(luck > 0)) return field;
+  const f = field || { asp: {}, mag: 0, power: 0 }, l = Math.min(1, luck);
+  return { ...f, power: +(1 - (1 - (f.power || 0)) * (1 - 0.5 * l)).toFixed(4), mag: Math.max(f.mag || 0, PLACE.NEUTRAL + 0.01), luck: l };
+}
 // enchantment levels a stack (and what it holds) carries: the 'magic' that gathers near a table
 export function magicOf(st) {
   if (!st || typeof st !== 'object') return 0;
