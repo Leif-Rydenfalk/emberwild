@@ -5,13 +5,13 @@
 // and only COLD.grace ticks after that does frost bite, never below COLD.floor health. Peaceful never hurts.
 import { BLOCKS } from '../blocks.js';
 
-export const COLD = { damage: true, max: 600, gainPerTick: 1, armourRelief: 0.2, torchRelief: 0.5, warnAt: 0.35, coolPerTick: 3, grace: 200, damageEvery: 80, floor: 6, slowAt: 0.5, roofScan: 64 };
+export const COLD = { damage: true, max: 600, gainPerTick: 1, armourRelief: 0.2, torchRelief: 0.5, warnAt: 0.35, coolPerTick: 3, grace: 200, damageEvery: 80, floor: 6, slowAt: 0.5, roofScan: 64, quiet: { cold: 400, freezing: 200 } };   // quiet: ticks before the same line is said again (patchy cover)
 export const COLD_MSG = { cold: 'You are getting cold. Find a roof or a fire.', freezing: 'You are freezing. Roof or fire, now.' };
 
-// state: { chill, full (ticks spent at full chill), warned (0 none, 1 cold, 2 freezing) }
+// state: { chill, full (ticks spent at full chill), warned (0 none, 1 cold, 2 freezing), since: ticks since each line was said }
 // ctx: { wet, sheltered, nearFire, torchHeld, armourPieces, tick, health, peaceful } -> { state, hurt, hiss, warn: null | 'cold' | 'freezing' }
 export function coldStep(state, ctx) {
-  const c = COLD, s = { chill: state?.chill || 0, full: state?.full || 0, warned: state?.warned || 0 };
+  const c = COLD, s = { chill: state?.chill || 0, full: state?.full || 0, warned: state?.warned || 0, since: { cold: (state?.since?.cold ?? 1e9) + 1, freezing: (state?.since?.freezing ?? 1e9) + 1 } };
   if (!ctx.wet || ctx.sheltered || ctx.nearFire) {
     s.chill = Math.max(0, s.chill - c.coolPerTick); s.full = 0; s.warned = 0;   // any relief: the warnings are given again before frost may bite again
     return { state: s, hurt: false, hiss: false, warn: null };
@@ -25,6 +25,9 @@ export function coldStep(state, ctx) {
     s.full++;
     hurt = c.damage && !ctx.peaceful && s.full > c.grace && (ctx.health ?? 20) > c.floor && (ctx.tick | 0) % c.damageEvery === 0;
   } else s.full = 0;
+  // patchy cover resets the warnings at every gap: the same line is not repeated straight away (freezing's quiet is no
+  // longer than the grace, so frost never bites long after the last time it was said)
+  if (warn) { if (s.since[warn] <= c.quiet[warn]) warn = null; else s.since[warn] = 0; }
   return { state: s, hurt, hiss: !!ctx.torchHeld, warn };   // a torch in the open rain smokes and hisses, and still keeps some of the cold off
 }
 export const coldSlow = chill => (chill / COLD.max > COLD.slowAt ? 1 - 0.3 * ((chill / COLD.max - COLD.slowAt) / (1 - COLD.slowAt)) : 1);

@@ -84,3 +84,10 @@ test('frost damage stops at the floor on hard too, also from fractional health; 
   const bare = rate(); p.offhand[0] = { id: B.torch, n: 1 }; assert.ok(rate() < bare, 'offhand torch');
   g.quitToTitle(); assert.equal(quits, 1); assert.equal(p.chill, 0); setWeather(g, 'clear');
 });
+
+test('patchy cover: a roof flickering every 10 ticks does not repeat the toast at every gap', () => {
+  let s = null; for (let t = 0; t < 300; t++) s = coldStep(s, { wet: true, tick: t }).state;
+  let toasts = 0;
+  for (let t = 0; t < 600; t++) { const r = coldStep(s, { wet: true, sheltered: (t / 10 | 0) % 2 === 1, tick: t }); s = r.state; if (r.warn) toasts++; }
+  assert.ok(toasts <= 2, 'toasts in 30 s: ' + toasts);
+});
