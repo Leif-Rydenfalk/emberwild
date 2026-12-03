@@ -20,6 +20,7 @@
 import { SERVICES } from './registry.js';
 import * as THREE from '../vendor/three.module.js';
 import { BLOCKS } from './blocks.js';
+import { shelfLikeId } from './shelflook.js';
 import { auraAt, magicOf } from './magic.js';
 import { WATER_SOUNDS } from './audio/coverage.js';
 import { Splashes, isWater, surfaceY } from './splashes.js';   // classic water splashes: bodies, items, arrows, blocks, swim drips, rain pips   // water builder: dive / surface / bubble sfx names
@@ -241,12 +242,12 @@ export class AmbientFX {
     if (!P?.glyphFlow) return;
     if ((this._enT = (this._enT || 0) - dt) <= 0) {
       this._enT = 1.5; this._en = null;
-      const tid = this._tableId ??= (BLOCKS.find(d => d && d.ui === 'enchant')?.id ?? -1), sid = this._shelfId ??= (BLOCKS.find(d => d && d.name === 'bookshelf')?.id ?? -1);
+      const tid = this._tableId ??= (BLOCKS.find(d => d && d.ui === 'enchant')?.id ?? -1), sid = this._shelfId ??= (BLOCKS.find(d => d && d.name === 'bookshelf')?.id ?? -1), isSid = (id) => shelfLikeId(id) === sid;   // enchanted looks too
       if (tid > 0) {
         const bx = Math.floor(p.pos.x), by = Math.floor(p.pos.y), bz = Math.floor(p.pos.z);
         for (let dy = -2; dy <= 2 && !this._en; dy++) for (let dx = -5; dx <= 5 && !this._en; dx++) for (let dz = -5; dz <= 5; dz++) if (w.get(bx + dx, by + dy, bz + dz) === tid) {
           const t = [bx + dx, by + dy, bz + dz], shelves = [];
-          for (let ox = -2; ox <= 2; ox++) for (let oz = -2; oz <= 2; oz++) if (Math.max(Math.abs(ox), Math.abs(oz)) === 2) for (let oy = 0; oy <= 1; oy++) if (w.get(t[0] + ox, t[1] + oy, t[2] + oz) === sid) shelves.push([t[0] + ox, t[1] + oy, t[2] + oz]);
+          for (let ox = -2; ox <= 2; ox++) for (let oz = -2; oz <= 2; oz++) if (Math.max(Math.abs(ox), Math.abs(oz)) === 2) for (let oy = 0; oy <= 1; oy++) if (isSid(w.get(t[0] + ox, t[1] + oy, t[2] + oz))) shelves.push([t[0] + ox, t[1] + oy, t[2] + oz]);
           this._en = { t, shelves }; break;
         }
       }
