@@ -2,7 +2,7 @@
 // palette, centre, stem height, heads, climate preference); the painter draws it from the DNA.
 // The DNA list is derived from a fixed seed so ids and textures never change between loads.
 import { floraBlock } from './ids.js';
-import { paint, pxc, clear, shade, mix, hsl, hs, outline, alphaAt } from './paint.js';
+import { paint, pxc, clear, shade, mix, hsl, hs, outline, alphaAt, vineStrands } from './paint.js';
 import { mulberry, seedFromString } from '../noise.js';
 import { BY_NAME } from '../blocks.js';
 const SEEDS = () => BY_NAME.wheat_seeds ?? 1017, STICK = () => BY_NAME.stick ?? 1000;
@@ -389,8 +389,8 @@ export function registerPlants() {
   PLANTS.glow_moss = carpet('glow_moss', paint('glow_moss', (img, r) => { for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) pxc(img, x, y, r() < 0.08 ? hsl(170, 1, 0.8) : hsl(150 + r() * 20, 0.7, 0.32 + r() * 0.12)); }), { light: 5 });
   // tree decorations
   PLANTS.moss_carpet = carpet('moss_carpet', paint('moss_carpet', (img, r) => { for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) pxc(img, x, y, hsl(95 + r() * 20, 0.55, 0.3 + r() * 0.14)); }));
-  PLANTS.hanging_vine = floraBlock('hanging_vine', crossPlant({ tex: paint('hanging_vine', vine([110, 0.55, 0.34], null)), climb: true, drop: 0, shears: true }));
-  PLANTS.glow_vine = floraBlock('glow_vine', crossPlant({ tex: paint('glow_vine', vine([160, 0.6, 0.32], [180, 1, 0.7])), climb: true, light: 6 }));
+  PLANTS.hanging_vine = floraBlock('hanging_vine', crossPlant({ tex: paint('hanging_vine', vine([104, 0.4, 0.27], null)), climb: true, drop: 0, shears: true }));
+  PLANTS.glow_vine = floraBlock('glow_vine', crossPlant({ tex: paint('glow_vine', vine([156, 0.45, 0.25], [180, 1, 0.7])), climb: true, light: 6 }));
   PLANTS.glow_fruit = floraBlock('glow_fruit', { tex: paint('glow_fruit', (img, r) => {
     for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) { const d = Math.hypot(x - 7.5, y - 7.5); pxc(img, x, y, hsl(42 - d * 3, 1, 0.82 - d * 0.04 + (r() - 0.5) * 0.04)); }
   }), shape: 'boxes', boxes: [[5, 4, 5, 11, 11, 11], [7, 11, 7, 9, 16, 9]], solid: false, light: 13, anim: 6, hardness: 0, sound: 'grass' });
@@ -402,9 +402,7 @@ export function registerPlants() {
 }
 export const BLOCKS_TALL = [];   // [bottomId, topId] pairs (two-block plants)
 function vine(col, glow) {
-  return (img, r) => {
-    clear(img);
-    for (const x0 of [3, 7, 11]) { let x = x0 + ((r() * 2) | 0); for (let y = 0; y < 16; y++) { pxc(img, x, y, hs(col, 0, 0, -0.06)); if (y % 3 === 1) { pxc(img, x + 1, y, hs(col, (r() - 0.5) * 10, 0, 0.1)); pxc(img, x - 1, y + 1, hs(col, 0, 0, 0.04)); } if (glow && y % 5 === 3) pxc(img, x, y, hsl(...glow)); if (r() < 0.2) x += r() < 0.5 ? -1 : 1; } }
-  };
+  const ramp = [hsl(38, 0.34, 0.2), hs(col, 6, 0, -0.08), hs(col, 0, 0, 0), hs(col, -8, 0, 0.1)];
+  return (img, r) => { clear(img); vineStrands(img, r, ramp, glow && hsl(...glow)); };
 }
 const title = n => n.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());

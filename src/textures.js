@@ -6,7 +6,7 @@
 // (all noise and cell fields wrap at 16). Items and tools get crisp dark outlines.
 import { TEX, tex, BLOCKS, ITEMS } from './blocks.js';
 import { mulberry, seedFromString } from './noise.js';
-import { calm, barkPlates as barkPlatesRGB, barkKit, woodPlanks, woodRings } from './flora/paint.js';
+import { calm, barkPlates as barkPlatesRGB, barkKit, woodPlanks, woodRings, vineStrands } from './flora/paint.js';
 import { ruggedFor, RUGGED_VARIANT } from './rugged_set.js';   // rugged masonry (cobble, bricks, roof slates): darker, damaged, 8 variants   // shared low-contrast post-process (hoisted fn, cycle-safe)
 // licensed pack tiles (assets/textures/LICENSES.md) load on demand: loadTexturePack() below (src/texture_pack_data.js)
 
@@ -1568,10 +1568,7 @@ Object.assign(painters, {
   elder_log: logSide(ramp('#5a4630', 5, 0.8, 1.14), hex('#3a6a2a')), elder_log_top: logTop(hex('#8a6a40'), hex('#5a4630')), elder_leaves: leaves(null, { ramp: N_LEAF_DARK }),
   veil_log: logSide(hex('#d8d0e8'), hex('#6a5a8a'), true), veil_log_top: logTop(hex('#c8b8e0'), hex('#d8d0e8')),
   veil_leaves: leaves(hex('#9a68d0'), { dots: hex('#f8d0ff'), n: 5 }),
-  hanging_vines: smallPlant((i, r) => {
-    const rp = R('#24561e', '#3a7e2a', '#56a83a', '#84cc54');
-    for (const x0 of [2, 6, 9, 13]) { let x = x0; const len = 16 - ((r() * 7) | 0); for (let y = 0; y < len; y++) { px(i, x, y, rp[y % 3 === 0 ? 2 : 1]); if (y % 3 === 1) px(i, x + (y % 2 ? 1 : -1), y, rp[3]); if (r() < 0.15) x += r() < 0.5 ? 1 : -1; } px(i, x, len - 1, rp[0]); }
-  }),
+  hanging_vines: smallPlant((i, r) => vineStrands(i, r, R('#33301a', '#254a1e', '#3a6a2a', '#5c8c3a'))),
   leaf_litter: (i, r) => {
     painters.dirt(i, r);
     const cols = [R('#7a3a14', '#a8682a', '#d09040'), R('#8a5a18', '#c89038', '#f0c060'), R('#4a5a1a', '#7a8a30', '#a8b450'), R('#6a2a10', '#9a4a20', '#c06a30')];

@@ -6,7 +6,7 @@ import { addPainter } from '../textures.js';
 export const FLORA_PAINTERS = {};   // texture name -> painter (only flora textures)
 // Every flora painter is post-processed by calm(): Leif wants discrete, low-contrast natural tiles.
 // logs (art direction 2026-11-29) are hand-painted with clear light / dark clusters and skip calm (it flattened them to mud)
-const STRONG = /_leaves(_\d+)?$|^tuft_|^tallgrass_|^fern$|^bracken$|_bush$|_shrub$|_vine$|^forest_floor|needle_floor|^ashen_tuft|^root_|^moss_carpet|^dry_litter|^twigs/;
+const STRONG = /_leaves(_\d+)?$|^tuft_|^tallgrass_|^fern$|^bracken$|_bush$|_shrub$|^forest_floor|needle_floor|^ashen_tuft|^root_|^moss_carpet|^dry_litter|^twigs/;
 const MILD = /^flower_|^tall_|^cattail|^rush|^lily|^frost_lichen|^desert_sage|^prickly/;
 const SPRITE = /^tuft_|^tallgrass_|^fern$|^bracken$|^glowfern|^flower_|^tall_|_bush$|_shrub$|_vine$|^cattail|^rush|^ashen_tuft|^desert_sage|^prickly|^dead_bush/;
 export function paint(name, fn) {
@@ -357,6 +357,24 @@ export function px(img, x, y, c) {
   x &= 15; y &= 15;                      // wrap: painters tile seamlessly
   const i = (y * 16 + x) * 4;
   img[i] = c[0]; img[i + 1] = c[1]; img[i + 2] = c[2]; img[i + 3] = c[3] ?? 255;
+}
+// A hanging vine tile (Leif: "vines should look a lot better and more natural"; the old strings of single pixels read as
+// rows of the letter I): two woody stems that wander and meet themselves top to bottom (so a stack of blocks hangs as one),
+// dense pointed leaves on both sides in three tones, and a shorter young shoot between them. ramp: [stem, dark, mid, light].
+export function vineStrands(img, r, ramp, glow) {
+  const [STEM, D, M, L] = ramp, LEAF = [[[1, -1, L], [0, 0, M], [1, 0, M], [2, 0, D], [1, 1, D]], [[0, 0, M], [1, 0, L], [0, 1, D], [1, 1, M]]];
+  const leaf = (x, y, side, k) => { for (const [dx, dy, c] of LEAF[k]) pxc(img, x + side * (dx + 1), y + dy, c); };
+  const strand = (x0, y0, len, phase) => {
+    const at = (y) => x0 + Math.round(Math.sin((y + phase) * Math.PI / 8) * 1.1);   // period 16: tiles vertically
+    for (let y = y0; y < y0 + len; y++) pxc(img, at(y), y, STEM);
+    let side = r() < 0.5 ? 1 : -1;
+    for (let y = y0 + ((r() * 2) | 0); y < y0 + len - 1; y += 2 + ((r() * 2) | 0), side = -side) leaf(at(y), y, side, r() < 0.65 ? 0 : 1);
+    if (len < 16) { pxc(img, at(y0 + len), y0 + len, L); pxc(img, at(y0 + len - 1) + 1, y0 + len - 1, M); }
+  };
+  strand(3 + ((r() * 2) | 0), 0, 16, (r() * 16) | 0);
+  strand(11 + ((r() * 2) | 0), 0, 16, (r() * 16) | 0);
+  strand(7 + ((r() * 2) | 0), 0, 6 + ((r() * 7) | 0), (r() * 16) | 0);
+  if (glow) for (let k = 0, n = 0; k < 60 && n < 4; k++) { const x = (r() * 16) | 0, y = (r() * 16) | 0; if (img[(y * 16 + x) * 4 + 3]) { pxc(img, x, y, glow); n++; } }
 }
 export function pxc(img, x, y, c) {      // clipped (no wrap), for sprites
   if (x < 0 || y < 0 || x > 15 || y > 15) return;
