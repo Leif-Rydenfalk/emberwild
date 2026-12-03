@@ -11,6 +11,7 @@ import { tower, levelSite } from './arch.js';
 import { makePalette, Decay } from './palette.js';
 import { cellar } from './below.js';
 import { TUNE } from './params.js';
+import { SITE_RULES } from '../siterules.js';
 
 const b = (n, f) => B[n] ?? (f !== undefined ? (typeof f === 'string' ? B[f] : f) : B.oak_planks);
 const WOOL = c => B[c + '_wool'] ?? B.white_wool;
@@ -438,7 +439,8 @@ function weather(g, plot) {
   // walkable: each step at most one block up or down from the last (from the door sill at the floor), filled
   // below and cleared two blocks above
   const lane = plan.laneSurface || null;
-  plan.op(doorX - 2, y - 8, doorZ - 2, doorX + 2 + dx * plen, y + 8, doorZ + 2 + dz * plen, c => {
+  // (siteRules 5) where the house built its own stair up to the door (houses.js approach) the worn path does not cut it away
+  if (!(SITE_RULES.v >= 5 && g.hs?.approachBuilt)) plan.op(doorX - 2, y - 8, doorZ - 2, doorX + 2 + dx * plen, y + 8, doorZ + 2 + dz * plen, c => {
     let prev = y;
     for (let k = 1; k <= plen; k++) {
       const wob = k > 1 ? Math.round((H(k, 6, x0, sd) - 0.5) * 1.2) : 0, x = doorX + dx * k + (dx ? 0 : wob), z = doorZ + dz * k + (dz ? 0 : wob), gg = c.ground(x, z);

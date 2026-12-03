@@ -129,6 +129,8 @@ export function house(plan, s) {
     }
     c.soft(doorX + ddx, y, doorZ + ddz, P.S.slab);   // a threshold step where the ground outside lies lower
     c.set(doorX + ddx, y + 3, doorZ + ddz, c.get(doorX + ddx, y + 3, doorZ + ddz) === P.W.fence ? 0 : -1);
+    // (siteRules 5) headroom to step up off the doorstep where the land rises: the eave over the door is cut
+    if (SITE_RULES.v >= 5) c.set(doorX + ddx, y + 3, doorZ + ddz, 0);
   }, 2);
   // roof
   const gable = (x, yy, z) => (D && D.on && !D.keep(x, yy, z, 1e9)) ? 0 : (s.style === 'stone' ? P.stone(x, yy, z) : (P.plaster && H(x, yy, z, seed) < 0.8 ? P.plaster : P.plank(x, yy, z)));
@@ -191,6 +193,7 @@ export function house(plan, s) {
     }
     { const e = walk[walk.length - 1]; s.entrance = { x: e[0], z: e[1], h: e[2], stair: e[2] !== e[3], wet: stiltWalk && wat(e[0], e[1]) > plan.T.ground(e[0], e[1]), corridor: [...Array.from({ length: t0 + 1 }, (_, t) => at(t, 0)), ...walk.slice(0, -1).map(w => [w[0], w[1]])] }; }
     if (stiltWalk || walk.some(w => w[4] >= 0)) {
+      s.approachBuilt = true;
       const xs = walk.map(w => w[0]).concat(doorX + ddx), zs = walk.map(w => w[1]).concat(doorZ + ddz);
       plan.op(Math.min(...xs) - 1, y - 32, Math.min(...zs) - 1, Math.max(...xs) + 1, y + MAXA + 4, Math.max(...zs) + 1, c => {
         // a stilt house's landing before the door, on a post

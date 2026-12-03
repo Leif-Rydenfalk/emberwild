@@ -89,16 +89,29 @@ export class Yard {
   // under it rising no more than its rule allows)
   fits(def, b) {
     if (!this.inYard(b.x0 - MB, b.z0 - MB) || !this.inYard(b.x1 + MB, b.z1 + MB)) return null;
-    let lo = 1e9, hi = -1e9, sum = 0, n = 0, ok = true;
-    this.each(b.x0 - GAP, b.z0 - GAP, b.x1 + GAP, b.z1 + GAP, (x, z, k) => {
-      if (!ok) return;
-      const inner = x >= b.x0 - MB && x <= b.x1 + MB && z >= b.z0 - MB && z <= b.z1 + MB;
-      if (this.own[k] >= 0) { ok = false; return; }
-      if (inner && (this.own[k] !== -1 || this.path[k] || this.wet[k])) { ok = false; return; }
-      if (x >= b.x0 && x <= b.x1 && z >= b.z0 && z <= b.z1) { const g = this.g[k]; if (g < lo) lo = g; if (g > hi) hi = g; sum += g; n++; }
-    });
-    if (!ok || hi - lo > def.maxRise) return null;
+    // (summed tables of the cells a part may not take: another part anywhere in its gap ring, anything at all under its
+    // footprint and bank; the same answer as walking every cell, kept until a part is laid)
+    const S = this._sat || (this._sat = this.sat());
+    if (S.sum(S.gap, b.x0 - GAP, b.z0 - GAP, b.x1 + GAP, b.z1 + GAP) || S.sum(S.inner, b.x0 - MB, b.z0 - MB, b.x1 + MB, b.z1 + MB)) return null;
+    let lo = 1e9, hi = -1e9, sum = 0, n = 0;
+    this.each(b.x0, b.z0, b.x1, b.z1, (x, z, k) => { const g = this.g[k]; if (g < lo) lo = g; if (g > hi) hi = g; sum += g; n++; });
+    if (hi - lo > def.maxRise) return null;
     return Math.round(sum / n);
+  }
+  sat() {
+    const N = this.N, M = N + 1, gap = new Int32Array(M * M), inner = new Int32Array(M * M);
+    for (let i = 0; i < N; i++) for (let j = 0; j < N; j++) {
+      const k = i * N + j, o = (i + 1) * M + (j + 1);
+      const a = this.own[k] >= 0 ? 1 : 0, c = (this.own[k] !== -1 || this.path[k] || this.wet[k]) ? 1 : 0;
+      gap[o] = a + gap[o - M] + gap[o - 1] - gap[o - M - 1]; inner[o] = c + inner[o - M] + inner[o - 1] - inner[o - M - 1];
+    }
+    const X0 = this.X0, Z0 = this.Z0;
+    return { gap, inner, sum: (T, x0, z0, x1, z1) => {
+      let i0 = x0 - X0, j0 = z0 - Z0, i1 = x1 - X0, j1 = z1 - Z0;
+      if (i0 < 0) i0 = 0; if (j0 < 0) j0 = 0; if (i1 > N - 1) i1 = N - 1; if (j1 > N - 1) j1 = N - 1;
+      if (i1 < i0 || j1 < j0) return 0;
+      return T[(i1 + 1) * M + (j1 + 1)] - T[i0 * M + (j1 + 1)] - T[(i1 + 1) * M + j0] + T[i0 * M + j0];
+    } };
   }
   // grade a footprint to y and blend its bank (or undo it: undo = the saved heights)
   grade(m) {
@@ -156,20 +169,29 @@ export class Yard {
   // (siteRules 5) the cells from which the paths can be walked to, as things stand: a way in that touches none of them is
   // not searched for (most of a crowded village yard's tries)
   reachMap() {
-    const N = this.N, n = N * N, seen = new Uint8Array(n), q = new Int32Array(n); let h = 0, t = 0;
-    const open = k => !this.wet[k] && (this.own[k] === -1 || this.own[k] === -4 || this.own[k] === -5 || this.path[k]);
-    for (let k = 0; k < n; k++) if (this.path[k] === 1 && !this.ext[k]) { seen[k] = 1; q[t++] = k; }
-    while (h < t) {
-      const k = q[h++], i = (k / N) | 0, j = k - i * N;
-      for (const [a, b] of DIRS) {
-        const ii = i + a, jj = j + b; if (ii < 0 || jj < 0 || ii >= N || jj >= N) continue;
-        const r = ii * N + jj; if (seen[r] || !open(r) || !this.inYard(this.X0 + ii, this.Z0 + jj) || Math.abs(this.Y[r] - this.Y[k]) > 1) continue;
-        seen[r] = 1; q[t++] = r;
-      }
-    }
+    const N = this.N, n = N * N, seen = new Uint8Array(n);
+    if (!this._iny) { this._iny = new Uint8Array(n); for (let i = 0; i < N; i++) for (let j = 0; j < N; j++) this._iny[i * N + j] = this.inYard(this.X0 + i, this.Z0 + j) ? 1 : 0; }
+    const src = []; for (let k = 0; k < n; k++) if (this.path[k] === 1 && !this.ext[k]) src.push(k);
+    this.reachFrom(seen, src);
     return seen;
   }
-  lay(cells) { for (const k of cells) this.path[k] = 1; this.paths.push(cells); }
+  // grow a reach map from new path cells (an over-reach once a part is laid across an old way: the route still decides)
+  reachFrom(seen, src) {
+    const N = this.N, iny = this._iny, own = this.own, wet = this.wet, path = this.path, Y = this.Y, q = [];
+    for (const k of src) { seen[k] = 1; q.push(k); }
+    for (let h = 0; h < q.length; h++) {
+      const k = q[h], i = (k / N) | 0, j = k - i * N;
+      for (let d = 0; d < 4; d++) {
+        const ii = d === 0 ? i + 1 : d === 1 ? i - 1 : i, jj = d === 2 ? j + 1 : d === 3 ? j - 1 : j;
+        if (ii < 0 || jj < 0 || ii >= N || jj >= N) continue;
+        const r = ii * N + jj; if (seen[r] || wet[r] || !iny[r]) continue;
+        const o = own[r]; if (!(o === -1 || o === -4 || o === -5 || path[r])) continue;
+        if (Math.abs(Y[r] - Y[k]) > 1) continue;
+        seen[r] = 1; q.push(r);
+      }
+    }
+  }
+  lay(cells) { for (const k of cells) this.path[k] = 1; this.paths.push(cells); this._sat = null; if (this._pre) this.reachFrom(this._pre, cells.filter(k => !this.ext[k])); }
 
   // place one module of kind `name`; returns the module record or null
   // (def.small: a smaller, steeper-tolerant form the module falls back to where its full size finds no ground: a hillside
@@ -180,8 +202,8 @@ export class Yard {
     const door = h.door ?? 0, base = Math.atan2(DIRS[door][1], DIRS[door][0]);
     const spread = { front: [0, 1.1], side: [Math.PI / 2, 0.7], back: [Math.PI, 1.0], any: [0, Math.PI] }[def.side];
     const hcx = (h.x0 + h.x1) / 2, hcz = (h.z0 + h.z1) / 2, hx = (h.x1 - h.x0) / 2, hz = (h.z1 - h.z0) / 2;
-    const pre = SITE_RULES.v >= 5 ? this.reachMap() : null;
-    for (let t = 0; t < 24; t++) {
+    const pre = SITE_RULES.v >= 5 ? (this._pre || (this._pre = this.reachMap())) : null;   // (kept until a path is laid)
+    for (let t = 0, T = this.o.tries ?? 24; t < T; t++) {
       const sgn = rng.chance(0.5) ? 1 : -1, a = base + sgn * spread[0] + (rng.f() * 2 - 1) * spread[1];
       const ca = Math.cos(a), sa = Math.sin(a), rot = rng.chance(0.5), w = rot ? d0 : w0, d = rot ? w0 : d0;
       for (let r = def.band[0]; r <= def.band[1]; r++) {
@@ -211,7 +233,7 @@ export class Yard {
     if (def.small) { const r = this.add(name, rng, Object.assign(Object.create(def), def.small, { small: null, noTerrace: true })); if (r || SITE_RULES.v < 5) return r; }
     // (worlds since siteRules 5) difficult ground: a terrace cut into the slope and built up on its low side, faced with
     // stone where the fill stands two or more high, for a module that finds no gentler ground
-    if (SITE_RULES.v >= 5 && !def.terrace && !def.noTerrace && def.maxRise < 6) return this.add(name, rng, Object.assign(Object.create(def), def.small || {}, { small: null, terrace: true, maxRise: (def.small?.maxRise ?? def.maxRise) + 4, band: [0, 12] }));
+    if (SITE_RULES.v >= 5 && !def.terrace && !def.noTerrace && !this.o.village && def.maxRise < 6) return this.add(name, rng, Object.assign(Object.create(def), def.small || {}, { small: null, terrace: true, maxRise: (def.small?.maxRise ?? def.maxRise) + 4, band: [0, 12] }));
     return null;
   }
   // a lane out of the yard on the door's side: the way in and out
@@ -372,6 +394,8 @@ defineModule('woodpile', {
   maxRise: 2, side: 'side', band: [0, 4],
   props: rng => ({ len: rng.int(2, 4), high: rng.int(1, 2) }),
   size: (rng, o, p) => [p.len + 2, 3],
+  // (siteRules 5: a short stack anywhere round the house where no row finds room)
+  small: { props: rng => ({ len: 1, high: rng.int(1, 2) }), maxRise: 3, side: 'any', band: [0, 12], ok: o => SITE_RULES.v >= 5 },
   gen(plan, m, yard) {
     const { y } = m, o = yard.o, P = o.P, log = o.burned ? (B.charred_planks ?? P?.W?.log) : (P?.W?.log ?? B.oak_log), alongX = m.w >= m.d;
     plan.op(m.x0, y + 1, m.z0, m.x1, y + 3, m.z1, c => {
@@ -386,7 +410,11 @@ defineModule('woodpile', {
         if (m.props.high > 1 && k < m.props.len - 1 && !o.burned) c.set(x, y + 2, z, log);
       }
       // (siteRules 5) the chopping block at the row's end, where the wood is split
-      if (SITE_RULES.v >= 5 && o.living) { const k = m.props.len, x = alongX ? m.x0 + 1 + k : m.x0 + 1, z = alongX ? m.z0 + 1 : m.z0 + 1 + k; if (x <= m.x1 && z <= m.z1) c.set(x, y + 1, z, P?.W?.log ?? B.oak_log); }
+      if (SITE_RULES.v >= 5 && o.living) for (const k of [m.props.len, -1]) {   // (at the row's end, or its start: never in the way in)
+        const x = alongX ? m.x0 + 1 + k : m.x0 + 1, z = alongX ? m.z0 + 1 : m.z0 + 1 + k;
+        if (x < m.x0 || z < m.z0 || x > m.x1 || z > m.z1 || (m.gate && x === m.gate[0] && z === m.gate[1])) continue;
+        c.set(x, y + 1, z, P?.W?.log ?? B.oak_log); break;
+      }
     }, 1);
   },
 });
@@ -453,7 +481,7 @@ defineModule('privy', {
 // (siteRules 5) a water butt by the house where there is no well: a cauldron of rainwater and a barrel
 defineModule('butt', {
   serves: ['water'], uses: 'hearth',
-  maxRise: 2, side: 'side', band: [0, 4],
+  maxRise: 3, side: 'any', band: [0, 10],
   ok: o => !o.burned,
   size: () => [3, 3],
   gen(plan, m, yard) {
@@ -464,7 +492,7 @@ defineModule('butt', {
 // (siteRules 5) a compost heap where no privy or garden finds room
 defineModule('compost', {
   serves: ['waste'], uses: null,
-  maxRise: 2, side: 'back', band: [0, 8],
+  maxRise: 3, side: 'any', band: [0, 12],
   size: () => [3, 3],
   gen(plan, m, yard) {
     const { y } = m, x = m.x0 + 1, z = m.z0 + 1, o = yard.o;
@@ -495,7 +523,7 @@ export const YARD_NEEDS = { water: ['well', 'butt'], heat: ['woodpile'], grow: [
 // (o.needs: the needs the yard must meet, rooms.js; o.met: those the village meets already)
 export function composeYard(plan, o, mix) {
   const yard = new Yard(plan, o), rng = o.rng;
-  if (o.prep) o.prep(yard);
+  if (o.prep) { o.prep(yard); const sk = yard.k(yard.start.x, yard.start.z); if (sk >= 0) { yard.ext[sk] = 0; yard.path[sk] = 1; } }   // (the front step is this yard's own)
   for (const [name, p] of mix) { const r = rng.sub(97 + yard.mods.length * 13 + name.length); if (rng.chance(p)) yard.add(name, r); }
   if (o.needs && SITE_RULES.v >= 5) for (const need of o.needs) {
     if ((o.met || []).includes(need) || yard.mods.some(m => (m.def.serves || []).includes(need))) continue;

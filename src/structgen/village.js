@@ -352,25 +352,28 @@ function villageYards(plan, houses, lanes, occ, o) {
   const ways = [];
   for (const L of lanes) for (let k = 0; k + 1 < L.pts.length; k++) pathCells(L.pts[k][0], L.pts[k][1], L.pts[k + 1][0], L.pts[k + 1][1], ways);
   for (const h of houses) if (h.doorPath) pathCells(...h.doorPath, ways);
-  const wayKeys = new Set(ways.map(([x, z]) => x + ',' + z));
+  const WK = (x, z) => (x + 32768) * 65536 + (z + 32768), wayKeys = new Set(ways.map(([x, z]) => WK(x, z))), wayY = new Map();   // (another yard's path: the height it was laid at)
   houses.forEach((h, i) => {
     const hs = h.hs; if (!hs || !hs.household || !hs.entrance) return;
     const story = hs.story || {}, flags = story.flags || {};
     const prep = y => {
       // other plots, the plaza, the stalls, the fields, the other yards: not for this yard's parts (its paths may cross the lanes)
-      for (const b of occ.list) { if (b === h.occBox) continue; y.each(b.x0, b.z0, b.x1, b.z1, (x, z, k) => { if (y.own[k] === -1 || y.own[k] === -5) y.own[k] = -2; }); }
+      const X1 = y.X0 + y.N - 1, Z1 = y.Z0 + y.N - 1;
+      for (const b of occ.list) { if (b === h.occBox || b.x1 < y.X0 || b.x0 > X1 || b.z1 < y.Z0 || b.z0 > Z1) continue; y.each(Math.max(b.x0, y.X0), Math.max(b.z0, y.Z0), Math.min(b.x1, X1), Math.min(b.z1, Z1), (x, z, k) => { if (y.own[k] === -1 || y.own[k] === -5) y.own[k] = -2; }); }
+      // every house's way up to its door (houses.js approach: stairs where the land rises) and its front step
+      for (const o2 of houses) { const e = o2.hs?.entrance; if (!e || o2 === h) continue; for (const [x, z] of e.corridor.concat([[e.x, e.z]])) y.each(x - 1, z - 1, x + 1, z + 1, (xx, zz, k) => { if (y.own[k] === -1 || y.own[k] === -5) y.own[k] = -2; }); }
       // the house's own plot beyond its walls (its workyard, buildings.js yard)
       if (h.plot && (h.params?.yard || []).length) y.each(h.plot.x0, h.plot.z0, h.plot.x1, h.plot.z1, (x, z, k) => { if (y.own[k] === -1) y.own[k] = -2; });
       // inside the village's ring (a palisade stands at R + 6)
       y.each(y.X0, y.Z0, y.X0 + y.N - 1, y.Z0 + y.N - 1, (x, z, k) => { if (Math.hypot(x - o.cx, z - o.cz) > o.R + 3 && y.own[k] === -1) y.own[k] = -2; });
       // the lanes and the paths to the doors: walked on and joined, never built over (nor laid again)
-      y.each(y.X0, y.Z0, y.X0 + y.N - 1, y.Z0 + y.N - 1, (x, z, k) => { if (wayKeys.has(x + ',' + z) && !y.wet[k]) { y.path[k] = 1; y.ext[k] = 1; if (y.own[k] === -1) y.own[k] = -2; } });
+      y.each(y.X0, y.Z0, y.X0 + y.N - 1, y.Z0 + y.N - 1, (x, z, k) => { if (wayKeys.has(WK(x, z)) && !y.wet[k]) { y.path[k] = 1; y.ext[k] = 1; const wy = wayY.get(WK(x, z)); if (wy !== undefined) y.Y[k] = wy; if (y.own[k] === -1) y.own[k] = -2; } });
     };
     const needs = ['heat', 'waste'].concat(o.fields ? [] : ['grow']);
-    const yard = composeYard(plan, { house: hs, cx: (hs.x0 + hs.x1) >> 1, cz: (hs.z0 + hs.z1) >> 1, R: 14, P: hs.P, D: hs.D, story, rng: new Rand(o.site.id, 7401 + i, o.seed), surf: o.surf, living: !!story.living, burned: !!flags.burn, seed: hs.P.seed, needs, met: ['water'].concat(o.fields ? ['grow'] : []), noLane: true, prep, village: true }, YARD_MIX5.village);
+    const yard = composeYard(plan, { house: hs, cx: (hs.x0 + hs.x1) >> 1, cz: (hs.z0 + hs.z1) >> 1, R: 14, P: hs.P, D: hs.D, story, rng: new Rand(o.site.id, 7401 + i, o.seed), surf: o.surf, living: !!story.living, burned: !!flags.burn, seed: hs.P.seed, needs, met: ['water'].concat(o.fields ? ['grow'] : []), noLane: true, prep, village: true, tries: 12 }, YARD_MIX5.village);
     // the next yards keep off this one's parts and join its paths
     for (const m of yard.mods) occ.add(box(m.x0 - 1, hs.y - 20, m.z0 - 1, m.x1 + 1, hs.y + 20, m.z1 + 1), 'yard');
-    for (const cells of yard.paths) for (const k of cells) wayKeys.add((yard.X0 + ((k / yard.N) | 0)) + ',' + (yard.Z0 + k % yard.N));
+    for (const cells of yard.paths) for (const k of cells) { const key = WK(yard.X0 + ((k / yard.N) | 0), yard.Z0 + k % yard.N); if (!wayKeys.has(key)) { wayKeys.add(key); wayY.set(key, yard.Y[k]); } }
     h.yard = yard; (plan.villageYards || (plan.villageYards = [])).push(yard);
   });
 }
