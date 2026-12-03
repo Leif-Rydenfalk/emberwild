@@ -20,7 +20,7 @@ const SPEED = +arg('speed', 6), STRAIGHT = process.argv.includes('--straight');
 const PROFILES = { desktop: null, phone: { kind: 'phone', workers: 2, lodWorkers: 1, maxSecs: 2500 } };
 const RD = { desktop: 8, m1: 8, phone: 4 }[CLASS] ?? 8;
 // m1: the 8-core rule of src/world.js (4 chunk workers); --workers N overrides any class
-const WK = +arg('workers', CLASS === 'm1' ? 4 : 0); const TILE = arg('tile', ''); globalThis.location = { search: '?' + (WK ? 'workers=' + WK + '&' : '') + (TILE ? 'tile=' + TILE + '&' : '') + (OLDPRIO ? 'viewfirst=0' : '') + (process.argv.includes('--pregen') ? '&pregen=1' : '') };
+const WK = +arg('workers', CLASS === 'm1' ? 4 : 0); const TILE = arg('tile', ''); globalThis.location = { search: '?' + (WK ? 'workers=' + WK + '&' : '') + (TILE ? 'tile=' + TILE + '&' : '') + (OLDPRIO ? 'viewfirst=0' : '') + (process.argv.includes('--pregen') ? '&pregen=1' : '') + (process.argv.includes('--no-prewarm') ? '&prewarm=0' : '') };
 
 const BOOT = `const { parentPort, workerData } = require('node:worker_threads');
 globalThis.onmessage = null; globalThis.postMessage = (m, t) => parentPort.postMessage(m, t);

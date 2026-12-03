@@ -73,7 +73,7 @@ function postStat() {
     // generation split: ms per generated section by category, plan calls / fresh plans, first visits vs revisits
     gp: Object.fromEntries(Object.entries(GP).map(([k, v]) => [k, JST.gens ? +(v.ms / JST.gens).toFixed(2) : +v.ms.toFixed(1)])), gpMs: Object.fromEntries(Object.entries(GP).map(([k, v]) => [k, Math.round(v.ms)])),
     cache: GC ? { on: GC.on && !GC.off, ...GC.stats, fetchMs: GC.stats.fetches ? +(GC.stats.fetchMs / GC.stats.fetches).toFixed(1) : 0 } : null,
-    pregen: { ...PREGEN, queued: pregenQ.length },
+    pregen: { ...PREGEN, queued: pregenQ.length }, prewarm: { ...PREWARM, at: warmAt ? 1 : 0 },
     plan: { ...PLAN }, visit: { first: VISIT.first, firstMs: VISIT.first ? +(VISIT.firstMs / VISIT.first).toFixed(1) : 0, re: VISIT.re, reMs: VISIT.re ? +(VISIT.reMs / VISIT.re).toFixed(1) : 0 } } });
   for (const k in JST) JST[k] = 0; WSTAT.evictions = 0; WSTAT.evicted = 0; GP = {}; PLAN.calls = 0; PLAN.fresh = 0; for (const k in VISIT) VISIT[k] = 0;
 }
@@ -1287,12 +1287,13 @@ function idleWarm() {
     }
     // the region plan around the player, only after this worker's first mesh: one plan item can take seconds
     // (a town or capital), and it must never sit in front of the first ring (v0.51.1: first mesh 24 s on an M1)
-    if (warmAt && gen.prewarm && BOOT.firstMesh !== undefined) { try { more = gen.prewarm(warmAt.x, warmAt.z, 4, 1); } catch (e) { more = false; } if (!more) warmAt = null; more = true; }
+    if (warmAt && gen.prewarm && BOOT.firstMesh !== undefined) { try { more = gen.prewarm(warmAt.x, warmAt.z, 4, warmAt.r); } catch (e) { more = false; } if (!more) warmAt = null; more = true; }
     else if (gen.flora?.prewarmFlora) try { more = gen.flora.prewarmFlora(gen.seed, gen, 6, W.BIOMES); } catch (e) { more = false; }
     if (more) idleWarm();
   }, 2);
 }
 let curDim = 0;
+const PREWARM = { got: 0 };   // look-ahead plan points received from main (World.prewarmTick)
 const pregenQ = [], PREGEN = { cols: 0, secs: 0 };   // generation ahead: [{ dim, cx, cz, cys, k }] (main 'pregen', newest list wins)
 
 function enqueue(job) {
@@ -1437,7 +1438,7 @@ onmessage = (e) => {
     for (const [cx, cz, lo, hi] of m.list.slice(0, 48)) { const cys = []; for (let cy = lo; cy <= hi; cy++) if (!secs[m.dim].has(secKey(cx, cy, cz))) cys.push(cy); if (cys.length) pregenQ.push({ dim: m.dim, cx, cz, cys, k: 0 }); }
     if (!pending.length) idleWarm();
   } else if (m.t === 'prewarm') {
-    if (m.dim === 0) warmAt = { x: m.x, z: m.z };   // planned once this worker has meshed its first job and its queue is empty (idleWarm)
+    if (m.dim === 0) { warmAt = { x: m.x, z: m.z, r: m.r ?? 1 }; PREWARM.got++; if (!pending.length) idleWarm(); }   // planned once this worker has meshed its first job and its queue is empty (idleWarm)
   } else if (m.t === 'dim') {
     curDim = m.dim;
     for (let d = 0; d < 3; d++) colLists[d].clear();   // main reloads everything after a realm change

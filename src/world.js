@@ -1220,6 +1220,14 @@ export { encodeBackup, decodeBackup } from './backupcodec.js';
 import { encodeBackup } from './backupcodec.js';
 // round 12 (perf builder: Math.hypot allocates on every call in V8, 24-46 MB/s of garbage in flight): sqrt in the per-frame paths
 const hypR = (a, b, c = 0) => Math.sqrt(a * a + b * b + c * c);
+// where idle workers plan ahead (World.prewarmTick): the player's position plus 4 s of horizontal velocity (vel is blocks
+// per tick, 20 ticks/s), capped at 160 blocks (elytra); key = the 512-block road tile worldgen.prewarm centres on
+export function prewarmPoint(pos, vel, secs = 4) {
+  let dx = vel ? vel.x * 20 * secs : 0, dz = vel ? vel.z * 20 * secs : 0;
+  const l = Math.sqrt(dx * dx + dz * dz); if (l > 160) { dx *= 160 / l; dz *= 160 / l; }
+  const x = pos.x + dx, z = pos.z + dz;
+  return { x, z, key: Math.floor((x - 256) / 512) + ',' + Math.floor((z - 256) / 512) };
+}
 const _frustum = new THREE.Frustum(), _m4 = new THREE.Matrix4(), _box = new THREE.Box3(), _v3 = new THREE.Vector3(), _dir = new THREE.Vector3();
 // a chunk mesh's material: a plain material, or a one-element array while the cull hides some of its sections (three draws
 // geometry.groups only for a material array)
@@ -2996,6 +3004,7 @@ export class World {
     // grow the ring once the current one is (nearly) in
     if (!cand.length && this.stats.inflight < this.workers.length * 2 && this.rdCur < this.rd) this.rdCur++;
     if (!cand.length) this.pregenTick(pcx, pcz, fx, fz);   // only with the whole ring in (it must never take CPU from it)
+    this.prewarmTick();
     this.farAimTick(pcx, pcz, rd);
     const drop = [], tDrop = performance.now(), FA = this.farAim;
     for (const [k, c] of this.cols) {
@@ -3124,6 +3133,23 @@ export class World {
     }
     for (const [w, list] of per) w.postMessage({ t: 'pregen', dim: this.dim, list });
     this.stats.pregenSent = (this.stats.pregenSent || 0) + want.length;
+  }
+
+  // Plan ahead (handoff emberwild-diagnosis 2026-12-03, finding 1, fix c; Leif 2026-12-03: "currently the gameplay is shit
+  // because of the lag"). Road tiles and scene regions are planned inside whichever worker job first touches them (0.1-9 s
+  // in one call, that worker's whole queue frozen). Idle workers now plan where the player will be in ~4 s, sent again on
+  // every 512-block road tile the look-ahead point enters (only that tile and its 2048-block scene region, only while moving), so those calls happen before a job needs them. Plans are a pure
+  // function of (seed, position): blocks, saves and multiplayer do not change. Off with ?prewarm=0 (A/B).
+  prewarmTick() {
+    if (this.dim !== 0 || /[?&]prewarm=0(&|$)/.test(globalThis.location?.search || '')) return;
+    const now = performance.now(); if (now - (this._pwT || 0) < 500) return; this._pwT = now;
+    const pl = this.game.player, p = pl?.pos; if (!p) return;
+    // only while moving (> 1 block/s): standing still, the ring's own jobs plan where you are (setDim sends that once)
+    const v = pl.vel; if (!v || Math.hypot(v.x, v.z) * 20 < 1) return;
+    const pt = prewarmPoint(p, v);
+    if (pt.key === this._pwKey) return; this._pwKey = pt.key;
+    this.worker.postMessage({ t: 'prewarm', dim: 0, x: pt.x, z: pt.z, r: 0 });   // r 0: the road tile and scene region of that point only
+    this.stats.prewarmSent = (this.stats.prewarmSent || 0) + 1;
   }
 
   // x,z (column ready) or x,y,z (that section's blocks are loaded)
