@@ -57,7 +57,15 @@ t('server', t0);
 
 // 3. the shots
 const job = (tree) => JSON.stringify({ tree, seed: opt.seed || '7', cams, w: +(opt.w || 1280), h: +(opt.h || 720), reload: !opt.keep, query: opt.query || '', fpsMs: +(opt.fpsMs || 2000) });
-const run = async (tree) => { await ensure(); const s0 = Date.now(); const r = JSON.parse(ssh(`curl -s --max-time 600 -X POST --data-binary @- http://127.0.0.1:${PORT}/shot`, job(tree))); T['req:' + tree] = Date.now() - s0; if (r.error) throw new Error(tree + ': ' + r.error); return r; };
+// an empty reply means the server exited between our health check and the POST (it restarts itself 1 s after its last
+// job once server.mjs changed): wait for it to go, start the new one and send the job again (up to 3 tries)
+const run = async (tree) => {
+  for (let k = 0; ; k++) {
+    await ensure(); const s0 = Date.now(); const out = ssh(`curl -s --max-time 600 -X POST --data-binary @- http://127.0.0.1:${PORT}/shot || true`, job(tree)).trim();
+    if (!out && k < 2) { await new Promise((r) => setTimeout(r, 1500)); continue; }
+    const r = JSON.parse(out); T['req:' + tree] = Date.now() - s0; if (r.error) throw new Error(tree + ': ' + r.error); return r;
+  }
+};
 const A = await run(treeA), B = ref ? await run(ref) : null;
 
 // 4. files and the report
