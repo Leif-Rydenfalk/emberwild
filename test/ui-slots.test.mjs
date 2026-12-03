@@ -769,6 +769,17 @@ test('a pantry shelf (accepts: food) takes only food and food containers; shift-
   assert.equal(ui.itemLoss, undefined);
 });
 
+test('the bookshelf screen: its own boards, same slot rules; a book put in stands as a spine', () => {
+  const { ui, p } = makeGame(); const shelf = new Array(6).fill(null); let closed = 0;
+  globalThis.document.createElement('canvas').toDataURL ??= null;
+  ui.shelfScreen(shelf, 'Bookshelf', { onClose: () => closed++ });
+  p.inv[12] = { id: B.dirt, n: 5 }; p.inv[13] = { id: B.book, n: 2 };
+  ui.clickSlot(p.inv, 12, ev({ shiftKey: true })); assert.ok(shelf.every(s => !s), 'only books');
+  ui.clickSlot(p.inv, 13, ev({ shiftKey: true })); assert.ok(shelf.some(s => s?.id === B.book));
+  assert.equal(elFor(ui, shelf, 0)._spine, true);
+  ui.close(); assert.equal(closed, 1); assert.equal(ui.itemLoss, undefined);
+});
+
 // ---------- every container screen: the same grouping, pouring, taking, nesting, sorting ----------
 const SCREENS = {
   chest: (ui) => { const a = new Array(27).fill(null); ui.chestScreen(a); return a; },

@@ -145,7 +145,7 @@ if (BN.bookshelf !== undefined) {
     if (stack && !game.player?.sneak) return false;
     if (!game.ui?.chestScreen) return false;
     const books = shelfBooks(game, x, y, z), slots = [...books, ...new Array(Math.max(0, SHELF_SLOTS - books.length)).fill(null)];
-    game.ui.chestScreen(slots, 'Bookshelf', { accepts: 'books', onClose: () => { const be = game.blockEntity(x, y, z, 'bookshelf'); be.items = slots.filter(Boolean); be.filled = true; shelfLook(game, x, y, z); } });
+    (game.ui.shelfScreen || game.ui.chestScreen).call(game.ui, slots, 'Bookshelf', { accepts: 'books', onClose: () => { const be = game.blockEntity(x, y, z, 'bookshelf'); be.items = slots.filter(Boolean); be.filled = true; shelfLook(game, x, y, z); } });
     return true;
   };
 }

@@ -26,6 +26,9 @@ import { areaStats } from './areastats.js';
 import * as Profile from './profile.js';   // "Who are you?" and the shared worlds on the title
 import { openReader } from './reader.js';   // notes, scrolls, letters, books: measured pages (loreScreen)
 import { menuNav } from './menukit.js';   // keyboard / gamepad between a menu's buttons (no look of its own)
+import { spineSpec, spineIcon, openShelf } from './shelfui.js';
+import { startSway, liquidColor } from './invsway.js';
+import { backupRows, restoreAt, restoreWhenReady } from './backups.js';
 import { enchantPower, tableLore, shelfFromBooks } from './shelves.js';
 import { craftEntries, smeltEntries, potEntries, bookList, haveOf, CATS, newlyUnlocked, entryKey } from './recipebook.js';
 import { UI_SCREENS } from './registry.js';
@@ -253,6 +256,7 @@ export class UI {
     installFrames();   // the pixel-art 9-slice frames for style.css
     this.buildHUD();
     this.cursorEl = $('div', 'cursor-stack'); document.body.appendChild(this.cursorEl);
+    startSway(this);
     document.addEventListener('mousemove', e => { this.cursorEl.style.left = e.clientX - 18 + 'px'; this.cursorEl.style.top = e.clientY - 18 + 'px'; });
     // the tooltip follows the pointer (mouse or finger) and stays on screen
     const at = e => { this.mx = e.clientX; this.my = e.clientY; if (this.tooltip.style.display === 'block') this.placeTip(); };
@@ -516,15 +520,19 @@ export class UI {
     el.innerHTML = '';
     el.classList.toggle('ench', !!stack?.ench);
     el._stack = stack;
+    el.classList.toggle('liq', false);
+    if (el._spine) for (let k = 1; k <= 3; k++) el.classList.toggle('sp' + k, !!stack && spineSpec(stack).power === k);
     { const rar = stack ? itemRarity(stack) : 0; for (let k = 2; k <= 4; k++) el.classList.toggle('rar' + k, rar === k); }
     // grid slots own their hover handlers (hover key target, drag-split, tooltip); plain slots get a tooltip here
     if (!el._grid) { el.onmouseenter = () => this.showTip(el._stack, el); el.onmouseleave = () => this.hideTip(); }
     if (!stack) return;
     const img = $('img'); img.src = ITEMS[stack.id]?.iconOf?.(stack) || (stack.items?.length && this.isBundle(stack) ? (isBookStack(stack) ? this.bookStackIcon(stack) : this.bundleIcon(stack)) : null) || this.icon(stack.id, !!stack.ench, ITEMS[stack.id]?.tintOf?.(stack), markOf(stack)); img.draggable = false; el.appendChild(img);
+    if (el._spine) img.src = spineIcon(stack);   // on an open bookshelf a thing stands as its spine (src/shelfui.js)
     // living items (Leif 2026-11-28: "animated items inside the inventory, like the eye of ender blinking"): the kind of
     // life a thing has is a class on the slot (style.css a-*); the glint, smoke and bubbles are an overlay masked by the icon
     const anim = slotAnim(stack);
     for (const k of ANIMS) el.classList.toggle(k, anim === k);
+    { const liq = liquidColor(ITEMS[stack.id]?.name); el.classList.toggle('liq', !!liq); if (liq && el.dataset) el.dataset.liq = liq; }   // src/invsway.js sloshes it
     if (anim || stack.ench) { el.style.setProperty?.('--ico', `url("${img.src}")`); el.style.setProperty?.('--ad', ((hash(stack.id * 7 + (el._animSeed ||= (Math.random() * 97) | 0)) % 37) / 10).toFixed(1) + 's'); }
     if (stack.ench || anim === 'a-smoke' || anim === 'a-bubble') el.appendChild($('i', 'fx' + (stack.ench ? ' glint' : '') + (anim === 'a-smoke' ? ' smoke' : anim === 'a-bubble' ? ' bubbles' : '')));
     if (stack.n > 1) el.appendChild($('span', 'count', stack.n));
@@ -1861,6 +1869,8 @@ export class UI {
     this.game.audio.play('chest');
   }
 
+  shelfScreen(slots, title, opts) { openShelf(this, slots, title, opts); }
+
   kilnScreen(k) {
     const panel = $('div', 'panel'), redraws = [], p = this.game.player;
     const slots = k.slots;
@@ -2212,6 +2222,7 @@ export class UI {
     btn('Start', play, 'title-start');
     this.titleProfiles(el, worlds, onPlay, btns);
     btn('Options', () => this.settings(() => this.title(worlds, onPlay), { titleScreen: true }));
+    if (worlds[0] && !worlds[0].isNew) btn('Backups', () => this.backupsScreen(() => this.title(worlds, onPlay), worlds[0].name, () => onPlay(worlds[0])));
     if (!worlds[0]) {
       btn('Hardcore: Off', (b) => { hard = !hard; b.textContent = 'Hardcore: ' + (hard ? 'On' : 'Off'); b.classList.toggle('on', hard); this.clickSfx(); }, 'title-hc');
       btn('Cheats: Off', (b) => { cheats = !cheats; b.textContent = 'Cheats: ' + (cheats ? 'On' : 'Off'); b.classList.toggle('on', cheats); this.clickSfx(); }, 'title-ch');   // Allow Cheats for the new world (src/cheats.js)
@@ -2299,6 +2310,31 @@ export class UI {
     box.append(r, back);
     this.show(box, { dark: true, back: () => this.pause() });
   }
+  // the world's backups, newest first (src/backups.js): pick one, confirm, it comes back. `play` set = from the title,
+  // where the world is loaded first and restored once the player stands in it
+  async backupsScreen(back, name, play = null) {
+    const g = this.game, box = $('div', 'panel menu wide'), list = $('div', 'title-pop-list bk-list'), say = (m) => { this.toast(m); this.say?.(m); };
+    box.appendChild($('div', 'label center', 'Backups: ' + esc(name)));
+    box.appendChild($('div', 'dim center', 'Restoring puts blocks and chests back as they were. You and your inventory stay as you are.'));
+    box.appendChild(list); list.textContent = '…';
+    const done = $('button', 'btn', 'Back'); done.onclick = () => { this.clickSfx(); back(); }; box.appendChild(done);
+    this.show(box, { dark: true, back, titleScreen: !!play }); menuNav(box, this);
+    const got = backupRows(await g.world?.backups?.(name).catch(() => []));
+    list.textContent = '';
+    if (!got.length) list.appendChild($('div', 'dim center', 'No backups yet (or the server cannot be reached).'));
+    for (const r of got) {
+      const b = $('button', 'btn', `${esc(r.label)} <span class="dim">${esc(r.note)}</span>`);
+      b.onclick = () => {
+        this.clickSfx();
+        if (!b.sure) { b.sure = true; b.innerHTML = 'Restore ' + esc(r.label) + '? Click again'; return; }
+        const after = (t) => say(t ? 'World restored from ' + new Date(t).toLocaleString() + '. The world before it is in Backups.' : 'That backup could not be restored; nothing changed.');
+        const fail = (e) => { console.error('restore backup', e); say('The restore failed: ' + String(e?.message || e)); };
+        if (play) { play(); restoreWhenReady(g, name, r.t).then(after, fail); }
+        else { this.close(); say('Restoring…'); restoreAt(g, r.t).then(after, fail); }
+      };
+      list.appendChild(b);
+    }
+  }
   settings(back, opts = {}) {
     const g = this.game, s = g.settings;
     const box = $('div', 'panel menu wide');
@@ -2363,6 +2399,7 @@ export class UI {
     }
     g.mobileOptions?.(slider, tog);   // mobile hook: touch look, frame cap, post, aim
     if (g.optionsScreen) { const k = $('button', 'btn', 'Controls'); k.onclick = () => g.optionsScreen(); box.appendChild(k); }
+    if (g.meta?.name && !opts.titleScreen) { const k = $('button', 'btn', 'Backups'); k.onclick = () => { this.clickSfx(); this.backupsScreen(() => this.settings(back, opts), g.meta.name); }; box.appendChild(k); }
     const leave = () => { g.saveSettings(); back(); };
     const done = $('button', 'btn', 'Done'); done.onclick = leave; box.appendChild(done);
     this.show(box, { dark: true, back: leave, ...opts }); menuNav(box, this);   // Esc saves and steps back, like Done (opts.titleScreen: opened from the title, the world behind stays asleep)

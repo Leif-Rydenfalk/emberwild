@@ -922,3 +922,18 @@ input[type=range] { box-shadow: none; background: transparent; accent-color: var
 .toasts .toast.lore.again { color: #c9bfa6; }
 .toasts .toast.lore.out { opacity: 0; transform: none; transition: opacity 1.2s steps(6); }
 @keyframes lorein { from { opacity: 0; } }
+.bk-list { max-height: 44vh; overflow-y: auto; display: flex; flex-direction: column; gap: calc(var(--gui) * 2px); }
+/* a carried bucket (src/invsway.js): drops thrown over the rim on a hard stop, square pixels */
+.slot b.drop { position: absolute; left: 50%; top: 25%; width: calc(var(--gui) * 1.5px); height: calc(var(--gui) * 1.5px); pointer-events: none; z-index: 3; opacity: 0; animation: slop 0.7s steps(7) forwards; }
+@keyframes slop { 0% { opacity: 1; transform: translate(0, 0); } 35% { opacity: 1; transform: translate(var(--dx), calc(var(--gui) * -5px)); } 100% { opacity: 0; transform: translate(calc(var(--dx) * 1.7), calc(var(--gui) * 14px)); } }
+.cursor-stack b.drop { position: absolute; }
+/* the open bookshelf (src/shelfui.js): dark boards, the books standing on them; enchanted ones glow in steps */
+.shelfui .chest-part { background: #2a1a0e; padding: calc(var(--gui) * 3px); box-shadow: inset 0 0 0 var(--px) #0e0805, 0 0 0 var(--px) #6a4a28; justify-content: center; }
+.shelfui .chest-part .slot { background: linear-gradient(#1a100a, #1a100a 85%, #8a6234 85%, #8a6234 93%, #4a3018 93%); box-shadow: none; }
+.shelfui .chest-part .slot:hover { filter: brightness(1.25); }
+.shelfui .chest-part .slot img { transform-origin: 50% 100%; }
+.shelfui .chest-part .slot.sp1 img { filter: drop-shadow(0 0 calc(var(--gui) * 1px) #9a6aff); }
+.shelfui .chest-part .slot.sp2 img { animation: spglow 2.4s steps(6) infinite alternate; }
+.shelfui .chest-part .slot.sp3 img { animation: spgreat 1.4s steps(7) infinite alternate; }
+@keyframes spglow { from { filter: drop-shadow(0 0 calc(var(--gui) * 1px) #9a6aff); } to { filter: drop-shadow(0 0 calc(var(--gui) * 2px) #c090ff) brightness(1.15); } }
+@keyframes spgreat { from { filter: drop-shadow(0 0 calc(var(--gui) * 2px) #c090ff); transform: translateY(0); } to { filter: drop-shadow(0 0 calc(var(--gui) * 3px) #ffd070) brightness(1.3); transform: translateY(calc(var(--gui) * -1px)); } }
