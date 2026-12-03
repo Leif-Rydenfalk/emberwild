@@ -6,6 +6,7 @@
 //              the ground); default: castle
 //     --against REF   the same cams on a git ref (a commit, tag, HEAD~3, v0.53.139's commit ...), and A|B side by side
 //     --fresh  reload the page even when the URL is the same (default: reload, so a changed file is always live)
+//     --prof   also write <cam>.cpuprofile: the page's main thread over the fps window (node bench/cpuprof.mjs it)
 //     --keep   reuse the open page without reloading (fastest: only pose + render)
 //     --tree REF   the A side is a git ref instead of the working tree (four lanes edit the tree at once: a lane builds a
 //              commit of HEAD + its own files, `git commit-tree` with a temporary GIT_INDEX_FILE, and shoots that)
@@ -16,7 +17,7 @@ import fs from 'fs'; import path from 'path'; import { execFileSync, spawnSync }
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 const HOST = process.env.EWGFX_HOST || 'debian', PORT = 8899, REMOTE = 'ewgfx';
 const argv = process.argv.slice(2), opt = {}, cams = [];
-for (let i = 0; i < argv.length; i++) { const a = argv[i]; if (a.startsWith('--')) { const k = a.slice(2); if (['fresh', 'keep'].includes(k)) opt[k] = true; else opt[k] = argv[++i]; } else cams.push(a); }
+for (let i = 0; i < argv.length; i++) { const a = argv[i]; if (a.startsWith('--')) { const k = a.slice(2); if (['fresh', 'keep', 'prof'].includes(k)) opt[k] = true; else opt[k] = argv[++i]; } else cams.push(a); }
 if (!cams.length) cams.push('castle');
 const T = {}, t = (k, t0) => { T[k] = Date.now() - t0; };
 const ssh = (cmd, input) => { const r = spawnSync('ssh', ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', HOST, cmd], { input, maxBuffer: 1 << 30, encoding: input === undefined ? 'utf8' : 'utf8' }); if (r.status !== 0) throw new Error(`ssh ${HOST}: ${cmd.slice(0, 80)}: ${(r.stderr || '').trim().slice(0, 300)}`); return r.stdout; };
@@ -56,7 +57,7 @@ await ensure();
 t('server', t0);
 
 // 3. the shots
-const job = (tree) => JSON.stringify({ tree, seed: opt.seed || '7', cams, w: +(opt.w || 1280), h: +(opt.h || 720), reload: !opt.keep, query: opt.query || '', fpsMs: +(opt.fpsMs || 2000) });
+const job = (tree) => JSON.stringify({ tree, seed: opt.seed || '7', cams, w: +(opt.w || 1280), h: +(opt.h || 720), reload: !opt.keep, query: opt.query || '', fpsMs: +(opt.fpsMs || 2000), prof: !!opt.prof });
 // an empty reply means the server exited between our health check and the POST (it restarts itself 1 s after its last
 // job once server.mjs changed): wait for it to go, start the new one and send the job again (up to 3 tries)
 const run = async (tree) => {
@@ -73,7 +74,7 @@ const label = opt.label || new Date().toISOString().slice(0, 19).replace(/[:T]/g
 const out = path.resolve(ROOT, opt.out || '_iter/gfx', label); fs.mkdirSync(out, { recursive: true });
 const gpu = (s) => s.timings?.gpuBy ? Object.entries(s.timings.gpuBy).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([k, v]) => `${k} ${(+v).toFixed(1)}`).join(', ') : '';
 const line = (tag, s) => s.error ? `  ${tag} ${s.cam}: ERROR ${s.error}` : `  ${tag} ${s.cam}: ready ${s.ready} ms, ${s.fps} fps (p50 ${s.p50} p95 ${s.p95} ms), render ${s.render} ms, ${s.timings?.tris ?? '?'} tris${gpu(s) ? ', gpu ' + gpu(s) : ''}`;
-const save = (r, suf) => { for (const s of r.shots) if (s.png) fs.writeFileSync(path.join(out, `${s.cam.replace(/[^A-Za-z0-9_-]/g, '_')}${suf}.png`), Buffer.from(s.png, 'base64')); };
+const save = (r, suf) => { for (const s of r.shots) { const n = s.cam.replace(/[^A-Za-z0-9_-]/g, '_') + suf; if (s.png) fs.writeFileSync(path.join(out, n + '.png'), Buffer.from(s.png, 'base64')); if (s.prof) fs.writeFileSync(path.join(out, n + '.cpuprofile'), JSON.stringify(s.prof)); } };
 save(A, ''); if (B) save(B, '-ref');
 console.log(`gfxshot ${label}  (${A.gpu})`);
 console.log(`  sync ${T.sync} ms${T.exportRef != null ? `, export ${opt.against} ${T.exportRef} ms` : ''}, server ${T.server} ms, page load ${A.ms.load ?? 'kept'} ms, playable ${A.ms.playable ?? 'kept'} ms, request ${T['req:' + treeA]} ms${opt.tree ? ' (A = ' + opt.tree + ')' : ''}`);

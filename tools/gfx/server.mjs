@@ -81,7 +81,10 @@ async function shot(job) {
       s.pos = await ev(P.page, `return ewgfx.pose(${pose})`);
       s.ready = await ev(P.page, `return await ewgfx.ready({ near: ${job.near ?? 4}, maxMs: ${job.readyMs ?? 20000} })`, 30000);
       await sleep(job.settleMs ?? 600);   // the far view and the pixel grid catch up a few frames
+      // job.prof: the page's main thread sampled by V8 during the fps window (render CPU on the real GPU; FPS builder)
+      let cdp = null; if (job.prof) { cdp = await P.page.createCDPSession(); await cdp.send('Profiler.enable'); await cdp.send('Profiler.setSamplingInterval', { interval: 250 }); await cdp.send('Profiler.start'); }
       Object.assign(s, await ev(P.page, FPS_JS(job.fpsMs ?? 2000), 30000));
+      if (cdp) { s.prof = (await cdp.send('Profiler.stop')).profile; await cdp.detach().catch(() => {}); }
       const r0 = Date.now(); const d = await ev(P.page, 'return ewgfx.shot()', 30000); s.render = Date.now() - r0;
       s.png = d.split(',')[1]; s.timings = await ev(P.page, 'return ewgfx.timings()', 5000).catch(() => null);
     } catch (e) { s.error = String(e.message || e).slice(0, 300); }

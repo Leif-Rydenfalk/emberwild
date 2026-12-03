@@ -71,6 +71,10 @@ export function rideHud(g, e) {
   const hud = g.ui?.hud; if (!hud) return;
   if (!styled) { styled = true; const st = document.createElement('style'); st.textContent = '.hud.riding-mount .foods{display:none}.hud.riding-jump .xp{opacity:0}.mount-hearts{display:flex;flex-wrap:wrap-reverse;justify-content:flex-end;max-width:180px}.mount-hearts img{width:18px;height:18px;image-rendering:pixelated;filter:hue-rotate(-20deg) saturate(1.3)}.jump-bar{position:absolute;left:50%;transform:translateX(-50%);height:10px;border:2px solid #1a1410;background:#2a2218;display:none}.jump-bar div{height:100%;width:0;background:linear-gradient(#e8c050,#c08020)}'; document.head.appendChild(st); }
   const hp = !!e && !!e.def && !e.dead, jumper = hp && !!e.def.mount?.jump && e.tamed && e.saddled;
+  // not riding and nothing shown: touch nothing (xp.offsetWidth below forced a style + layout flush in every frame;
+  // FPS builder 2026-12-03, gfxshot --prof: rideHud 0.2 ms a frame on debian with no mount at all)
+  if (!hp && hudEl && hudEl.shown === false) return;
+  if (hudEl) hudEl.shown = hp;
   hud.classList.toggle('riding-mount', hp); hud.classList.toggle('riding-jump', jumper);
   if (!hudEl) {
     const right = hud.querySelector('.row.right'), xp = hud.querySelector('.xp');
@@ -80,7 +84,7 @@ export function rideHud(g, e) {
     hudEl.bar.className = 'jump-bar'; hudEl.bar.appendChild(document.createElement('div')); xp.parentNode.insertBefore(hudEl.bar, xp);
   }
   const xp = hud.querySelector('.xp');
-  if (xp && hudEl.bar.style.width !== xp.offsetWidth + 'px') { hudEl.bar.style.width = xp.offsetWidth + 'px'; hudEl.bar.style.top = xp.offsetTop + 'px'; }
+  if (jumper && xp && hudEl.bar.style.width !== xp.offsetWidth + 'px') { hudEl.bar.style.width = xp.offsetWidth + 'px'; hudEl.bar.style.top = xp.offsetTop + 'px'; }
   hudEl.bar.style.display = jumper ? 'block' : 'none';
   hudEl.hearts.style.display = hp ? 'flex' : 'none';
   if (!hp) return;
