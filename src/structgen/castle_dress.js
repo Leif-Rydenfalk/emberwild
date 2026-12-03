@@ -34,7 +34,8 @@ export function balconySites(k) {
 export function dressKeep(plan, k) {
   const { cx, cz, hx, hz, y, nf, fh, P, D, story, doorDir } = k, living = !!story.living, evil = !!k.evil, top = y + nf * fh;
   const x0 = cx - hx, x1 = cx + hx, z0 = cz - hz, z1 = cz + hz;
-  const lamp = evil ? (B.hanging_soul_lantern ?? P.lantern) : P.lantern;
+  // under a bracket it hangs on its chain; the standing lantern would float half a block below the fence (R175)
+  const lamp = (evil ? B.hanging_soul_lantern : B.hanging_lantern) ?? P.lantern;
   const lit = (x, q, z) => living || (evil && H(x, q, z, P.seed + 91) < 0.6) || H(x, q, z, P.seed + 92) < 0.12;
   const rail = evil ? P.bars : P.S.wall;
   const sites = balconySites(k);
