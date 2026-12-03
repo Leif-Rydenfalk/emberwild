@@ -25,3 +25,10 @@ test('warned once at dusk with the way out, then the night has its sky and its p
   assert.equal(g.sky.mood, null); assert.equal(N.nightSpawnMul(), 1);
   g.time = 18000; g.rules = { rareNights: false }; N.tickNight(g); assert.equal(N.nightSpawnMul(), 1, 'the rule turns them off');
 });
+
+// placeMoon sets the moon's tint anew every frame: the night's colour has to be applied there or it never shows
+test('the sky applies the night colour where the moon is placed', async () => {
+  const src = (await import('node:fs')).readFileSync(new URL('../src/sky.js', import.meta.url), 'utf8');
+  const place = src.slice(src.indexOf('  placeMoon(sunDir, cam) {'), src.indexOf('this.moon.visible = this.sun.visible && md.y'));
+  assert.ok(place.indexOf('this._moodK > 0.01') > place.indexOf('this.moonU.tint.value.setRGB'), 'applied after the reset');
+});

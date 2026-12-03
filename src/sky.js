@@ -1079,11 +1079,9 @@ export class Sky {
     this.moonU.moonK.value = (0.35 + 0.65 * this.moonLight()) * (1 - Math.min(0.85, r)) * Math.min(1, night * 1.5 + 0.25);   // faint in daylight, full at night
     this.moonU.ringK.value = Math.min(1, u.cirrus.value * 1.2) * night;                                                   // the 22-degree ring wants high ice cloud
     this.moonU.phase.value = ((this.weather.moon || 0) % 8 + 8) % 8;
-    // a rare night's own moon: its colour and brightness (a full face), eased in and out
-    const md = this.mood, tint = md?.tint || [0.82, 0.9, 1.12], k = Math.min(1, dt * 0.5), c = this.moonU.tint.value;
-    c.r += (tint[0] - c.r) * k; c.g += (tint[1] - c.g) * k; c.b += (tint[2] - c.b) * k;
-    this.moonU.bright.value += (MOON.bright * (md?.bright || 1) - this.moonU.bright.value) * k;
-    if (md) this.moonU.phase.value = 0;
+    // a rare night's own moon (a full face); eased here, coloured in placeMoon, which sets tint and brightness anew each frame
+    if (this.mood) { this._mood = this.mood; this.moonU.phase.value = 0; }
+    this._moodK = (this._moodK || 0) + ((this.mood ? 1 : 0) - (this._moodK || 0)) * Math.min(1, dt * 0.5);
   }
   // copy the per-frame light/sky values into a material uniform set that has these keys (world, LOD)
   feed(wu) {
@@ -1274,6 +1272,11 @@ export class Sky {
     this.moonU.bright.value = MOON.bright; this.moonU.hr.value = MOON.halo / MOON.size;
     this.moonU.tint.value.setRGB(0.96 + 0.3 * low, 0.97 - 0.12 * low, 1.0 - 0.45 * low);   // neutral moon-grey high, a little amber low
     const ev = Math.min(1, (this._dread || 0) * 2.5); if (ev > 0.01) this.moonU.tint.value.lerp(this._bloodMoon ||= new THREE.Color(1.5, 0.32, 0.18), ev);   // evil nights (art reference 01 / 02): a blood-red moon over cursed ground (dread, src/magic/dread.js)
+    if (this._moodK > 0.01) {   // a rare night (systems/rarenights.js): its colour and brightness
+      const k = this._moodK, c = this.moonU.tint.value, t = this._mood.tint;
+      c.setRGB(c.r + (t[0] - c.r) * k, c.g + (t[1] - c.g) * k, c.b + (t[2] - c.b) * k);
+      this.moonU.bright.value = MOON.bright * (1 + (this._mood.bright - 1) * k);
+    }
     // round 15: a set moon used to draw to 0.2 under the horizon, where it showed through a column not in yet (r15/own/verify5/m-3)
     this.moon.visible = this.sun.visible && md.y > -0.03;   // the glow follows in skyDrama (it runs after this)
   }
