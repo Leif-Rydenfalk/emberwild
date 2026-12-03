@@ -97,7 +97,7 @@ async function shot(job) {
 // Idle: close Chrome after IDLE_MS. It was launched through the hooked puppeteer-core, so while it lives it holds one of
 // debian's two Chrome permits (chrome-sem.cjs): kept open for ever it starved the publisher's boot check (2026-12-03,
 // v0.53.142 waited 14 min). The profile stays on disk, so the generation cache survives.
-const IDLE_MS = +(process.env.EWGFX_IDLE_MS || 90000);
+const IDLE_MS = +(process.env.EWGFX_IDLE_MS || 3000);
 let idleT = 0, jobs = 0;
 const idleLater = () => { clearTimeout(idleT); idleT = setTimeout(async () => { if (jobs) return; const b = browser; browser = null; pages.clear(); try { await b?.close(); log('idle: Chrome closed, permit released'); } catch {} process.exit(0); }, IDLE_MS); };
 idleLater();

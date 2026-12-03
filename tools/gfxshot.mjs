@@ -49,7 +49,7 @@ const up = () => { try { return ssh(`curl -sf --max-time 3 http://127.0.0.1:${PO
 // (re)start the server when it is not up: it exits by itself when idle and when a newer server.mjs arrived (between A and B)
 const ensure = async () => {
   if (up()) return;
-  ssh(`cd ~/${REMOTE} && (nohup nice -n 5 node server.mjs --port ${PORT} --root ~/${REMOTE} >> server.log 2>&1 &) ; true`);
+  ssh(`cd ~/${REMOTE} && (nohup nice -n 19 node server.mjs --port ${PORT} --root ~/${REMOTE} >> server.log 2>&1 &) ; true`);
   for (let i = 0; i < 40 && !up(); i++) await new Promise((r) => setTimeout(r, 250));
   if (!up()) throw new Error('gfx server did not start: ' + ssh(`tail -5 ~/${REMOTE}/server.log`));
 };
@@ -73,7 +73,7 @@ const A = await run(treeA), B = ref ? await run(ref) : null;
 const label = opt.label || new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
 const out = path.resolve(ROOT, opt.out || '_iter/gfx', label); fs.mkdirSync(out, { recursive: true });
 const gpu = (s) => s.timings?.gpuBy ? Object.entries(s.timings.gpuBy).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([k, v]) => `${k} ${(+v).toFixed(1)}`).join(', ') : '';
-const line = (tag, s) => s.error ? `  ${tag} ${s.cam}: ERROR ${s.error}` : `  ${tag} ${s.cam}: ready ${s.ready} ms, ${s.fps} fps (p50 ${s.p50} p95 ${s.p95} ms), render ${s.render} ms, ${s.timings?.tris ?? '?'} tris${gpu(s) ? ', gpu ' + gpu(s) : ''}`;
+const line = (tag, s) => s.error ? `  ${tag} ${s.cam}: ERROR ${s.error}` : `  ${tag} ${s.cam}: ready ${s.ready} ms, ${s.fps} fps (p50 ${s.p50} p95 ${s.p95} ms), render ${s.render} ms, ${s.timings?.tris ?? '?'} tris${gpu(s) ? ', gpu ' + gpu(s) : ''}${s.timings?.farTrees ? ', far trees ' + JSON.stringify(s.timings.farTrees) : ''}`;
 const save = (r, suf) => { for (const s of r.shots) { const n = s.cam.replace(/[^A-Za-z0-9_-]/g, '_') + suf; if (s.png) fs.writeFileSync(path.join(out, n + '.png'), Buffer.from(s.png, 'base64')); if (s.prof) fs.writeFileSync(path.join(out, n + '.cpuprofile'), JSON.stringify(s.prof)); } };
 save(A, ''); if (B) save(B, '-ref');
 console.log(`gfxshot ${label}  (${A.gpu})`);
