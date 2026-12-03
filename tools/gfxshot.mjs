@@ -1,0 +1,75 @@
+// One-command graphics screenshots (Leif 2026-12-03: "taking screenshots and iterating on graphics and new versions
+// takes very quickly"). The working tree's graphics-only mode (index.html?gfx, src/gfx.js) rendered by the gfx server
+// on debian's GPU (tools/gfx/server.mjs): no build, no queue, the page and its generation cache stay warm.
+//   node tools/gfxshot.mjs [cam ...] [--against REF] [--seed 7] [--w 1280 --h 720] [--out DIR] [--query k=v&..] [--fresh]
+//     cam      a preset (spawn castle forest vista night far, src/gfx.js GFX_CAMS) or x,y,z,yaw,pitch[,time] (y "_" = above
+//              the ground); default: castle
+//     --against REF   the same cams on a git ref (a commit, tag, HEAD~3, v0.53.139's commit ...), and A|B side by side
+//     --fresh  reload the page even when the URL is the same (default: reload, so a changed file is always live)
+//     --keep   reuse the open page without reloading (fastest: only pose + render)
+// Writes <out>/<label>/<cam>.png (+ <cam>-ab.png with --against) and prints per shot: ready, fps, p95, render ms,
+// GPU ms by pass, triangles, plus the sync, load and playable times. Default out: _iter/gfx (git-ignored).
+import fs from 'fs'; import path from 'path'; import { execFileSync, spawnSync } from 'child_process';
+
+const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+const HOST = process.env.EWGFX_HOST || 'debian', PORT = 8899, REMOTE = 'ewgfx';
+const argv = process.argv.slice(2), opt = {}, cams = [];
+for (let i = 0; i < argv.length; i++) { const a = argv[i]; if (a.startsWith('--')) { const k = a.slice(2); if (['fresh', 'keep'].includes(k)) opt[k] = true; else opt[k] = argv[++i]; } else cams.push(a); }
+if (!cams.length) cams.push('castle');
+const T = {}, t = (k, t0) => { T[k] = Date.now() - t0; };
+const ssh = (cmd, input) => { const r = spawnSync('ssh', ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', HOST, cmd], { input, maxBuffer: 1 << 30, encoding: input === undefined ? 'utf8' : 'utf8' }); if (r.status !== 0) throw new Error(`ssh ${HOST}: ${cmd.slice(0, 80)}: ${(r.stderr || '').trim().slice(0, 300)}`); return r.stdout; };
+const PARTS = ['index.html', 'style.css', 'src', 'vendor', 'assets', 'mods', 'aetherplant.html'].filter((p) => fs.existsSync(path.join(ROOT, p)));
+
+// 1. trees on debian: "a" = this working tree (rsync: only changed files travel), "r-<sha>" = a git ref (exported once)
+let t0 = Date.now();
+ssh(`mkdir -p ~/${REMOTE}/trees/a ~/${REMOTE}/tools`);
+execFileSync('rsync', ['-a', '--delete', '-e', 'ssh -o BatchMode=yes', ...PARTS, `${HOST}:${REMOTE}/trees/a/`], { cwd: ROOT, stdio: ['ignore', 'ignore', 'inherit'] });
+execFileSync('rsync', ['-a', '-e', 'ssh -o BatchMode=yes', 'tools/gfx/server.mjs', `${HOST}:${REMOTE}/server.mjs`], { cwd: ROOT });
+t('sync', t0);
+let ref = null;
+if (opt.against) {
+  t0 = Date.now();
+  const sha = execFileSync('git', ['rev-parse', '--short=12', opt.against], { cwd: ROOT, encoding: 'utf8' }).trim(); ref = 'r-' + sha;
+  if (ssh(`test -f ~/${REMOTE}/trees/${ref}/index.html && echo y || echo n`).trim() !== 'y') {
+    const parts = PARTS.filter((p) => spawnSync('git', ['cat-file', '-e', `${sha}:${p}`], { cwd: ROOT }).status === 0);
+    const tar = execFileSync('git', ['archive', '--format=tar', sha, ...parts], { cwd: ROOT, maxBuffer: 1 << 30 });
+    const r = spawnSync('ssh', ['-o', 'BatchMode=yes', HOST, `mkdir -p ~/${REMOTE}/trees/${ref} && tar x -C ~/${REMOTE}/trees/${ref}`], { input: tar, maxBuffer: 1 << 30 });
+    if (r.status !== 0) throw new Error('export ' + sha + ': ' + r.stderr);
+  }
+  t('exportRef', t0);
+}
+
+// 2. the server (started once, kept running)
+t0 = Date.now();
+const up = () => { try { return ssh(`curl -sf --max-time 3 http://127.0.0.1:${PORT}/health`).includes('"ok"'); } catch { return false; } };
+if (!up()) {
+  ssh(`cd ~/${REMOTE} && (nohup nice -n 5 node server.mjs --port ${PORT} --root ~/${REMOTE} >> server.log 2>&1 &) ; true`);
+  for (let i = 0; i < 40 && !up(); i++) await new Promise((r) => setTimeout(r, 250));
+  if (!up()) throw new Error('gfx server did not start: ' + ssh(`tail -5 ~/${REMOTE}/server.log`));
+}
+t('server', t0);
+
+// 3. the shots
+const job = (tree) => JSON.stringify({ tree, seed: opt.seed || '7', cams, w: +(opt.w || 1280), h: +(opt.h || 720), reload: !opt.keep, query: opt.query || '', fpsMs: +(opt.fpsMs || 2000) });
+const run = (tree) => { const s0 = Date.now(); const r = JSON.parse(ssh(`curl -s --max-time 600 -X POST --data-binary @- http://127.0.0.1:${PORT}/shot`, job(tree))); T['req:' + tree] = Date.now() - s0; if (r.error) throw new Error(tree + ': ' + r.error); return r; };
+const A = run('a'), B = ref ? run(ref) : null;
+
+// 4. files and the report
+const label = opt.label || new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+const out = path.resolve(ROOT, opt.out || '_iter/gfx', label); fs.mkdirSync(out, { recursive: true });
+const gpu = (s) => s.timings?.gpuBy ? Object.entries(s.timings.gpuBy).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([k, v]) => `${k} ${(+v).toFixed(1)}`).join(', ') : '';
+const line = (tag, s) => s.error ? `  ${tag} ${s.cam}: ERROR ${s.error}` : `  ${tag} ${s.cam}: ready ${s.ready} ms, ${s.fps} fps (p50 ${s.p50} p95 ${s.p95} ms), render ${s.render} ms, ${s.timings?.tris ?? '?'} tris${gpu(s) ? ', gpu ' + gpu(s) : ''}`;
+const save = (r, suf) => { for (const s of r.shots) if (s.png) fs.writeFileSync(path.join(out, `${s.cam.replace(/[^A-Za-z0-9_-]/g, '_')}${suf}.png`), Buffer.from(s.png, 'base64')); };
+save(A, ''); if (B) save(B, '-ref');
+console.log(`gfxshot ${label}  (${A.gpu})`);
+console.log(`  sync ${T.sync} ms${T.exportRef != null ? `, export ${opt.against} ${T.exportRef} ms` : ''}, server ${T.server} ms, page load ${A.ms.load ?? 'kept'} ms, playable ${A.ms.playable ?? 'kept'} ms, request ${T['req:a']} ms`);
+for (const s of A.shots) console.log(line('A', s));
+if (A.shots[0]?.timings?.boot) console.log('  boot marks (ms since navigation): ' + Object.entries(A.shots[0].timings.boot).sort((x, y) => x[1] - y[1]).map(([k, v]) => k + ' ' + v).join(', ') + '; gfx ' + JSON.stringify(A.shots[0].timings.marks) + '; gen ' + JSON.stringify(A.shots[0].timings.gen) + ', workers ' + A.shots[0].timings.workers + ', startup ' + JSON.stringify(A.shots[0].timings.startup));
+if (B) { console.log(`  B = ${opt.against} (${ref}): load ${B.ms.load ?? 'kept'} ms, playable ${B.ms.playable ?? 'kept'} ms`); for (const s of B.shots) console.log(line('B', s)); }
+for (const l of [...A.log, ...(B?.log || [])].slice(0, 12)) console.log('  page:', l);
+if (B) for (const s of A.shots) {
+  const n = s.cam.replace(/[^A-Za-z0-9_-]/g, '_'), a = path.join(out, n + '.png'), b = path.join(out, n + '-ref.png');
+  if (fs.existsSync(a) && fs.existsSync(b)) spawnSync('montage', ['-label', 'working tree', a, '-label', String(opt.against), b, '-tile', '2x1', '-geometry', '+4+4', '-pointsize', '18', path.join(out, n + '-ab.png')]);
+}
+console.log(`  files: ${out}`);
+console.log(`  total ${Math.round(performance.now())} ms (command to files)`);

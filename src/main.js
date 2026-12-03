@@ -63,6 +63,7 @@ import './magic/forgesys.js';       // great furnaces: every kiln's tick, forge 
 import './works/index.js';          // powered builds and machinery: one surroundings model for every station, the brewing hall, the mill, the Book of Works (src/works)
 import './magic/aura.js';            // home aura: area fields from what is built and grown (enchanting, whispers, spawns, life, the Athanor)
 import { playerArm } from './mobs/art/index.js';         // mob art: painted atlas skins, variants, animation for every mob model (after all mob packages); the player's first-person arm
+import { GFX_ON, installGfx, gfxSeed, parseCam } from './gfx.js';   // graphics-only mode (?gfx): renderer + world, no gameplay
 import { FirstPersonHand, itemKind, fpDepth } from './fphand.js';   // the classic first-person arm and held item (the classic matrix stack)
 import { applyNames } from './names.js';
 import * as WGNS from './worldgen.js';
@@ -126,6 +127,8 @@ class Game {
     registerLogSmelting();   // after every package/flora block exists
     bootMark('names');
     this.version = document.querySelector('meta[name=ew-version]')?.content || 'dev';
+    this.gfx = GFX_ON ? installGfx(this) : null;   // src/gfx.js
+    if (this.gfx) this.gfx.boot = BOOT;   // the boot marks (ms since page start) in ewgfx.timings()
     this.events = new Events();
     this.settings = Object.assign({}, DEFAULT_SETTINGS);
     try { Object.assign(this.settings, JSON.parse(localStorage.getItem('ew-settings') || '{}')); } catch {}
@@ -264,7 +267,8 @@ class Game {
     // only the game's own reloads (the update glyph, a lost GPU context) step straight back into the world (ew-resume)
     const last = (() => { try { const r = sessionStorage.getItem('ew-resume'); sessionStorage.removeItem('ew-resume'); return r ? sessionStorage.getItem('ew-last-world') : null; } catch { return null; } })();
     if (q.has('reseed')) { this.reseedNext = true; history.replaceState(null, '', location.pathname); }
-    if (last && !q.has('autoplay')) { Save.listWorlds().then(ws => { const w = ws.find(x => x.name === last) || (this.reseedNext && ws.sort((a, b) => (b.played || 0) - (a.played || 0))[0]); if (w) this.startWorld(w); else this.showTitle(); }); this.boot('', 1, true); }
+    if (this.gfx) { document.body.classList.add('nohud'); this.startWorld({ name: 'gfx', seed: gfxSeed(), mode: 'creative', isNew: true, cheats: true }); }
+    else if (last && !q.has('autoplay')) { Save.listWorlds().then(ws => { const w = ws.find(x => x.name === last) || (this.reseedNext && ws.sort((a, b) => (b.played || 0) - (a.played || 0))[0]); if (w) this.startWorld(w); else this.showTitle(); }); this.boot('', 1, true); }
     else if (this.reseedNext) { Save.listWorlds().then(ws => { const w = ws.sort((a, b) => (b.played || 0) - (a.played || 0))[0]; if (w) this.startWorld(w); else this.showTitle(); }); }
     else if (q.has('autoplay')) this.startWorld({ name: q.get('world') || 'Autoplay', seed: q.get('seed') || '42', mode: q.get('mode') || 'survival', isNew: !q.has('world'), cheats: q.get('cheats') !== '0' });   // autoplay (benches, screenshots): cheats on unless cheats=0
     else this.showTitle();
@@ -479,7 +483,7 @@ class Game {
   async startWorld(w, behindTitle) {
     bootMark('start');
     if (!behindTitle) this.boot('Loading world...');   // Start pressed: the plain loading line until the ground is in (tickFrozen)
-    this.audio.start();
+    if (!this.gfx) this.audio.start();
     bootMark('audio');
     const existing = (await Save.listWorlds()).find(x => x.name === w.name);
     bootMark('list');
@@ -574,11 +578,11 @@ class Game {
     if (!behindTitle) { this.ui.close(); this.ui.hud.style.display = ''; }
     this.playing = true;
     this.ui.refresh(); this.ui.needMigrate = true;   // one-family bundles, stack sizes: tidied once the ground is loaded (ui.js migrateInventory)
-    if (!behindTitle) this.lock();
+    if (!behindTitle && !this.gfx) this.lock();
     this.saveTimer = 0;
   }
   async saveWorld(sliced = false) {
-    if (!this.meta) return;
+    if (!this.meta || this.gfx) return;   // graphics-only mode writes nothing
     // the autosave (sliced: src/saveslice.js) writes a piece per tick; every other save is whole, at once, and cancels a running one
     if (sliced) { if (this._sv || this._svStarting) return; this._svStarting = true; try { if (await startSlicedSave(this)) return; } catch (e) { console.error('sliced save', e); } finally { this._svStarting = false; } }
     this._sv?.cancel();
@@ -604,7 +608,7 @@ class Game {
   bindInput() {
     const c = this.renderer.domElement;
     c.addEventListener('mousedown', (e) => {
-      this.audio.start();
+      if (!this.gfx) this.audio.start();
       if (!this.playing) return;
       if (!this.locked) { if (!this.ui.open) this.lock(); return; }
       if (e.button === 0) { this.mouse.left = true; this.attackOrMine(true); }
@@ -758,7 +762,10 @@ class Game {
     this.ticks++;
     // tick:other in the perf samples was the untimed paths below (the frozen wait, the shader warm-up on arrival, the
     // title screen, the void hold): each now has its own 'main.<name>' bucket (performance owner 2026-11-29)
+    // graphics-only mode (src/gfx.js): the camera is placed once, then only the world streams (no physics, mobs, systems)
+    if (this.gfx && !this.gfx.posed) { this.gfx.posed = true; this.gfx.pose(parseCam(new URLSearchParams(location.search).get('cam'))); this.gfx.mark('posed'); }
     if (p.frozen) { this.tickFrozen(p, w); return; }
+    if (this.gfx) { if (this.gfx.marks.playable == null) this.gfx.mark('playable'); const t0 = performance.now(); w.update(p.pos.x, p.pos.z); this.tb('gfx', t0); return; }
     if (this.ui.screen?.titleScreen) { const t0 = performance.now(); w.update(p.pos.x, p.pos.z); this.tb('title', t0); return; }   // the world waits behind the name
     this.tickPlay(p, w);
   }
@@ -789,8 +796,8 @@ class Game {
       // the 3 x 3 columns are enough (the section at the eye may be air nobody asked for: a spawn or a shot high in the
       // air hung at 'shaping the world... 90%'); unloaded cells are the generator's ground in physics.js
       if (have >= 9) {
-        tq = this.tb('frozen', tq);
-        if (!this._warmed) { this._warmed = true; try { warmShaders(this); } catch (e) { console.warn('EW-warmup', e); } tq = this.tb('warmup', tq); }   // first-use shader stalls happen here, not in play
+        tq = this.tb('frozen', tq); this.gfx?.mark('ground');
+        if (!this._warmed) { this._warmed = true; try { warmShaders(this); } catch (e) { console.warn('EW-warmup', e); } tq = this.tb('warmup', tq); this.gfx?.mark('warmed'); }   // first-use shader stalls happen here, not in play
         p.frozen = false; this._playedOnce = true; bootMark('playable'); this.boot('', 1, true); this.onArrive(); tq = this.tb('arrive', tq);
       }
       w.update(p.pos.x, p.pos.z);
@@ -975,7 +982,7 @@ class Game {
     // the screen after the grade cost a full framebuffer reload on tiled GPUs (5.5 ms on Leif's M1), and it now
     // gets the same HDR grade as the world
     if (this.handPass) this.handPass.enabled = false;
-    this.handRoot.visible = !this.ui.open || !this.ui.screen?.titleScreen;
+    this.handRoot.visible = !this.gfx && (!this.ui.open || !this.ui.screen?.titleScreen);   // no hand in graphics-only mode
     this.world.cull?.();   // visibility with this frame's camera (a section change re-floods before the draw)
     try { this.lod?.renderFar?.(this.renderer, cam); } catch (e) { console.error('far pass', e); }   // the far view as pixel art, into its own low-res target (lod.js)
     try { this.handPx?.before(this.renderer, cam); } catch (e) { console.error('hand pass', e); }   // the hand as pixel art, into its own low-res target (handpx.js)
