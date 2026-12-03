@@ -59,24 +59,42 @@ void main() {
 // The far pass draws at half resolution (lod.js farScale), DOWN_FRAG averages 2 x 2 of those: a big pixel is 4 x 4 screen
 // pixels; beyond PX8 blocks (decided per 8 x 8 block from the depth at its centre) 8 x 8: the exact mean of its four 4 x 4
 // means (one linear tap on their shared corner), still one flat colour.
+// The 2 x 2 area average is done here, in the composite, straight from the full-resolution far target (farFull 1):
+// the separate DOWN pass ('farpx': its own render target, one more render pass and a store + load of its target on a
+// tile GPU) is gone. Each big pixel's 4 texels are the same for all of its screen pixels, so the extra fetches hit the
+// cache. The same mean as DOWN_FRAG, bit for bit (same sum, same coverage rule). farFull 0: farTex is already averaged
+// (the ?fartaa=1 temporal output).
 export const COMPOSE_FRAG = `
 #ifndef BP
 #define BP 4
 #endif
 uniform sampler2D farTex;
 uniform highp sampler2D farDep;
-uniform vec3 pxInfo;         // near, far of the far pass, PX8 distance
+uniform vec3 pxInfo;         // near, far of the far pass, PX8 distance (>= 1e8: off, no depth read)
 uniform vec2 pxOff;          // the lattice origin on screen (0..7 px): the far pass was drawn shifted by it (lod.js renderFar)
+uniform float farFull;       // 1: farTex is the full-resolution far target (average 2 x 2 here); 0: already averaged
 varying vec2 vUv;
+ivec2 fs, hs;
+vec4 blk(ivec2 j) {          // big pixel j: the premultiplied mean of its 2 x 2 far-target pixels (DOWN_FRAG)
+  j = clamp(j, ivec2(0), hs - 1);
+  if (farFull < 0.5) return texelFetch(farTex, j, 0);
+  ivec2 b = j * 2; vec4 acc = vec4(0.0);
+  for (int y = 0; y < 2; y++) for (int x = 0; x < 2; x++) { vec4 q = texelFetch(farTex, min(b + ivec2(x, y), fs - 1), 0); acc += vec4(q.rgb, q.a > 1e-4 ? 1.0 : 0.0); }
+  return acc * 0.25;
+}
 void main() {
-  ivec2 hs = textureSize(farTex, 0), ds = textureSize(farDep, 0);
+  fs = textureSize(farTex, 0); hs = farFull > 0.5 ? max(fs / 2, ivec2(1)) : fs;
   ivec2 fc = ivec2(gl_FragCoord.xy) - ivec2(pxOff) + 2 * BP;   // BP: big pixel in buffer pixels (src/pxgrid.js; 4 at full resolution)
   ivec2 j4 = fc / BP - 2, j8 = fc / (2 * BP) - 1;   // this pixel's 4 x 4 and 8 x 8 big pixels (texel index of the averaged far pass)
-  float z = texelFetch(farDep, clamp(j8 * 4 + 2, ivec2(0), ds - 1), 0).r * 2.0 - 1.0;   // the 8 x 8 block's centre decides its size
-  float d = 2.0 * pxInfo.x * pxInfo.y / (pxInfo.y + pxInfo.x - z * (pxInfo.y - pxInfo.x));
   vec4 s;
-  if (d > pxInfo.z) s = texture2D(farTex, (vec2(j8 * 2) + 1.0) / vec2(hs));   // 8 x 8: the mean of its four 4 x 4 texels (linear tap on their corner)
-  else s = texelFetch(farTex, clamp(j4, ivec2(0), hs - 1), 0);                // 4 x 4: nearest, one flat colour
+  bool big = false;
+  if (pxInfo.z < 1e8) {      // 8 x 8 beyond PX8 (off by default, lod.js PX4_D): the 8 x 8 block's centre decides its size
+    ivec2 ds = textureSize(farDep, 0);
+    float z = texelFetch(farDep, clamp(j8 * 4 + 2, ivec2(0), ds - 1), 0).r * 2.0 - 1.0;
+    big = 2.0 * pxInfo.x * pxInfo.y / (pxInfo.y + pxInfo.x - z * (pxInfo.y - pxInfo.x)) > pxInfo.z;
+  }
+  if (big) s = 0.25 * (blk(j8 * 2) + blk(j8 * 2 + ivec2(1, 0)) + blk(j8 * 2 + ivec2(0, 1)) + blk(j8 * 2 + ivec2(1, 1)));   // 8 x 8: the mean of its four 4 x 4 big pixels
+  else s = blk(j4);                                     // 4 x 4: one flat colour
   gl_FragColor = s;                                     // premultiplied: rgb + sky x (1 - coverage)
 }`;
 const HALTON = [[0.5, 0.333], [0.25, 0.667], [0.75, 0.111], [0.125, 0.444], [0.625, 0.778], [0.375, 0.222], [0.875, 0.556], [0.0625, 0.889]];

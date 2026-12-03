@@ -20,6 +20,8 @@ import { WORKSTATIONS as WS } from '../gameplay_blocks.js';
 import { settleAround } from './settlement.js';
 import { SITE_RULES } from '../siterules.js';
 import { household, fitHousehold } from './rooms.js';
+import { vineyard } from './vineyard.js';
+import { WILD_FRUIT_RULE } from '../siterules.js';
 import { composeYard, YARD_MIX5 } from './yard.js';
 
 // trade stations: the list of every profession station (resolved by name; missing ones are skipped)
@@ -233,6 +235,19 @@ export function planVillage(site, T, seed) {
   // ---- (siteRules 5) each dwelling's own yard between the plots: a kitchen garden, the woodpile, the privy, joined by paths to
   // its door or the lane; the village meets the rest (the plaza well for water, the fields for food) ----
   if (SITE_RULES.v >= 5) villageYards(plan, houses, lanes, occ, { site, seed, surf, cx, cz, R, fields: occ.list.some(o => o.tag === 'field') });
+  // ---- an old vineyard at the edge of some villages (its own stream: nothing else moves) ----
+  if (SITE_RULES.v >= WILD_FRUIT_RULE) {
+    const vr = new Rand(site.id, 7511, seed);
+    if (vr.chance(0.4)) for (let k = 0; k < 8; k++) {
+      const a = vr.f() * 6.283, d = R * vr.range(0.85, 1.15), along = vr.chance(0.5), rows = vr.int(3, 4), len = vr.int(6, 9);
+      const x0 = Math.round(cx + Math.cos(a) * d), z0 = Math.round(cz + Math.sin(a) * d), x1 = x0 + (along ? len : rows * 2) - 1, z1 = z0 + (along ? rows * 2 : len) - 1;
+      const bb = box(x0, y0 - 20, z0, x1, y0 + 20, z1);
+      if (!occ.test(bb, 1)) continue;
+      occ.add(bb, 'vineyard');
+      vineyard(plan, { x0, z0, rows, len, along, living, seed: P.seed });
+      break;
+    }
+  }
   // ---- the dead: a plague pit beyond the fields; a mass grave after a siege ----
   if (!living && (F.graves || F.pit)) {
     for (let t = 0; t < 6; t++) {

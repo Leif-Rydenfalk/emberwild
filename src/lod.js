@@ -151,7 +151,7 @@ export class Lod {
     const fq = new THREE.BufferGeometry(); fq.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
     this.farRT.depthTexture = new THREE.DepthTexture(1, 1, THREE.FloatType);   // the temporal pass reprojects by it (lod/fartaa.js)
     this.taa = new FarTAA();
-    this.farQuad = new THREE.Mesh(fq, new THREE.ShaderMaterial({ uniforms: { farTex: { value: this.farRT.texture }, farDep: { value: this.farRT.depthTexture }, pxInfo: { value: new THREE.Vector3(2, 1000, PX4_D) }, pxOff: { value: new THREE.Vector2() } },
+    this.farQuad = new THREE.Mesh(fq, new THREE.ShaderMaterial({ uniforms: { farTex: { value: this.farRT.texture }, farDep: { value: this.farRT.depthTexture }, pxInfo: { value: new THREE.Vector3(2, 1000, PX4_D) }, pxOff: { value: new THREE.Vector2() }, farFull: { value: 1 } },
       vertexShader: TAA_VERT,
       // premultiplied by coverage (fartaa.js): covered pixels replace the sky, edge pixels blend over it, uncovered ones
       // keep it and take any additive far lights on top; nearest: every far pixel a crisp block
@@ -912,7 +912,7 @@ export class Lod {
     try { renderer.render(this.farScene, cam); }
     finally { if (!this.taa.on) LP.copy(P0); if (this.taa.on) { const Pj = (this._pj ||= new THREE.Matrix4()).copy(LP); LP.copy(P0); this.taa.resolve(renderer, this.farRT, P0, cam.matrixWorldInverse, Pj); } }
     const FU = this.farQuad.material.uniforms;
-    FU.farTex.value = this.taa.on ? this.taa.output : this.taa.pixelate(renderer, this.farRT).texture; FU.farDep.value = this.farRT.depthTexture; FU.pxInfo.value.set(2, cam.far, PX4_D);
+    FU.farTex.value = this.taa.on ? this.taa.output : this.farRT.texture; FU.farFull.value = this.taa.on ? 0 : 1;   // no separate 2 x 2 pass (round 2): the composite averages the full-resolution target itself (fartaa.js COMPOSE_FRAG) FU.farDep.value = this.farRT.depthTexture; FU.pxInfo.value.set(2, cam.far, PX4_D);
     renderer.setRenderTarget(prev); renderer.setClearColor(pc, pa); renderer.autoClear = ac;
   }
   horizon(cam) {

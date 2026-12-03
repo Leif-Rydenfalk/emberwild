@@ -77,7 +77,7 @@ const A = await run(treeA), B = ref ? await run(ref) : null;
 const label = opt.label || new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
 const out = path.resolve(ROOT, opt.out || '_iter/gfx', label); fs.mkdirSync(out, { recursive: true });
 const gpu = (s) => s.timings?.gpuBy ? Object.entries(s.timings.gpuBy).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([k, v]) => `${k} ${(+v).toFixed(1)}`).join(', ') : '';
-const line = (tag, s) => s.error ? `  ${tag} ${s.cam}: ERROR ${s.error}` : `  ${tag} ${s.cam}: ready ${s.ready} ms, ${s.fps} fps (p50 ${s.p50} p95 ${s.p95} ms), render ${s.render} ms, ${s.timings?.tris ?? '?'} tris${gpu(s) ? ', gpu ' + gpu(s) : ''}${s.timings?.farTrees ? ', far trees ' + JSON.stringify(s.timings.farTrees) : ''}`;
+const line = (tag, s) => s.error ? `  ${tag} ${s.cam}: ERROR ${s.error}` : `  ${tag} ${s.cam}: ready ${s.ready} ms, ${s.fps} fps (p50 ${s.p50} p95 ${s.p95} ms), render ${s.render} ms, ${s.timings?.tris ?? '?'} tris${gpu(s) ? ', gpu ' + gpu(s) : ''}${s.timings?.farTrees ? ', far trees ' + JSON.stringify(s.timings.farTrees) : ''}${s.setup != null ? '\n    setup: ' + JSON.stringify(s.setup) : ''}`;
 const save = (r, suf) => { for (const s of r.shots) { const n = s.cam.replace(/[^A-Za-z0-9_-]/g, '_') + suf; if (s.png) fs.writeFileSync(path.join(out, n + '.png'), Buffer.from(s.png, 'base64')); if (s.prof) fs.writeFileSync(path.join(out, n + '.cpuprofile'), JSON.stringify(s.prof)); } };
 save(A, ''); if (B) save(B, '-ref');
 console.log(`gfxshot ${label}  (${A.gpu})`);

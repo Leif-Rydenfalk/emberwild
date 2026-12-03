@@ -10,15 +10,7 @@ import { HOOKS, BE_TYPES } from '../src/registry.js';
 import { DAY } from '../src/magic/freshness.js';
 import { settle } from '../src/structgen/lootlogic.js';
 import { writing } from '../src/structgen/contents.js';
-import { CROPS } from '../src/kitchen/pantry.js';
-import { wildSeedFor } from '../src/kitchen/worldfood.js';
 
-test('grape vines: planted, picked, and found wild', () => {
-  assert.ok(CROPS.some(c => JSON.stringify(c).includes('grapevine') || c.name === 'grapevine'));
-  assert.ok(ITEMS[B.grapes] && (ITEMS[B.grapes].useOnBlock || ITEMS[B.grapes].onUse), 'grapes plant');
-  const got = new Set(); for (let i = 0; i < 200; i++) got.add(wildSeedFor('plains', null, () => i / 200));
-  assert.ok(got.has('grapes'), 'grapes in the wild of the plains');
-});
 
 test('a barrel ages by world time: ale turns, wine improves; tapped, it sours', () => {
   const beer = D.fillBarrel('beer', 0), wine = D.fillBarrel('wine', 0), at = (d, days) => D.gradeOf(d, days * DAY);

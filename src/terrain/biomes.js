@@ -19,6 +19,7 @@
 import { Simplex, hash3 } from '../noise.js';
 import { BY_NAME as B, BLOCKS } from '../blocks.js';
 import { SITE_RULES } from '../siterules.js';
+import { wildFruit } from '../flora/wildfruit.js';
 import '../content/biome_blocks.js';
 import { PROFILES, addKindRule } from '../flora/species.js';
 import { FLOWERS } from '../flora/plants.js';
@@ -322,6 +323,7 @@ function* cells(cx, cz, S, pad) {
 }
 
 export function decorate(g, d, cx, cz, cols) {
+  wildFruit(g, d, cx, cz, cols, ALL);
   const ox = cx * 16, oz = cz * 16, n = N(g), RF = reefIds();
   const at = (lx, y, lz) => d[lx + (lz << 4) + (y << 8)];
   const put = (lx, y, lz, id) => { if (id !== undefined && y > 0 && y < WH) d[lx + (lz << 4) + (y << 8)] = id; };

@@ -57,6 +57,10 @@ function addMenuCrops() {
       const d = BLOCKS[base + s], mature = s === 3;
       Object.assign(d, mature ? { drop: B[c.crop], dropN: c.n } : { drop: c.pick && s > 0 ? B[c.plant] : B[c.plant] });
       if (mature && c.extra) d.onBreak = ({ x, y, z, game }) => { if (!creative(game) && Math.random() < c.extra[1]) drop(game, B[c.extra[0]], 1, x, y, z); };
+      if (c.name === 'grapevine') {   // the vine is its own plant: breaking gives the cutting back, a ripe one its grapes too
+        d.drop = B[c.plant]; delete d.dropN;
+        if (mature) d.onBreak = ({ x, y, z, game }) => { if (!creative(game)) drop(game, B[c.crop], c.n[0] + Math.floor(Math.random() * (c.n[1] - c.n[0] + 1)), x, y, z); };
+      }
       if (c.pick) { const pick = ({ game, x, y, z }) => pickCrop(game, x, y, z); d.onUse = pick; d.kitchenUse = pick; }
     }
   }

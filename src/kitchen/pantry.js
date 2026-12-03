@@ -35,7 +35,7 @@ export const CROPS = [
   ['deathcaps', 'deathcap', 'deathcap', [1, 2], null, '#6a6a50', '#d8e0b0', 'shroom', 'shroom', [0, 9], false, { pol: -1, tier: 1 }, 'evil'],
   ['blackcurrant_bush', 'blackcurrants', 'blackcurrants', [2, 3], null, '#3a7a30', '#2a1a3a', 'shrub', 'orchard', [8, 15], true, null, /forest|taiga|meadow/],
   ['gooseberry_bush', 'gooseberries', 'gooseberries', [2, 3], null, '#4a8a38', '#a8d070', 'shrub', 'orchard', [8, 15], true, null, /forest|plain|hill/],
-  ['grapevine', 'grapes', 'grapes', [2, 4], null, '#5a9a3a', '#6a2a7a', 'vine', 'orchard', [10, 15], true, null, /savanna|hill|plain|mediterr/],
+  ['grapevine', 'grapevine_cutting', 'grapes', [2, 4], null, '#5a9a3a', '#6a2a7a', 'vine', 'orchard', [10, 15], true, null, /savanna|hill|plain|mediterr/],
   ['pear_tree', 'pear', 'pear', [1, 3], null, '#4a8a3a', '#d8d050', 'tree', 'orchard', [9, 15], true, null, /forest|plain|meadow/],
   ['plum_tree', 'plum', 'plum', [1, 3], null, '#4a7a3a', '#6a2a6a', 'tree', 'orchard', [9, 15], true, null, /forest|hill|meadow/],
   ['cherry_tree', 'cherries', 'cherries', [2, 4], null, '#4a8a40', '#c81830', 'tree', 'orchard', [9, 15], true, null, /forest|cherry|hill|meadow/],
@@ -116,6 +116,7 @@ export const ITEMS_LIST = [
   // the cook's notes: a tavern cook's handwritten recipes (teaches dishes, the secret ones first)
   ['cooks_notes', { art: 'notes', col: ['#e8dcc0', '#6a4a2a'], maxStack: 16 }],
   ['drying_rack', { art: 'rack', col: ['#a87a44'] }],
+  ['grapevine_cutting', { art: 'cutting', col: ['#7a5230', '#5a9a3a'], display: 'Grapevine Cutting' }],
 ].map(([name, o], i) => ({ name, id: 36400 + i, ...o }));
 export const ITEM_BY = Object.fromEntries(ITEMS_LIST.map(d => [d.name, d]));
 

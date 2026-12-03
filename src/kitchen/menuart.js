@@ -15,6 +15,7 @@ function plate(px) { for (let y = 10; y < 15; y++) for (let x = 1; x < 15; x++) 
 function leaf(px, x, y, c, dx = 1) { px(x, y, c); px(x + dx, y - 1, sh(c, 1.15)); px(x + dx * 2, y - 1, sh(c, 0.9)); }
 
 export const ITEM_ART = {
+  cutting: ([a, b]) => (px) => { const w = hex('#4e3420'); line(px, 3, 14, 11, 4, a); line(px, 4, 14, 12, 4, w); for (const [x, y] of [[5, 11], [8, 8]]) { px(x - 1, y, a); px(x - 1, y - 1, sh(b, 1.2)); } for (const [x, y] of [[10, 3], [11, 2], [12, 2], [9, 3], [11, 3], [13, 3], [12, 4], [10, 2], [11, 1]]) px(x, y, sh(b, y < 3 ? 1.2 : 0.9)); },
   seeds: ([a]) => (px, r) => { for (let k = 0; k < 9; k++) { const x = 4 + (r() * 8 | 0), y = 5 + (r() * 7 | 0); px(x, y, sh(a, 1.1)); px(x + 1, y, sh(a, 0.75)); px(x, y + 1, sh(a, 0.6)); } },
   bulb: ([a, b]) => (px, r) => { ball(px, r, a, 8, 10, 4.5, 4); for (let y = 2; y < 7; y++) px(8 + (y % 2), y, b); },
   sheaf: ([a, b]) => (px, r) => { for (let k = 0; k < 7; k++) { const x0 = 4 + k; line(px, x0, 14, 6 + k * 0.6, 5, sh(b, 0.9 + r() * 0.2)); for (let t = 0; t < 4; t++) px(5 + k * 0.6 + (t % 2), 2 + t * 1.2, sh(a, 0.9 + r() * 0.25)); } for (let x = 4; x < 12; x++) px(x, 10, hex('#8a6a30')); },
@@ -66,6 +67,24 @@ export const DISH_ART2 = {
 };
 
 // ---- crops: grain / bulb / bush reuse the kitchen's crop art; the new kinds are drawn here
+// a woody vine on a trellis: two posts and two wires, a twisted trunk, lobed leaves, bunches hanging from the wires
+function vineArt(px, r, s, leafC, fruitC) {
+  for (let y = 3; y < 16; y++) for (const x of [1, 14]) px(x, y, y === 3 ? WOOD : WOOD_DK);
+  for (let x = 2; x < 14; x++) { px(x, 5, hex('#8a8478')); px(x, 10, hex('#8a8478')); }
+  const top = [11, 8, 5, 4][s];
+  for (let y = 15; y >= top; y--) { const x = 7 + [0, 0, 1, 1, 0, -1][(15 - y) % 6]; px(x, y, hex('#7a5230')); px(x + 1, y, hex('#4e3420')); }
+  const vineLeaf = (x, y) => { const c = sh(leafC, 0.8 + r() * 0.35); for (const [a, b, f] of [[0, 0, 1], [1, 0, 0.85], [-1, 0, 1.1], [0, -1, 1.2], [0, 1, 0.7], [1, -1, 1], [-1, 1, 0.8]]) px(x + a, y + b, sh(c, f)); };
+  for (let x = 3; x < 13; x++) { if (s >= 2) px(x, 5, hex('#6a4a2a')); if (s >= 3) px(x, 10, hex('#6a4a2a')); }
+  for (const [x, y] of [[[6, 11], [9, 12]], [[6, 9], [10, 8], [9, 12], [4, 10]], [[4, 4], [8, 4], [12, 5], [5, 9], [11, 10]], [[3, 4], [7, 3], [11, 4], [13, 8], [3, 9], [8, 8]]][s]) vineLeaf(x, y);
+  if (s < 2) return;
+  const grape = s === 3 ? fruitC : hex('#c8dc68');
+  for (const [x, y, rows] of s === 3 ? [[4, 6, [3, 3, 2, 2, 1]], [11, 6, [3, 3, 2, 2, 1]], [10, 11, [3, 2, 1]], [4, 11, [3, 2, 1]]] : [[4, 6, [3, 2, 1]], [11, 6, [3, 2, 1]]]) {
+    px(x, y - 1, hex('#6a4a2a'));
+    rows.forEach((w, q) => { for (let k = 0; k < w; k++) { const gx = x - (w >> 1) + k; px(gx, y + q, sh(grape, (k + q) % 2 ? 0.75 : 1.05)); } });
+    px(x - 1, y, sh(grape, s === 3 ? 1.7 : 1.15));
+  }
+}
+
 export function cropArt2(s, c) {
   const leafC = hex(c.leaf), fruitC = hex(c.fruit), k = c.art;
   if (k === 'grain' || k === 'bulb' || k === 'bush') return cropArt(s, leafC, fruitC, k);
@@ -78,8 +97,9 @@ export function cropArt2(s, c) {
       for (let q = 0; q < 4 + s * 2; q++) { const x = 2 + (r() * 12 | 0), top = 15 - (2 + s * 2) - (r() * 2 | 0); line(px, x, 15, x + (r() < 0.5 ? -1 : 1), top, sh(leafC, 0.85 + r() * 0.3)); if (s === 3 && q % 2 === 0) px(x, top - 1, fruitC); }
     } else if (k === 'shroom') {   // a cluster of caps
       const n = 1 + s; for (let q = 0; q < n; q++) { const x = 3 + q * 3.2 + (q % 2), R = 1.2 + s * 0.6 - q * 0.2, y = 14 - R; for (let yy = Math.round(y); yy < 16; yy++) px(Math.round(x), yy, hex('#e8dcc0')); ball(px, r, fruitC, x, y, R + 0.8, R * 0.7 + 0.4); }
-    } else if (k === 'shrub' || k === 'vine') {   // a round berry bush or a vine on a frame
-      if (k === 'vine') for (let y = 15 - h; y < 16; y++) { px(3, y, WOOD_DK); px(12, y, WOOD_DK); }
+    } else if (k === 'vine') {
+      vineArt(px, r, s, leafC, fruitC);
+    } else if (k === 'shrub') {   // a round berry bush
       ball(px, r, sh(leafC, 0.9), 8, 15 - (2 + s * 1.6), 3 + s * 1.4, 2 + s * 1.3, false);
       for (let q = 0; q < 10 + s * 6; q++) px(8 + (r() - 0.5) * (6 + s * 3), 15 - (2 + s * 1.6) + (r() - 0.5) * (4 + s * 2.5), sh(leafC, 0.7 + r() * 0.5));
       if (s >= 2) for (let q = 0; q < (s === 3 ? 7 : 3); q++) ball(px, r, s === 3 ? fruitC : sh(leafC, 1.3), 8 + (r() - 0.5) * (5 + s * 2), 15 - (2 + s * 1.6) + (r() - 0.5) * (3 + s * 2), 1, 1, false);

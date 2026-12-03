@@ -143,7 +143,7 @@ export const STOCK = {
   cellar: [
     T(2, [2, 4], [L('potato', 3, 8), L('carrot', 2, 6), L('beetroot', 1, 5), L('onion', 1, 5), L('apple', 2, 6), L('cabbage', 1, 3), L('pumpkin', 1, 2, 1)]),
     T(2, [2, 4], [L('ale', 1, 4, 1, 3), L('young_wine', 1, 3, 2, 3), L('red_wine', 1, 3, 3), L('aged_wine', 1, 3, 3), L('vintage_wine', 1, 2, 4), L('mead', 1, 3, 2), L('cider', 1, 4, 1), L('mug', 1, 4), L('glass_flask', 1, 4, 1)]),   // the drink
-    T(1, [2, 3], [L('barley', 3, 8), L('grapes', 3, 9, 2), L('barley_seeds', 1, 5), L('mug', 1, 3), L('glass_flask', 1, 4, 2), L('bucket', 1, 1, 2), L('faded_letter', 1, 1, 1, 4, { write: 'brew' }), L('faded_letter', 1, 1, 2, 4, { write: 'vintner' })]),   // the brewer's corner
+    T(1, [2, 3], [L('barley', 3, 8), L('grapes', 3, 9, 2), L('barley_seeds', 1, 5), L('grapevine_cutting', 1, 3, 2), L('mug', 1, 3), L('glass_flask', 1, 4, 2), L('bucket', 1, 1, 2), L('faded_letter', 1, 1, 1, 4, { write: 'brew' }), L('faded_letter', 1, 1, 2, 4, { write: 'vintner' })]),   // the brewer's corner
     T(2, [1, 4], [L('sauerkraut', 1, 4), L('pickles', 1, 4, 1), L('salt', 1, 4, 1), L('cheese', 1, 4, 2), L('aged_cheese', 1, 3, 3), L('smoked_ham', 1, 2, 2), L('honey_bottle', 1, 3, 3), L('crock', 1, 2)]),
     T(1, [1, 3], [L('coal', 2, 8), L('stick', 2, 8), L('rope', 1, 2, 1), L('bucket', 1, 1, 2), L('string', 1, 4), L('torch', 1, 5), L('flint', 1, 3)]),
   ],
@@ -200,7 +200,7 @@ export function qualityName(kind, lvl, metal, r) {
 const TRADE_STOCK = { farmer: ['wheat', 'wheat_seeds', 'bone_meal', 'straw'], baker: ['wheat', 'bread', 'egg', 'sugar'], butcher: ['raw_beef', 'bacon', 'salt', 'jerky'], fisherman: ['string', 'dried_fish', 'salt', 'fishing_rod'],
   librarian: ['paper', 'book', 'ink_sac', 'leather'], cartographer: ['paper', 'drawn_chart', 'compass', 'ink_sac'], fletcher: ['stick', 'feather', 'flint', 'arrow'], shepherd: ['white_wool', 'string', 'shears', 'white_dye'],
   leatherworker: ['leather', 'string', 'rabbit_hide', 'saddle'], mason: ['cobblestone', 'brick', 'stone_bricks', 'flint'], cleric: ['candle', 'glass_flask', 'ember_wart', 'dried_herbs'], carpenter: ['oak_log', 'oak_planks', 'stick', 'iron_nugget'],
-  brewer: ['barley', 'glass_flask', 'crock', 'honey_bottle'], vintner: ['grapes', 'glass_flask', 'crock', 'red_wine'], none: ['stick', 'string', 'oak_planks', 'coal'] };
+  brewer: ['barley', 'glass_flask', 'crock', 'honey_bottle'], vintner: ['grapes', 'grapevine_cutting', 'glass_flask', 'crock', 'red_wine'], none: ['stick', 'string', 'oak_planks', 'coal'] };
 
 // one container's lines: it draws a theme that fits the wealth, then a few of its things. cx: { metal, wood, colour, trade,
 // items (the household's craft) }. Returns [[name, n, op]]; r: () -> [0, 1)

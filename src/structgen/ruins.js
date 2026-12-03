@@ -12,6 +12,8 @@ import { chapel } from './houses.js';
 import { complex, connectDown, ladderShaft, tunnel, under } from './below.js';
 import { settleAround } from './settlement.js';
 import { fateFor } from './evil.js';
+import { vineyard } from './vineyard.js';
+import { SITE_RULES, WILD_FRUIT_RULE } from '../siterules.js';
 
 export function planRuin(site, T, seed) {
   const plan = new Plan(site, T), rng = new Rand(site.id, 8001, seed);
@@ -100,5 +102,10 @@ export function planRuin(site, T, seed) {
   plan.palette = P;
   // who lived here: the ruined hamlet round the tower (a field gone wild, pens, a well, huts), or the dark's camp where evil holds it
   { const outer = (site.foot ?? 40) - 3, inner = Math.max(6, site.r - 6); if (outer - inner >= 9) { try { settleAround(plan, site, T, seed, { P, story, cls: 'ruin', inner, outer, living: false, evil: fateFor(site, story) === 'evil', surf, budget: 0.7, wall: false }); } catch (e) { plan.settlementError = String(e && e.message || e); } } }
+  // old vine rows by some ruins, gone half wild (planted on grass only, so walls and rubble stay)
+  if (SITE_RULES.v >= WILD_FRUIT_RULE && /plain|savanna|hill|meadow/.test(String(biome))) {
+    const vr = new Rand(site.id, 8511, seed);
+    if (vr.chance(0.35)) vineyard(plan, { x0: cx + (vr.chance(0.5) ? 1 : -1) * vr.int(12, 18), z0: cz + vr.int(-8, 4), rows: 3, len: vr.int(6, 9), along: false, living: false, seed });
+  }
   return plan;
 }

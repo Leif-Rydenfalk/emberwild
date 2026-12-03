@@ -102,8 +102,10 @@ async function shot(job) {
 // v0.53.142 waited 14 min). The profile stays on disk, so the generation cache survives.
 const IDLE_MS = +(process.env.EWGFX_IDLE_MS || 3000);
 let idleT = 0, jobs = 0;
-const idleLater = () => { clearTimeout(idleT); idleT = setTimeout(async () => { if (jobs) return; const b = browser; browser = null; pages.clear(); try { await b?.close(); log('idle: Chrome closed, permit released'); } catch {} process.exit(0); }, IDLE_MS); };
-idleLater();
+const idleLater = (ms = IDLE_MS) => { clearTimeout(idleT); idleT = setTimeout(async () => { if (jobs) return; const b = browser; browser = null; pages.clear(); try { await b?.close(); log('idle: Chrome closed, permit released'); } catch {} process.exit(0); }, ms); };
+// the first job gets 30 s to arrive: gfxshot checks health over ssh (~1-2 s a check), and with 3 s the server exited
+// before the client ever saw it up ('gfx server did not start', 2026-12-03)
+idleLater(Math.max(IDLE_MS, 30000));
 // debian is shared: never run a Chrome while it has under 4 GB available (2026-12-03: load 114, ce-net writes failed)
 const availGB = () => { try { return +/MemAvailable:\s+(\d+)/.exec(fs.readFileSync('/proc/meminfo', 'utf8'))[1] / 1048576; } catch { return 99; } };
 if (availGB() <= 4) { log('refused to start:', availGB().toFixed(1), 'GB available'); process.exit(3); }

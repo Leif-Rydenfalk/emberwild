@@ -1,7 +1,7 @@
 // Food in the world: where the pantry comes from and where the dishes go, through the systems that already exist
 // (no second economy: the town economy is src/villagers/economy.js, the trades src/trades.js).
-//   seeds     tall grass and ferns now and then give a wild seed of the land around (biome pools in pantry.js
-//             CROPS[].wild); in evil places the dark ones (deathcap, mandrake, nightshade), in holy places angelica
+//   seeds     tall grass and ferns now and then give a small field seed of the land around (biome pools in pantry.js
+//             CROPS[].wild; never orchard fruit, vines, bushes or trees); in evil places the dark ones (deathcap, mandrake), in holy places angelica
 //   loot      chests first opened in an evil place sometimes hold the dark pantry (grave salt, deep truffles,
 //             mandrake); in a holy place blessed salt and angelica (HOOKS.loot)
 //   trades    tavern cooks (the butcher trade) sell sausages, cheese, mead and their handwritten notes; farmers sell
@@ -25,10 +25,12 @@ export const WORLDFOOD = { SEED_CHANCE: 0.05, LOOT_EVIL: 0.35, LOOT_HOLY: 0.35, 
 // ---------------------------------------------------------------- wild seeds from tall grass
 export function wildSeedFor(biome, place = null, rng = Math.random) {
   let pool;
-  if (place && place.evil >= POLARITY.EVIL_MIN) pool = CROPS.filter(c => c.wild === 'evil');
-  else if (place && place.holy >= POLARITY.HOLY_MIN) pool = CROPS.filter(c => c.wild === 'holy');
-  else pool = CROPS.filter(c => c.wild instanceof RegExp && c.wild.test(biome || 'plains'));
-  if (!pool.length) pool = CROPS.filter(c => c.wild instanceof RegExp && c.soil === 'farmland');
+  // grass hides small field seeds only: fruit, vines, bushes and trees grow on their own plants (flora/wildfruit.js)
+  const small = CROPS.filter(c => c.soil !== 'orchard');
+  if (place && place.evil >= POLARITY.EVIL_MIN) pool = small.filter(c => c.wild === 'evil');
+  else if (place && place.holy >= POLARITY.HOLY_MIN) pool = small.filter(c => c.wild === 'holy');
+  else pool = small.filter(c => c.wild instanceof RegExp && c.wild.test(biome || 'plains'));
+  if (!pool.length) pool = small.filter(c => c.wild instanceof RegExp && c.soil === 'farmland');
   return pool.length ? pool[(rng() * pool.length) | 0].plant : null;
 }
 function grassSeeds() {
@@ -94,7 +96,7 @@ const buy = (item, n, max = 16) => ({ give: item, gn: n, take: E, tn: 1, max, mu
 const sell = (cost, item, n = 1, max = 12) => ({ give: E, gn: cost, take: item, tn: n, max, mult: 0.05 });
 export const FOOD_TRADES = {
   butcher: [[sell(1, 'sausage', 4, 16), buy('garlic', 16)], [sell(2, 'aged_cheese', 2), sell(1, 'mead', 1)], [sell(3, 'cooks_notes', 1, 6), buy('saffron', 6, 12)], [sell(2, 'smoked_fish', 3), sell(4, 'cooks_notes', 1, 6)], [sell(6, 'cooks_notes', 1, 4)]],
-  farmer: [[sell(1, 'barley_seeds', 6, 16), sell(1, 'oat_seeds', 6, 16), buy('corn', 18)], [sell(1, 'leek_seeds', 4), sell(1, 'pepper_seeds', 4), buy('turnip', 18)], [sell(2, 'saffron_corm', 2), buy('cucumber', 18)], [sell(1, 'rye_bread', 3)], []],
+  farmer: [[sell(1, 'barley_seeds', 6, 16), sell(1, 'oat_seeds', 6, 16), buy('corn', 18)], [sell(1, 'leek_seeds', 4), sell(1, 'pepper_seeds', 4), sell(2, 'grapevine_cutting', 2), buy('turnip', 18)], [sell(2, 'saffron_corm', 2), buy('cucumber', 18)], [sell(1, 'rye_bread', 3)], []],
   cleric: [[sell(2, 'blessed_bread', 2)], [sell(3, 'angelica', 2)], [sell(4, 'blessed_salt', 3)], [], []],
 };
 async function addTrades() {
