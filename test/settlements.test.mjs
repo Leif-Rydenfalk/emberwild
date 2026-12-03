@@ -112,13 +112,13 @@ test('walkable homes: every upper-floor bed is reached from the door without bre
 
 test('secret ways: hidden tunnels join cellars behind paintings, with an armoury or hoard and an escape shaft, all reachable', async () => {
   let found = 0, armouries = 0, exits = 0;
-  for (const id of [504, 4242, 6262, 31, 77]) {
+  for (const id of [504, 4242, 6262, 31, 77, 1201, 3333]) {   // 1201, 3333 added 2026-12-03: the architecture pass (villas, new house mix) moved which village houses dig cellars, so the old five held one pair
     const T = terrainFor(id), kind = id === 504 ? 'manor' : 'settlement', s = site(kind, id, T, kind === 'manor' ? { living: true, foot: 72 } : { living: true, size: 'village', foot: 80, r: 70 }), p = PLANNERS[kind](s, T, SEED);
     assert.ok(!p.secretError, 'secret error: ' + p.secretError);
     for (const sc of p.secrets || []) { found++; if (sc.armoury) armouries++; if (sc.exit) exits++; }
     if ((p.secrets || []).length) {
       const sk = build(p), ways = (p.under || []).filter(u => u.name === 'secret_way');
-      for (const w of ways) { const got = walk(sk, w.entry, 20000); for (const t of w.targets) assert.ok([0, 1, -1].some(dy => [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]].some(([a, c]) => got.has([t[0] + a, t[1] + dy, t[2] + c].join(',')))), 'secret way reaches ' + t + ' from ' + w.entry); }
+      for (const w of ways) { const pts = [w.entry, ...w.targets], xs = pts.map(t => t[0]), ys = pts.map(t => t[1]), zs = pts.map(t => t[2]); const got = walk(sk, w.entry, 60000, [Math.min(...xs) - 8, Math.min(...ys) - 6, Math.min(...zs) - 8, Math.max(...xs) + 8, Math.max(...ys) + 4, Math.max(...zs) + 8]);   /* bounded to the way: cellar stairs (2026-12-03) open the cellars to the whole village, and an unbounded depth-first walk ran out of its cell budget up there */ for (const t of w.targets) assert.ok([0, 1, -1].some(dy => [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]].some(([a, c]) => got.has([t[0] + a, t[1] + dy, t[2] + c].join(',')))), 'secret way reaches ' + t + ' from ' + w.entry); }
       const marks = [...p.markers.values()];
       assert.ok(marks.some(m => m.hidden && /armoury|treasury/.test(m.table)), 'a hidden chest of arms or treasure');
     }

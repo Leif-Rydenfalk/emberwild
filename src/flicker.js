@@ -19,8 +19,8 @@ export const PROFILES = [
   [0, 0, 0, 0, 1],                 // steady: lamps, beacons, conduits
   [0.035, 0.016, 0.004, 0.0, 1],   // lantern: the glass shields the flame
   [0.04, 0.03, 0.01, 0.10, 1],     // candle: gentle, now and then a gutter
-  [0.055, 0.04, 0.02, 0.12, 1],    // torch: livelier
-  [0.07, 0.06, 0.035, 0.15, 1],    // campfire, fire, brazier: strongest
+  [0.07, 0.08, 0.035, 0.16, 1],    // torch: livelier (round 15: was 0.055/0.04/0.02/0.12, invisible after the tone curve)
+  [0.08, 0.10, 0.05, 0.18, 1],     // campfire, fire, brazier: strongest
   [0.06, 0.02, 0.0, 0.0, 0.6],     // coals (lit kilns, ovens, embers): a slow glow
   [0.07, 0.015, 0.0, 0.0, 0.4],    // lava: a slow churn
   [0.06, 0.0, 0.0, 0.0, 0.35],     // magic / crystal / glowing plants: slow breathing (~0.13 Hz)
@@ -94,7 +94,7 @@ export class FlickerField {
     t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = t.minFilter = THREE.LinearFilter; t.generateMipmaps = false; t.needsUpdate = true;
     // round 15 (Leif 12-01 214949: "light must flicker"): the grid's pools hid a +-7 % signal after the tone curve; the
     // grid flame now breathes at torch strength x1.5 and gusts deeper (still slow noise, 0.4-8 Hz, never a strobe)
-    this.amp = [PROFILES[3][0] * 1.2, PROFILES[3][1] * 1.7, PROFILES[3][2] * 1.8, PROFILES[3][3] * 1.3, 1];
+    this.amp = [PROFILES[3][0], PROFILES[3][1], PROFILES[3][2] * 1.2, PROFILES[3][3], 1];
   }
   update(t, cx, cz) {   // camera position in blocks
     const D = this.data, N = FIELD_N, ox = Math.floor(cx / FIELD_CELL) - N / 2, oz = Math.floor(cz / FIELD_CELL) - N / 2;

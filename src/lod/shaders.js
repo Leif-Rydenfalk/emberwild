@@ -66,6 +66,7 @@ float surfAt(vec2 xz) {
   return texelFetch(mask, c, 0).g;
 }
 bool loadedAt(vec2 xz) { return maskAt(xz) > 0.999; }   // LOD stays under a chunk until its fade-in is done
+bool loadedAround(vec2 xz) { return maskAt(xz + vec2(-0.5, -0.5)) > 0.999 && maskAt(xz + vec2(0.5, -0.5)) > 0.999 && maskAt(xz + vec2(-0.5, 0.5)) > 0.999 && maskAt(xz + vec2(0.5, 0.5)) > 0.999; }   // the columns on every side of a vertex are shown (a column edge samples both)
 // under the surface ring the LOD hides, water too: the ring carries the real water surface (farmesh.js, water builder
 // 2026-11-29 - a river narrower than an LOD cell had no LOD water and vanished under the ring)
 // round 10: the LOD's own water stays over the ring (ringWater 0, default): the ring's water (lodworker.js, round 9) drew through the
@@ -238,7 +239,10 @@ void main() {
     }
   }
   if (position.z > 0.5) y -= s * 3.0 + 6.0;
-  if (loadedAt(xz)) y -= 600.0;                      // only when a coarse fallback tile covers loaded voxels
+  // round 15 (Leif 2026-12-01 001636; r15/own/verify4/v-3): a vertex used to collapse when the column it stood in was shown, so a
+  // cell under a column not in yet collapsed too whenever a shown column touched its corners (a hole to the dome: stars under the
+  // ground). Now only a vertex with shown columns on all four sides collapses: the LOD stays under every not-ready column
+  if (loadedAround(xz)) y -= 600.0;                      // only when a coarse fallback tile covers loaded voxels
   float wet; vCol = colOf(t, wet); vEmi = glowOf(t);
   finish(vec3(xz.x, y, xz.y), false, wet);
 }`;

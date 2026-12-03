@@ -459,7 +459,13 @@ void main(){
   float th = bay4(cell);
   vec2 uv = vec2(ac / 6.2832 + 0.5, ec / 3.1416 + 0.5);
   vec3 c = texture2D(skyTex, uv).rgb;
-  float s = max(dot(dc, sunDir), 0.0);
+  // round 15 (Leif 2026-12-01 001636 "we need a better fallback instead of showing the sky"): below the horizon the dome is
+  // only ever seen through a column not in yet (he looked down through one and saw the night sky's stars under the ground)
+  // or past the LOD range, so there it is the ground's stand-in: the horizon haze of that azimuth, no sun glow, darkening
+  // with depth (earth, not sky). Clouds still composite (flying above the deck looks down on it)
+  float below = smoothstep(0.0, -0.06, dc.y);
+  if (below > 0.0) { vec3 hz = texture2D(skyTex, vec2(uv.x, 0.5)).rgb; c = mix(c, hz * mix(1.0, 0.4, clamp(-dc.y * 3.0, 0.0, 1.0)), below); }
+  float s = max(dot(dc, sunDir), 0.0) * (1.0 - below);
   c += sunCol * (pow(s, 64.0) * 0.8 + pow(s, 600.0) * 4.0);
   // light bands: quarter stops, dithered (the gradient steps like a painted sky)
   { float L = log2(max(dot(c, vec3(0.299, 0.587, 0.114)), 1e-6)); c *= exp2(floor(L * 4.0 + th) * 0.25 - L); }
@@ -689,14 +695,14 @@ export class Sky {
       // r15: pixel-art stars. Each star snaps to the centre of its cell on the dome's equi-angular cube grid (same cell angle and
       // face split as the dome shader, SKY_PX 220), so it sits on a fixed sky pixel and never drifts sub-pixel as you turn; it is a
       // hard 1 px (2 px for the rare big ones) square, half the old size, and brighter (HDR below).
-      vertexShader: `attribute float px; uniform float ratio, time; varying vec3 vC;
+      vertexShader: `attribute float px; uniform float ratio, time; varying vec3 vC; varying float vHy;
         vec3 cellCentre(vec3 d){ float ca = 2.0 / (projectionMatrix[1][1] * 220.0); vec3 a3 = abs(d); int fc; vec2 fu;
           if (a3.y >= a3.x && a3.y >= a3.z) { fc = d.y > 0.0 ? 0 : 1; fu = d.xz / a3.y; } else if (a3.x >= a3.z) { fc = d.x > 0.0 ? 2 : 3; fu = d.zy / a3.x; } else { fc = d.z > 0.0 ? 4 : 5; fu = d.xy / a3.z; }
           float cq = 1.5708 / (2.0 * max(floor(0.7854 / ca), 1.0)); vec2 ic = floor(atan(fu) / cq), uc = tan((ic + 0.5) * cq);
           return normalize(fc == 0 ? vec3(uc.x, 1.0, uc.y) : fc == 1 ? vec3(uc.x, -1.0, uc.y) : fc == 2 ? vec3(1.0, uc.y, uc.x) : fc == 3 ? vec3(-1.0, uc.y, uc.x) : fc == 4 ? vec3(uc.x, uc.y, 1.0) : vec3(uc.x, uc.y, -1.0)); }
         void main(){ float ph = fract(sin(dot(position.xz, vec2(12.9898, 78.233))) * 43758.5453); float tw = px < 1.5 ? 1.0 + 0.06 * sin(time * (0.8 + 1.2 * ph) + ph * 6.2832) : 1.0; vC = color * tw;
           gl_PointSize = px > 2.5 ? max(2.0, floor(1.5 * ratio + 0.5)) : max(1.0, floor(0.7 * ratio + 0.5));
-          vec3 dc = cellCentre(normalize(mat3(modelMatrix) * position)); gl_Position = projectionMatrix * vec4(mat3(viewMatrix) * dc, 0.0); gl_Position.z = gl_Position.w * 0.9999; }`,      fragmentShader: `uniform float fade, volOn; uniform sampler2D volTex; uniform vec2 volRes; varying vec3 vC; ${TONE_GLSL} void main(){ float cl = volOn > 0.5 ? texture2D(volTex, gl_FragCoord.xy * volRes).a : 0.0; gl_FragColor = vec4(ewOut(vC * vC * 4.6), fade * (1.0 - cl)); }`,   // HDR stars (r15: 2.6 -> 4.6, brighter): crisp, the brightest bloom a little; hidden by clouds
+          vec3 dc = cellCentre(normalize(mat3(modelMatrix) * position)); vHy = dc.y; gl_Position = projectionMatrix * vec4(mat3(viewMatrix) * dc, 0.0); gl_Position.z = gl_Position.w * 0.9999; }`,      fragmentShader: `uniform float fade, volOn; uniform sampler2D volTex; uniform vec2 volRes; varying vec3 vC; varying float vHy; ${TONE_GLSL} void main(){ if (vHy < -0.02) discard; float hz = smoothstep(-0.02, 0.04, vHy); float cl = volOn > 0.5 ? texture2D(volTex, gl_FragCoord.xy * volRes).a : 0.0; gl_FragColor = vec4(ewOut(vC * vC * 4.6), fade * hz * (1.0 - cl)); }`,   // no stars below the horizon (a hole in the ground must not show them); HDR stars (r15: 2.6 -> 4.6, brighter): crisp, the brightest bloom a little; hidden by clouds
     }));
     this.stars.renderOrder = -9; this.stars.frustumCulled = false; scene.add(this.stars);
   }
@@ -1069,7 +1075,7 @@ export class Sky {
     }
     if (m.t > 0) { m.t -= dt; u.meteorP.value = 1 - m.t / 0.9; } else u.meteorP.value = -1;
     // the moon's soft halo
-    this.moonGlow.visible = night > 0.05;
+    this.moonGlow.visible = night > 0.05 && this.moon.visible;   // round 15: no halo of a set moon (placeMoon)
     this.moonU.moonK.value = (0.35 + 0.65 * this.moonLight()) * (1 - Math.min(0.85, r)) * Math.min(1, night * 1.5 + 0.25);   // faint in daylight, full at night
     this.moonU.ringK.value = Math.min(1, u.cirrus.value * 1.2) * night;                                                   // the 22-degree ring wants high ice cloud
     this.moonU.phase.value = ((this.weather.moon || 0) % 8 + 8) % 8;
@@ -1263,7 +1269,8 @@ export class Sky {
     this.moonU.bright.value = MOON.bright; this.moonU.hr.value = MOON.halo / MOON.size;
     this.moonU.tint.value.setRGB(0.96 + 0.3 * low, 0.97 - 0.12 * low, 1.0 - 0.45 * low);   // neutral moon-grey high, a little amber low
     const ev = Math.min(1, (this._dread || 0) * 2.5); if (ev > 0.01) this.moonU.tint.value.lerp(this._bloodMoon ||= new THREE.Color(1.5, 0.32, 0.18), ev);   // evil nights (art reference 01 / 02): a blood-red moon over cursed ground (dread, src/magic/dread.js)
-    this.moon.visible = this.sun.visible && md.y > -0.2;
+    // round 15: a set moon used to draw to 0.2 under the horizon, where it showed through a column not in yet (r15/own/verify5/m-3)
+    this.moon.visible = this.sun.visible && md.y > -0.03;   // the glow follows in skyDrama (it runs after this)
   }
   // The night's light (Leif 2026-11-29: "the darkness of the environment depends on the amount of clouds above and the
   // moon position ... pitch dark on moonless nights with clouds"): moon = phase illumination x elevation (none below the

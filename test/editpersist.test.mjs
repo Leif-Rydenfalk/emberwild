@@ -114,3 +114,18 @@ test('aiming at ground far beyond the ring requests that column (surface band, p
   assert.equal(loads().filter(m => m.p === -6 && beyond(m)).length, 1, 'still one job');
   // ?faraim=0: off
 });
+
+// round 15: columns within one structure's reach are routed to one worker, whatever 8 x 8 tile they lie in
+test('columns inside a structure\'s reach all go to the structure\'s worker and the group is never stolen', () => {
+  const { world, game } = mkWorld();
+  const st = game.gen.st; assert.ok(st, 'the generator has a structure index');
+  st._reachC = new Map([['castle:7:200:200', 80]]);   // one castle at (200, 200) reaching 80 blocks
+  game.player.pos.set(200, 120, 200);
+  const ws = new Set(); const cols = [[8, 8], [12, 12], [16, 16], [9, 17], [17, 9], [7, 7]];   // columns 72-136 blocks: all inside reach + 16
+  for (const [cx, cz] of cols) ws.add(world.workers.indexOf(world.jobWorker(cx, cz)));
+  assert.equal(ws.size, 1, 'one worker for every column in reach (tiles ' + cols.map(([a, b]) => (a >> 3) + ',' + (b >> 3)).join(' ') + ')');
+  assert.ok(world.stats.siteRouted >= cols.length, 'routed by site');
+  const w0 = world.workers.indexOf(world.jobWorker(20, 20));   // outside the reach: the normal tile rule (may differ)
+  assert.ok(w0 >= 0);
+  const c = { cx: 8, cz: 8 }; assert.equal(world.stealGroup(c, new Map(), 9), null, 'a site-bound group is never stolen');
+});

@@ -103,7 +103,7 @@ export function cellar(plan, x0, z0, x1, z1, y, P, story, rng, o = {}) {
   furnish(plan, P, rng.sub(17), { x0, z0, x1, z1, y: cy - 1, h: depth - 1, doors: [[lx, lz]], keep }, type, story);
   if (story.flags.flood && !story.living) plan.op(x0, cy, z0, x1, cy, z1, c => c.box(x0, cy, z0, x1, cy, z1, (x, q, z) => c.get(x, q, z) === 0 ? B.water : -1), 2);
   if (!o.run) under(plan).push({ name: 'cellar', entry: [lx, y + 1, lz], targets: [[(x0 + x1) >> 1, cy, (z0 + z1) >> 1]] });
-  return { cy, x0, z0, x1, z1, run: !!o.run };
+  return { cy, x0, z0, x1, z1, run: !!o.run, runCells: o.run ? keep.slice() : null };
 }
 
 // cistern below a well: a pillared vault half full of water, reached down the well shaft by a ladder

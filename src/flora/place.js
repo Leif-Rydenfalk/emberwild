@@ -195,7 +195,7 @@ export function prewarmFlora(seed, gen, budget = 6, biomes = null) {
 const colsSize = c => { let n = 0; for (const v of c.values()) n += v.length / 3; return n; };
 
 function treeAnchor(ctx, W, x, z, layer) {
-  const [salt, MAX, PR, EXT] = LAYER[layer], giant = layer === 'g', under = layer === 'u';
+  const LY = LAYER[layer], salt = LY[0], MAX = LY[1], PR = LY[2], EXT = LY[3], giant = layer === 'g', under = layer === 'u';
   const p = hash3(x, salt, z, W.s);
   if (p >= MAX) return null;
   const row = rowOf(giant ? W.giant : under ? W.under : W.tree, z);
@@ -605,8 +605,8 @@ let REEDS = -1;
 const B_REEDS = () => (REEDS >= 0 ? REEDS : (REEDS = BY_NAME.reeds ?? 0));
 // classic rule: water right beside the ground block, at its level (a bank), in one of the 4 directions
 function besideWater(ctx, C, lx, lz, wx, wz, h) {
-  for (const [dx, dz] of N4) {
-    const x2 = lx + dx, z2 = lz + dz;
+  for (let k = 0; k < 4; k++) {
+    const dx = N4[k][0], dz = N4[k][1], x2 = lx + dx, z2 = lz + dz;
     const o = C && x2 >= 0 && x2 < 16 && z2 >= 0 && z2 < 16 ? C.smp[z2 * 16 + x2] : sampleAt(ctx, wx + dx, wz + dz);
     if (o && o.water > o.y && o.water >= h && o.y < h) return true;
   }
@@ -639,7 +639,7 @@ function placeGround(ctx, W, T) {
   // water nearby (shores get reeds, lush grass, crops)
   let wet = ctx.water > surfaceY;
   if (!wet && C) {
-    for (const [dx, dz] of WET_PROBES) { const x2 = Math.min(15, Math.max(0, lx + dx)), z2 = Math.min(15, Math.max(0, lz + dz)); if ((x2 !== lx || z2 !== lz) && C.wf[z2 * 16 + x2]) { wet = true; break; } }
+    for (let k = 0; k < 4; k++) { const x2 = Math.min(15, Math.max(0, lx + WET_PROBES[k][0])), z2 = Math.min(15, Math.max(0, lz + WET_PROBES[k][1])); if ((x2 !== lx || z2 !== lz) && C.wf[z2 * 16 + x2]) { wet = true; break; } }
   } else if (!wet && (ctx.sample || ctx.column)) {   // probes clamped into this chunk: no extra terrain evaluation
     const bx = wx - lx, bz = wz - lz;
     for (const [dx, dz] of WET_PROBES) {

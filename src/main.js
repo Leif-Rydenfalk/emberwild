@@ -928,7 +928,10 @@ class Game {
       // while reflections are on, so water mirrors shores, trees and houses as voxels without the Vibrant passes
       const vr = !on && u.reflOn.value > 0.5 && this.world.dim === 0;
       if (u.voxOn) u.voxOn.value = on || vr ? 1 : 0;
-      if (vr) { this.voxels.update(this.mobile ? 2 : 3); u.volMin.value.copy(this.voxels.min); }
+      // round 15 (his M1 rows: 'vox' 4-11 ms a frame while moving, 3 section refills a frame of 4096 cells + two 3D uploads
+      // each, for reflections of water that was often not on screen): 3 refills a frame only while water was drawn within
+      // the last second (world.waterSeenT, the water material's onBeforeRender), else 1 keeps the volume warm
+      if (vr) { const ws = this.world.waterSeenT && performance.now() - this.world.waterSeenT < 1000; this.voxels.update(this.mobile ? (ws ? 2 : 1) : (ws ? 3 : 1)); u.volMin.value.copy(this.voxels.min); }
       if (on) { this.voxels.update(this.mobile ? 3 : 6); u.volMin.value.copy(this.voxels.min); u.pLightN.value = Math.min(this.pointLights.n, this.vibTier >= 3 ? 32 : this.vibTier >= 2 ? 12 : 0); u.giOn.value = this.vibTier >= 3 ? 1 : 0; this.probes.on = this.vibTier >= 2; u.probeOn.value = this.probes.on ? 1 : 0; } else { u.pLightN.value = 0; u.probeOn.value = 0; }
     }
     this.perf?.lap('vox');

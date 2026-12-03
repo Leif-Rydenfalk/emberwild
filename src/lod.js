@@ -312,7 +312,10 @@ export class Lod {
         const cores = navigator.hardwareConcurrency || 4, max = Math.max(2, cores - 2), busy = W?.stats?.busyWorkers | 0;
         const nh = (W?._nh | 0) > 0;
         if (!nh) this._bNh = 0; else if (!this._bNh) this._bNh = tb;
-        const floor = nh && tb - this._bNh < 10000 ? 0 : 1;
+        // the floor drops to 0 only on 8+ cores, where the contention was measured (his M1); on debian (4 cores, 2 chunk +
+        // 1 LOD worker) round 14 measured no streaming gain from holding the LOD worker, and the first run of this budget
+        // held its only LOD worker 6.3 s after a teleport (r15/own/faraim2)
+        const floor = nh && cores >= 8 && tb - this._bNh < 10000 ? 0 : 1;
         this._bAllow = Math.max(floor, Math.min(this.workers.length, max - busy));
         const B = this.stats.budget || (this.stats.budget = { cores, max, busy: 0, allow: this.workers.length, holds: 0, heldMs: 0, floor0Ms: 0 });
         if (this._bAllow < B.allow) B.holds++;
@@ -1000,6 +1003,12 @@ export class Lod {
       // preview's bilinear heights floored per column, a veil keeps its light haze), so loading only ever sharpens the
       // columns, never swaps smooth for blocky. ?lodfacet: the old smooth previews, for A/B
       if ((t.veil || t.preview) && this.facetPv) { const mesh = fade ? this.facetF : this.facet, n = mesh.userData.dn; put(mesh, t, fade); mesh.geometry.attributes.tile.array[n * 4 + 3] = -(t.layer + 1); continue; }
+      // round 15 (Leif 2026-12-01 143702 "square blocks instead of mountains": a coarse preview or veil standing in for finer
+      // tiles still on their way drew its 32-128-block cells as giant slabs on the horizon): a preview or veil whose cells are
+      // over 16 blocks within 3 km draws as the haze placeholder instead, the way an unarrived root square does; the exact
+      // tile (within ~1 s for the coarse levels) is the first terrain shown there, so quality only goes up. ?pvbox=1: the old
+      // block columns, for A/B
+      if ((t.veil || t.preview) && t.size / N > 16 && t.d < 3000 && !(this.pvBox ??= /[?&]pvbox=1(&|$)/.test(globalThis.location?.search || ''))) { put(this.facet, t, 0); this.stats.pvHaze = (this.stats.pvHaze || 0) + 1; continue; }
       const far = t.size / N >= FAR_STRIDE_CELL;
       put(fade ? (far ? this.boxFarF : this.boxF) : t.d >= SMOOTH_D && !this.fullGeo ? (far ? this.boxFarS : this.boxS) : (far ? this.boxFar : this.box), t, fade);
     }

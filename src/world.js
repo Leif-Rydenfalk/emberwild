@@ -40,6 +40,9 @@ const FAR_AIM = 400, FAR_AIM_MAX = 12, FAR_AIM_HOLD = 30000, FAR_AIM_DWELL = 500
 const BAND_BELOW = 6, BAND_ABOVE = 30;         // surface band around the 2D surface height (blocks)
 // cubic chunks: section geometry lives in pooled region buffers of REG_XZ x REG_Y x REG_XZ sections (src/secpool.js);
 // ?reg=XxY overrides (reg=8x4: 128-block-wide regions, fewer draw calls, coarser frustum culling)
+const OREGLINT = () => globalThis.EW_OREGLINT ?? !/[?&]oreglint=0(&|$)/.test(globalThis.location?.search || '');   // (a function: a shot script flips globalThis.EW_OREGLINT and calls buildTileInfo for an A/B)   // round 15: ore texels glint (not the rock round them); ?oreglint=0 turns it off
+const CAGEFIX = () => globalThis.EW_CAGEFIX ?? !/[?&]cagefix=0(&|$)/.test(globalThis.location?.search || '');   // lantern iron stays dark; ?cagefix=0 = the old emissive body
+const TILEDRIFT = () => globalThis.EW_TILEDRIFT ?? /[?&]tiledrift=1(&|$)/.test(globalThis.location?.search || '');   // round 15: low-frequency tint drift on natural ground (default off until A/B'd)
 const REGQ = String(globalThis.location?.search || '').match(/[?&]reg=(\d+)x(\d+)/);
 const REG_XZ = REGQ ? +REGQ[1] : 4, REG_Y = REGQ ? +REGQ[2] : 4;
 
@@ -463,7 +466,7 @@ void main() {
   // block faces with a tile id: variant per block (weighted, re-rolled once against the -T1/-T2
   // neighbours), random rotation/flip on natural tops, tint and two-octave macro noise
   bool tiled = vTile < 65534.5;
-  ivec3 N = ivec3(0, 1, 0); vec3 cellB = floor(vP0); int flags = 0, kind = 0; vec3 tintDef = vec3(1.0); bool iceT = false; bool barkT = false; vec3 barkMul = vec3(1.0);   // iceT: packed / blue ice (tileInfo kind bit 128)
+  ivec3 N = ivec3(0, 1, 0); vec3 cellB = floor(vP0); int flags = 0, kind = 0; vec3 tintDef = vec3(1.0); bool iceT = false; bool barkT = false; bool oreT = false; bool driftT = false; bool cageT = false; vec3 barkMul = vec3(1.0);   // iceT: packed / blue ice (tileInfo kind bit 128)
   float ovTile = 0.0; vec2 fo = vec2(0.0); float tile_ = 0.0; vec2 f_ = vec2(0.0);   // tile_ / f_: the face's tile and in-tile coordinate (atlasPx)
   if (tiled || vSh < 0.001) {
     vec3 nc = cross(dFdx(vP0), dFdy(vP0)), n = dot(nc, nc) > 1e-30 ? normalize(nc) : gN;
@@ -480,7 +483,8 @@ void main() {
     CNT = int(info.r); flags = int(info.g); kind = int(info.b) & 63; iceT = (int(info.b) & 128) != 0; barkT = (int(info.b) & 64) != 0;
     vec4 r7 = texelFetch(tileInfo, TI + ivec2(0, 7), 0);
     tintDef = r7.rgb * 2.55;
-    ovTile = info.a + floor(r7.a * 255.0 + 0.5) * 256.0;   // overlay tile (grass side over dirt), 0 = none
+    int r7a = int(floor(r7.a * 255.0 + 0.5)); oreT = (r7a & 128) != 0; driftT = (r7a & 64) != 0; cageT = (r7a & 32) != 0;
+    ovTile = info.a + float(r7a & 31) * 256.0;   // overlay tile (grass side over dirt), 0 = none
     ivec3 ci = ivec3(cellB);
     // bark sides (kind bit 64, textures 2026-11-29, Leif: "make it procedural ... not similar patterns"): the variant, a
     // texel shift (u and v) and a colour drift are keyed by the trunk column and face, never by y, so the grain runs on
@@ -589,6 +593,11 @@ void main() {
   vec4 t = tiled && !(an > 3.5 && an < 5.5) ? atlasPx(tile_, f_, pxL) : textureLod(atlas, uv, 0.0);
   if (tiled && pxL > 0.5 && (flags & 8) != 0) t.a = t.a >= 0.5 ? 1.0 : 0.0;   // leaves: a cell is leaf or gap (majority), never a half-transparent smear
   if (barkT) t.rgb *= barkMul;
+  if (driftT && tiled) {   // natural ground: a stable low-frequency tint drift keyed to the block's world xz (about 24-block cells, 6 levels per block, never a gradient)
+    vec2 dq = vec2(cellB.x, cellB.z);
+    float dn = vn(dq / 24.0, 0x7d1fu) * 0.65 + vn(dq / 8.0, 0x31a5u) * 0.35, dl = (floor(dn * 6.0) / 5.0 - 0.5) * 2.0;
+    t.rgb *= vec3(1.0 + 0.045 * dl, 1.0 + 0.012 * dl, 1.0 - 0.04 * dl);
+  }
 #else
   vec4 t = textureLod(atlas, uv, 0.0);
 #endif
@@ -922,6 +931,20 @@ void main() {
     float tw = fract(sin(dot(tp, vec3(12.9898, 78.233, 37.719)) + floor(time * 3.0 + hf(ivec3(tp), 7u) * 3.0)) * 43758.5453);
     c += t.rgb * keyRad * (sp * 1.6 + step(0.985, tw) * 3.0 * (0.3 + sp)) * sunVis + t.rgb * skyLight * step(0.99, tw) * 1.5;
   }
+  // ores must shine (Leif 12-01 "ores must shine"): only the ore texels glint, never the rock round them. The mask is the
+  // texel itself (textures.js exposes no ore mask): the vein ramps are coloured or near white, the host rock is grey.
+  // A sheen toward the sun, a body of the local light, and single texels that twinkle (HDR, so they bloom)
+  if (oreT) {
+    float omx = max(t.r, max(t.g, t.b)), ochr = omx - min(t.r, min(t.g, t.b)), olm = dot(t.rgb, vec3(0.299, 0.587, 0.114));
+    float om = max(smoothstep(0.16, 0.3, ochr), smoothstep(0.6, 0.8, olm)) * step(0.5, t.a);
+    if (om > 0.0) {
+      vec3 Rv = reflect(normalize(vP0 - cameraPosition), Nf);
+      float sp = pow(max(dot(Rv, keyDir), 0.0), 20.0);
+      vec3 tp = floor(vP0 * 16.0);
+      float tw = fract(sin(dot(tp, vec3(12.9898, 78.233, 37.719)) + floor(time * 2.0 + hf(ivec3(tp), 7u) * 4.0)) * 43758.5453);
+      c += t.rgb * om * (0.3 * light + keyRad * sunVis * (sp * 1.8 + step(0.93, tw) * 1.2) + (skyLight * skyV + bl) * step(0.93, tw) * 1.0);
+    }
+  }
   // caustics: drifting light lines on the tops of blocks under the sea (sky light dimmed by water above,
   // below sea level), stepped to 1/8 block so they stay pixel-art
   if (N.y >= 0 && (vP0.y < SEA - 0.5 || uw > 0.2) && lt.x > 0.15 && lt.x < 0.97) {
@@ -949,7 +972,13 @@ void main() {
     // (the flame, the lantern glass, lava's bright veins) far brighter, like a real flame against a lit wall, so they
     // pass the glow threshold (post.js Glow) at any exposure and bloom softly; lava's hot share is smaller (it is big)
     float hotT = smoothstep(0.5, 0.95, max(t.r, max(t.g, t.b))) * smoothstep(0.1, 0.35, max(t.r, max(t.g, t.b)) - min(t.r, min(t.g, t.b)));
-    c = t.rgb * ((an > 5.5 ? 2.4 : 3.2) + hotT * (an > 5.5 ? 7.0 : 2.8)) * pulse;
+    // the cage (iron, near black, low chroma) keeps its own dark: only its coloured / bright glass and flame glow
+    bool cg = false;
+#ifdef LV
+    cg = cageT;
+#endif
+    float emx = max(t.r, max(t.g, t.b)), cageK = (1.0 - smoothstep(0.05, 0.2, emx - min(t.r, min(t.g, t.b)))) * (1.0 - smoothstep(0.3, 0.55, emx)) * (an > 5.5 && cg ? 1.0 : 0.0);
+    c = t.rgb * (mix(an > 5.5 ? 2.4 : 3.2, 1.0, cageK) + hotT * (an > 5.5 ? 7.0 : 2.8)) * pulse;
     // portals (4 ember, 5 void): the bright filaments and the eye breathe past white so the glow pass picks them up
     if (an > 3.5 && an < 5.5) { float lum = dot(t.rgb, vec3(0.299, 0.587, 0.114)); c += t.rgb * smoothstep(0.35, 0.8, lum) * (1.2 + 0.5 * ewN1(time * 0.22 + vWorld.y * 0.45, fs)); }   // restrained: a soft glow, slow
   }
@@ -1357,7 +1386,7 @@ export class World {
     // (1 - its alpha), so composed water (alpha 1) is fully masked
     Object.assign(this.mats.water, { blending: THREE.CustomBlending, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor });
     // screen copy for the water (grabScene): once per render, right before the first water draw
-    this.mats.water.onBeforeRender = (r, s, cam) => { try { this.grabScene(r); const e = cam.projectionMatrix.elements; this.mats.water.uniforms.sceneZ.value.set(e[10], e[14]); } catch (e) { this.mats.water.uniforms.sceneOn.value = 0; this.grabOff = true; console.warn('water screen copy off', e); } };
+    this.mats.water.onBeforeRender = (r, s, cam) => { this.waterSeenT = performance.now(); try { this.grabScene(r); const e = cam.projectionMatrix.elements; this.mats.water.uniforms.sceneZ.value.set(e[10], e[14]); } catch (e) { this.mats.water.uniforms.sceneOn.value = 0; this.grabOff = true; console.warn('water screen copy off', e); } };
     // groups drawn with opaqueFade until their columns' dither-in is over (grp.fadeUntil, ms); pump swaps them to opaque.
     // Keyed by the group, its deadline on the group: a group re-swapped mid-fade keeps fading to its newest deadline (an
     // older entry used to swap the new buffer to opaque early: a column popped in half-dithered)
@@ -1447,7 +1476,7 @@ export class World {
       o = at(7);
       const tt = ov || t;
       for (let c = 0; c < 3; c++) d[o + c] = Math.min(255, Math.round((TR.length > tt * 3 + c ? TR[tt * 3 + c] : 1) * 100));
-      d[o + 3] = ov >> 8;
+      d[o + 3] = (ov >> 8) | (OREGLINT() && /_ore$/.test(bn) ? 128 : 0) | (CAGEFIX() && /lantern/.test(bn) ? 32 : 0) | (TILEDRIFT() && /^(stone|cobblestone|dirt|coarse_dirt|grass_top|sand|red_sand|gravel|sandstone_top|duskstone|mud|ashsoil)$/.test(bn) ? 64 : 0);   // row 7 alpha: overlay tile high byte, bit 128 ore glint, bit 64 tint drift
     }
     // the leaf tiles (flag 8) for the workers: they put leaf faces first in each section's cutout part (worker.js leafFirst)
     if (!test) { const lt = new Uint8Array(n); for (let t = 0; t < n; t++) lt[t] = d[((Math.floor(t / 1024) * 8) * 1024 + t % 1024) * 4 + 1] & 8 ? 1 : 0; const msg = { t: 'leaftiles', a: lt }; this._replay?.set('leaftiles', msg); this.worker?.postMessage(msg); }
@@ -2012,6 +2041,37 @@ export class World {
   // workers: a 6-worker walk generated 570 columns for 262 jobs) (it keeps that tile's section meshes and 2x2 group
   // lists). (Until v0.53 the spawn ring went to one worker so a region was planned once; serial building cost far
   // more than duplicate planning, and shared region planning is coming from worldgen.)
+  // the worker that owns the structure whose reach covers column (cx, cz), or undefined. The route list (sites with a reach
+  // of 24+ blocks within rd + 12 columns of the player, from gen.st._reachC) is rebuilt every 2 s; a site's worker is the
+  // owner of its centre's tile when dealt, else its key's hash; the nearest site wins where reaches overlap. ?siteroute=0 off
+  siteWorker(cx, cz) {
+    const st = this.game.gen?.st, RC = st?._reachC; if (!RC?.size || this.workers.length < 2) return undefined;
+    if (this.siteRouteOn === undefined) this.siteRouteOn = !/[?&]siteroute=0(&|$)/.test(globalThis.location?.search || '');
+    if (!this.siteRouteOn) return undefined;
+    const now = performance.now(), pp = this.game.player?.pos;
+    if (!this._siteRoute || now - (this._siteRouteT || 0) > 2000 || RC.size !== this._siteRouteN) {
+      this._siteRouteT = now; this._siteRouteN = RC.size;
+      const R = (this.rd + 12) * CW, px = pp?.x ?? cx * CW, pz = pp?.z ?? cz * CW, list = [];
+      for (const [key, r] of RC) {
+        if (!(r >= 24)) continue;
+        const p = key.split(':'), sx = +p[p.length - 2], sz = +p[p.length - 1];
+        if (!Number.isFinite(sx) || !Number.isFinite(sz) || Math.abs(sx - px) > R + r || Math.abs(sz - pz) > R + r) continue;
+        list.push([sx, sz, r, key]);
+      }
+      this._siteRoute = list; this.stats.siteRoutes = list.length;
+    }
+    const x = cx * CW + CW / 2, z = cz * CW + CW / 2; let best = null, bd = Infinity;
+    for (const s of this._siteRoute) { const m = s[2] + CW; if (Math.abs(s[0] - x) > m || Math.abs(s[1] - z) > m) continue; const d = Math.abs(s[0] - x) + Math.abs(s[1] - z); if (d < bd) { bd = d; best = s; } }
+    if (!best) return undefined;
+    const SO = this._siteOwner ||= new Map(); let i = SO.get(best[3]);
+    if (i === undefined) {
+      const T = this.tileShift ?? 3, tk = ((best[0] >> 4) >> T) + ',' + ((best[1] >> 4) >> T);
+      i = this.tileOwner.get(tk);
+      if (i === undefined) { let h = 0; for (let n = 0; n < best[3].length; n++) h = (Math.imul(h, 31) + best[3].charCodeAt(n)) | 0; i = ((h >>> 0) % this.workers.length); this.tileOwner.set(tk, i); }
+      SO.set(best[3], i);
+    }
+    return i < this.workers.length ? i : undefined;
+  }
   jobWorker(cx, cz) {
     const T = this.tileShift ??= +(globalThis.location?.search?.match?.(/[?&]tile=(\d)/)?.[1] || 3);   // ?tile=2: the old 4x4 (A/B)
     // while the player waits for the ground (world start, teleport, realm change) the 2x2 groups around them are dealt
@@ -2020,6 +2080,11 @@ export class World {
     const gk = 'g' + (cx >> 1) + ',' + (cz >> 1);
     let i = this.tileOwner.get(gk);
     if (i !== undefined) return this.workers[i];
+    // round 15 (worldgen-speed builder: a town or castle that a worker's sections touch is planned again in every such worker,
+    // 0.5-2.8 s each; a plan holds functions, so it cannot be shared): every column within one structure's reach goes to ONE
+    // worker, the group bound there for good (stealGroup leaves it). The reach comes from the sites worker (gen.st._reachC)
+    const sw = this.siteWorker(cx, cz);
+    if (sw !== undefined) { this.tileOwner.set(gk, sw); (this._siteGroups ||= new Set()).add(gk); this.stats.siteRouted = (this.stats.siteRouted || 0) + 1; return this.workers[sw]; }
     const k = (cx >> T) + ',' + (cz >> T);
     i = this.tileOwner.get(k);
     if (i === undefined) {
@@ -2401,6 +2466,7 @@ export class World {
       this.stats.editTrace = { total: Math.round(this.stats.editMs), waitInWorker: Math.round(waitW), inWorker: Math.round(inWorker), inQueue: Math.round(inQ), transit: Math.round(this.stats.editMs - inWorker - waitW - inQ) };
       c.editT = 0;
     }
+    if (c.farOnly) { this.stats.farAimData = (this.stats.farAimData || 0) + 1; return; }   // a far-aim column outside the ring: blocks, light and connectivity kept, nothing drawn (farAimTick)
     // its sections join the column's queued swap (every message's sections land, in order, in one swap)
     const gk = k, prev = this.swapQ.get(gk);
     const e = { m, ms: [...(prev?.ms || []), m], c, vols: Object.assign({}, prev?.vols, m.vols || {}), staged: prev?.staged };   // staged: volumes the earlier ones already put up
@@ -2745,6 +2811,11 @@ export class World {
       if (!c) { c = { cx: e.cx, cz: e.cz, fadeT: null, secs: new Map(), light: new Map(), conn: new Map(), slots: new Map(), needVol: new Set(), has: new Set(), sb: new Map(), meshes: [], sent: [], sig: '', want: new Set(), jobs: 0, ready: false, band: undefined }; this.cols.set(k, c); }
       if (c.jobs || out >= 1) continue;
       const b = this.band(c); if (!b) continue;
+      // data only while outside the ring (onMsg keeps the blocks, light and connectivity, no geometry): an isolated real
+      // column drew as a stone pillar on the pixel-art mountainside (its sides meshed against unloaded neighbours, the LOD
+      // cell under it collapsed; r15/own/faraim3). The ring loop clears the mark and asks for the geometry (the worker's
+      // mesh cache has it) when the ring reaches the column
+      c.farOnly = true;
       const list = []; for (let cy = b[0]; cy <= b[1]; cy++) list.push(cy);
       const sig = 'far:' + list.join();
       if (c.sig === sig) continue;
@@ -2818,6 +2889,7 @@ export class World {
       let c = this.cols.get(k);
       // has: sections whose geometry landed (drawn, or empty); sb: per-section dither-in clock (s)
       if (!c) { c = { cx, cz, fadeT: null, secs: new Map(), light: new Map(), conn: new Map(), slots: new Map(), needVol: new Set(), has: new Set(), sb: new Map(), meshes: [], sent: [], sig: '', want: new Set(), jobs: 0, ready: false, band: undefined }; this.cols.set(k, c); }
+      else if (c.farOnly) { c.farOnly = false; c.sig = ''; }   // a far-aim column (data only) now inside the ring: its geometry is asked for below
       // wanted sections: vertical window around the player + the surface band
       const vw = d2 <= NEAR_R2 ? VW_NEAR : VW_FAR;
       const b = this.band(c);
@@ -2949,6 +3021,7 @@ export class World {
   stealGroup(c, perW, nw) {
     if (/[?&]steal=0(&|$)/.test(globalThis.location?.search || '')) return null;   // A/B: ?steal=0
     const gk = (c.cx >> 1) + ',' + (c.cz >> 1);
+    if (this._siteGroups?.has('g' + gk)) return null;   // bound to its structure's worker (siteWorker): never moved
     if (this._gAsked?.has(gk) || this.tileOwner.has('g' + gk)) {
       // a group already dealt may move again while it is idle (no column of it ready or with a job out: nothing to split,
       // nothing to cancel) and its worker has 4+ queued (round 14: Leif's v0.53.134, two workers at 0 while 84 jobs waited)

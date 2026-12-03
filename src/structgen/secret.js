@@ -30,7 +30,12 @@ export function secretWays(plan, P, story, rng, o = {}) {
     used.add(a); used.add(b2);
     const y = Math.min(a.cy, b2.cy);
     // the doorway: the cellar's wall cell nearest the other cellar, on the side facing it
-    const door = (c, toward) => { const mx = (c.x0 + c.x1) >> 1, mz = (c.z0 + c.z1) >> 1, dx = toward[0] - mx, dz = toward[1] - mz; const d = Math.abs(dx) >= Math.abs(dz) ? (dx > 0 ? 0 : 1) : (dz > 0 ? 2 : 3), [ux, uz] = DIRS[d]; return { in: [ux ? (ux > 0 ? c.x1 : c.x0) : mx, uz ? (uz > 0 ? c.z1 : c.z0) : mz], wall: [ux ? (ux > 0 ? c.x1 + 1 : c.x0 - 1) : mx, uz ? (uz > 0 ? c.z1 + 1 : c.z0 - 1) : mz], d }; };
+    // the doorway's inner cell never on the cellar's stair run (houses.js / below.js cellar stairs): slide along that wall off it
+    const onRun = (c, x, z) => (c.runCells || []).some(([a2, b3]) => Math.abs(a2 - x) + Math.abs(b3 - z) <= 1) || (c.runCells && c.runCells.length && Math.abs(c.x1 - x) + Math.abs(c.z0 - z) <= 1);
+    const door = (c, toward) => { const r = door0(c, toward); if (!onRun(c, ...r.in)) return r; const [ux, uz] = DIRS[r.d], n = ux ? c.z1 - c.z0 : c.x1 - c.x0;
+      for (let k = 0; k <= n; k++) { const a2 = ux ? c.z1 - k : c.x0 + k, i2 = ux ? [r.in[0], a2] : [a2, r.in[1]]; if (!onRun(c, ...i2)) return { in: i2, wall: ux ? [r.wall[0], a2] : [a2, r.wall[1]], d: r.d }; }
+      return r; };
+    const door0 = (c, toward) => { const mx = (c.x0 + c.x1) >> 1, mz = (c.z0 + c.z1) >> 1, dx = toward[0] - mx, dz = toward[1] - mz; const d = Math.abs(dx) >= Math.abs(dz) ? (dx > 0 ? 0 : 1) : (dz > 0 ? 2 : 3), [ux, uz] = DIRS[d]; return { in: [ux ? (ux > 0 ? c.x1 : c.x0) : mx, uz ? (uz > 0 ? c.z1 : c.z0) : mz], wall: [ux ? (ux > 0 ? c.x1 + 1 : c.x0 - 1) : mx, uz ? (uz > 0 ? c.z1 + 1 : c.z0 - 1) : mz], d }; };
     const ca = [(a.x0 + a.x1) >> 1, (a.z0 + a.z1) >> 1], cb = [(b2.x0 + b2.x1) >> 1, (b2.z0 + b2.z1) >> 1];
     const da = door(a, cb), db = door(b2, ca);
     // the tunnel between the two walls (below.js: lined, props); a step down where one cellar lies deeper
