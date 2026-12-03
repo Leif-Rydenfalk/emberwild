@@ -256,7 +256,7 @@ function tallGrass(col, part) {
         const xs = x0 + lean * (16 / total) ** 2 * total * 0.35;
         for (let s = 0; s < total - 16; s++) {
           const t = (s + 16) / total, x = Math.round(x0 + lean * t * t * total * 0.35), y = 15 - s;
-          pxc(img, x, y, hsl(c[0] + (t - 0.5) * 8, c[1], c[2] - 0.15 + t * 0.26 - (back ? 0.07 : 0) + (s === total - 17 ? 0.12 : 0)));
+          pxc(img, x, y, hsl(c[0] + (t - 0.5) * 8, c[1], c[2] - 0.13 + t * 0.19 - (back ? 0.07 : 0) + (s === total - 17 ? 0.07 : 0)));
         }
       }
     }
@@ -332,7 +332,9 @@ export function registerPlants() {
     FLOWERS.push({ id, top, name: t.name, dna: t, magic: !!t.glow, temp, humid: 0, tall: true });
   }
   // grasses: 3 heights x 4 palettes
-  const GP = { lush: [105, 0.62, 0.45], meadow: [82, 0.62, 0.5], dry: [45, 0.55, 0.6], frost: [168, 0.25, 0.66] };
+  // (Leif: "the normal grass colors are better than that almost neon green ... they should look like the same entity"):
+  // the green tufts, tall grass and ferns sit around the grass block's own #5ea83c, no brighter and less saturated
+  const GP = { lush: [98, 0.44, 0.45], meadow: [84, 0.44, 0.47], dry: [45, 0.55, 0.6], frost: [168, 0.25, 0.66] };
   for (const [pn, c] of Object.entries(GP)) for (const [hn, h] of [['short', 6], ['mid', 10], ['tall', 15]]) {
     PLANTS[`tuft_${pn}_${hn}`] = floraBlock(`tuft_${pn}_${hn}`, crossPlant({ tex: paint(`tuft_${pn}_${hn}`, tuft(c, h)), drop: SEEDS(), dropChance: 0.125, display: title(pn) + ' Grass' }));
   }
@@ -341,7 +343,7 @@ export function registerPlants() {
     const t = floraBlock(`tallgrass_${pn}_top`, crossPlant({ tex: paint(`tallgrass_${pn}_top`, tallGrass(c, 'top')), tall: 'top', drop: SEEDS(), dropChance: 0.125 }));
     PLANTS[`tallgrass_${pn}`] = b; PLANTS[`tallgrass_${pn}_top`] = t; BLOCKS_TALL.push([b, t]);
   }
-  PLANTS.fern = floraBlock('fern', crossPlant({ tex: paint('fern', fern([120, 0.55, 0.38])), drop: 0, shears: true }));
+  PLANTS.fern = floraBlock('fern', crossPlant({ tex: paint('fern', fern([108, 0.43, 0.39])), drop: 0, shears: true }));
   PLANTS.bracken = floraBlock('bracken', crossPlant({ tex: paint('bracken', fern([22, 0.55, 0.42])), drop: 0, shears: true }));
   PLANTS.glowfern = floraBlock('glowfern', crossPlant({ tex: paint('glowfern', fern([188, 0.85, 0.55], true)), light: 5 }));
   PLANTS.berry_bush = floraBlock('berry_bush', crossPlant({ tex: paint('berry_bush', bush([115, 0.5, 0.33], [350, 0.85, 0.5])), replaceable: false }));
