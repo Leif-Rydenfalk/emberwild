@@ -4,11 +4,11 @@ Built 2026-12-03. Sources: `saves/reports/index.jsonl` (290 rows), the README.md
 
 - Report rows: 290. Dropped as builder test rows: 7 (rows 1, 2, 14, 15, 16, 34, 39). Leif's rows: 283, merged into 275 lines (exact duplicate words share a line).
 - Other lines: 84 games orders (GA), 61 README backlog items not already covered. Total lines: 420.
-- Status: 243 open, 165 done, 12 unclear.
+- Status: 240 open, 168 done, 12 unclear.
 
 | lane | open | done | unclear |
 |---|---|---|---|
-| gameplay | 28 | 72 | 3 |
+| gameplay | 25 | 75 | 3 |
 | ui | 7 | 23 | 0 |
 | art | 57 | 44 | 4 |
 | rendering | 151 | 26 | 5 |
@@ -251,14 +251,14 @@ Built 2026-12-03. Sources: `saves/reports/index.jsonl` (290 rows), the README.md
   - src/pxgrid.js far pixel grid (README rounds 3-5). Source: report row 43; 2026-11-29/175759-452-v0.53.59-mac-chrome.webp
 - **R111** | 11-29 17:58:49 | v0.53.59 | rendering | **open** | P2 | "sooo noisy trees"
   - rendering rounds since changed this; not verified on his M1. Source: report row 44; 2026-11-29/175849-509-v0.53.59-mac-chrome.webp
-- **R112** | 11-29 17:59:25 | v0.53.59 | gameplay | **open** | P2 | "why did they build the village here isntead of cutting down the forest which is not in a ravine. this is teh worst possible location for a village"
-  - village sited in a forest ravine; no siting rule for it found in src/structgen/sites.js. Source: report row 45; 2026-11-29/175925-552-v0.53.59-mac-chrome.webp
+- **R112** | 11-29 17:59:25 | v0.53.59 | gameplay | **done** | P2 | "why did they build the village here isntead of cutting down the forest which is not in a ravine. this is teh worst possible location for a village"
+  - village spec sites take the flattest of their spots and never one in a ravine or under cliffs (bbb7269; src/structures.js siteRough, test/villagesite.test.mjs). Forest clearing was not changed; existing saved land keeps its village. Source: report row 45; 2026-11-29/175925-552-v0.53.59-mac-chrome.webp
 - **R113** | 11-29 17:59:54 | v0.53.59 | rendering | **open** | P1 | "whts up with the terrain"
   - rendering rounds since changed this; not verified on his M1. Source: report row 46; 2026-11-29/175954-912-v0.53.59-mac-chrome.webp
 - **R114** | 11-29 18:00:40 | v0.53.59 | rendering | **open** | P2 | "So wiercd. renderi tehm at hteir corect size but as pixler art. not hugeversion of the same block"
   - forest builder. Source: report row 47; 2026-11-29/180040-384-v0.53.59-mac-chrome.webp
-- **R115** | 11-29 18:01:58 | v0.53.59 | gameplay | **open** | P2 | "w should redner thnder and clouds and have more weather and fog and lighting strieks inteh backgroudn. mroe weather"
-  - rain, thunder and near-player lightning exist (src/weather.js); background strikes, more fog and weather not found. Source: report row 48; 2026-11-29/180158-585-v0.53.59-mac-chrome.webp
+- **R115** | 11-29 18:01:58 | v0.53.59 | gameplay | **done** | P2 | "w should redner thnder and clouds and have more weather and fog and lighting strieks inteh backgroudn. mroe weather"
+  - far harmless lightning with late thunder, foggy mornings and rare fog days added (d4c3eb3; src/farstorm.js, test/farstorm.test.mjs); node-tested and smoke only, not seen in a browser. Source: report row 48; 2026-11-29/180158-585-v0.53.59-mac-chrome.webp
 - **R116** | 11-29 18:03:08 | v0.53.59 | rendering | **open** | P2 | "the forest is soo noisy and can be switched to pxilerart rendering for theleaves woudl aslo sav huge perforamcne"
   - rendering rounds since changed this; not verified on his M1. Source: report row 49; 2026-11-29/180308-477-v0.53.59-mac-chrome.webp
 - **R117** | 11-29 18:03:49 | v0.53.59 | rendering | **open** | P1 | "the huge tree lods detrouy the entire look and vibe. and sa lot of structueds are nt rendered"
@@ -317,8 +317,8 @@ Built 2026-12-03. Sources: `saves/reports/index.jsonl` (290 rows), the README.md
   - praise: far castle; nothing to do. Source: report row 74; 2026-11-29/192540-970-v0.53.60-mac-chrome.webp
 - **R143** | 11-29 19:26:05 | v0.53.60 | art | **done** | P3 | "oh its in shadow thast why thats good and cool"
   - remark: shadow was intended; nothing to do. Source: report row 75; 2026-11-29/192605-608-v0.53.60-mac-chrome.webp
-- **R144** | 11-29 19:26:41 | v0.53.60 | gameplay | **open** | P2 | "it means there sohuld spawn mosnters here not up and down lke in miencraft here its based on light - light fights evil and doarkness. its a oart of the magic system"
-  - night monsters need block light 0 (src/mobs/horror.js); spawning in daytime shade as he describes is not shown. Source: report row 76; 2026-11-29/192641-758-v0.53.60-mac-chrome.webp
+- **R144** | 11-29 19:26:41 | v0.53.60 | gameplay | **done** | P2 | "it means there sohuld spawn mosnters here not up and down lke in miencraft here its based on light - light fights evil and doarkness. its a oart of the magic system"
+  - deep daytime shade (sky light <= 4, no block light) now spawns monsters (c923c45; src/spawns.js, test/shadespawn.test.mjs); not yet seen in play. Source: report row 76; 2026-11-29/192641-758-v0.53.60-mac-chrome.webp
 - **R145** | 11-29 19:33:03 | - | rendering | **done** | P3 | "so the pixaltion system is a stylized version of anti aliasing. we can render many pixels as one pixle and therefore simulate a bigger antialiasing + get a faster rendering adn make it look better nad more detail, in theraoy"
   - src/pxgrid.js. Source: GA-31
 - **R146** | 11-29 19:33:22 | - | gameplay | **done** | P3 | "publish everything"
@@ -379,7 +379,7 @@ Built 2026-12-03. Sources: `saves/reports/index.jsonl` (290 rows), the README.md
 - **R173** | 11-29 20:07:38 | v0.53.64 | gameplay | **open** | P2 | "We need bigger more scary strucrtures and more huge structures. huge dark fantasy sturcturs be very reative. sometimes flaoting castles too. huge craters and ining sites and mining networks huge underground. more structures and more ways to showcase humans being here"
   - sky castles exist (src/structgen/arcane.js), mines (structgen/mine.js); huge craters, mining networks, much bigger scary structures not shown. Source: report row 96; 2026-11-29/200738-271-v0.53.64-mac-chrome.webp
 - **R174** | 11-29 20:08:31 | v0.53.64 | gameplay | **open** | P2 | "ice could render large cracks you see wfrom a distance. not these straight unatural lines. and also cracks and sounds when you walk on it. if you jump on new ice it breaks aand you fall in"
-  - long cracks in the texture (c308a81); no crack sound walking, no breaking and falling through. Source: report row 97; 2026-11-29/200831-987-v0.53.64-mac-chrome.webp
+  - walking half built: thin ice creaks, warns, breaks under a later jump (1a98234; src/systems/thinice.js, test/thinice.test.mjs), not browser-tested. Still open: large natural cracks seen from a distance (ice shading in src/world.js, rendering). Source: report row 97; 2026-11-29/200831-987-v0.53.64-mac-chrome.webp
 - **R175** | 11-29 20:09:30 | v0.53.64 | art | **open** | P2 | "the castels are cool but need bigger windows and ligths outsdie lanterns and balconies you can se from a distance."
   - bigger windows, outside lanterns, balconies on castles seen from afar: not found. Source: report row 98; 2026-11-29/200930-435-v0.53.64-mac-chrome.webp
 - **R176** | 11-29 20:10:16 | v0.53.64 | gameplay | **open** | P2 | "Huge volcanos and lava areas and biomes with evil castles. evil areas. and good areas and ice castles and ice structures and good marmor castles good areas and rich castels"
@@ -744,7 +744,7 @@ Built 2026-12-03. Sources: `saves/reports/index.jsonl` (290 rows), the README.md
 - **R354** | 11-30 14:54:00 | v0.53.112 | art | **open** | P2 | "The torch needs to have flames and flicker and particles and look a lot more animted and alive and interact iwth the rain with sounds constnatly"
   - flame light flickers (src/flicker.js) and hisses in rain (systems/cold.js); animated flames and particles not shown. Source: report row 227; 2026-11-30/145400-135-v0.53.112-mac-chrome.webp
 - **R355** | 11-30 14:54:56 | v0.53.112 | gameplay | **done** | P1 | "we need a freezing effect. fi you dont have a torch or armor and shelter when its raining like this you should get cold adn freeze"
-  - freezing is on and warns before it hurts (402f103, 42a65dd; src/systems/cold.js, test/cold.test.mjs); not yet confirmed by him in play. Source: report row 228; 2026-11-30/145456-997-v0.53.112-mac-chrome.webp
+  - freezing is on and warns before it hurts (402f103, 42a65dd, e9d1bd3: lit fire warms, floor holds on hard, warnings repeat after shelter, offhand torch, no frost on the title screen; src/systems/cold.js, test/cold.test.mjs); not browser-tested, not yet confirmed by him in play. Source: report row 228; 2026-11-30/145456-997-v0.53.112-mac-chrome.webp
 - **R356** | 11-30 14:56:05 | - | gameplay | **done** | P2 | "growing should depend on deltatime and servrer not client side performance."
   - src/growth.js, growth.test 12/12. Source: GA-8
 - **R357** | 12-01 00:13:26 | v0.53.134 | gameplay | **done** | P1 | "These are not my things and the main things ive had in my base or chests. these are just chests ive looted. thats not something that sohuld be saved. its chests ive looted and its the trash i didnt bother ot pick up... so even worse"
