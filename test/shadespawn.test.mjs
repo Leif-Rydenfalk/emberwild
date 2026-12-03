@@ -3,11 +3,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { findSpot, spotLight, deepShade, pickSpawn, SPAWNS } from '../src/spawns.js';
+import { BY_NAME, blockOf } from '../src/blocks.js';
+const STONE = BY_NAME.stone?.id ?? BY_NAME.stone, LEAVES = BY_NAME.oak_leaves?.id ?? BY_NAME.oak_leaves;
 
 // height(x, z) = top solid block; sky light 15 above it
 const world = (height, torch = 0) => ({
   dim: 0,
-  get: (x, y, z) => (y <= height(Math.floor(x), Math.floor(z)) ? 1 : 0),
+  get: (x, y, z) => (y <= height(Math.floor(x), Math.floor(z)) ? STONE : 0),
   top: (x, z, from) => Math.min(height(Math.floor(x), Math.floor(z)), Math.floor(from)),
   skyExposed: (x, y, z) => y > height(Math.floor(x), Math.floor(z)),
   skyLightAt: () => 15, blockLightAt: () => torch,
@@ -30,3 +32,28 @@ test('open ground, the ravine rim, a lone cliff, a wide valley and a village str
   assert.equal(at(noon(world(x => (Math.abs(x) <= 2 ? 100 : 106)), 101), 0, 5).dark, false, 'street');
 });
 test('a deep pit is shade', () => assert.equal(deepShade(world((x, z) => (Math.hypot(x, z) < 5 ? 100 : 125)), 0, 101, 0), true));
+
+// the real land (round 3 review: trunks and canopies counted as walls; half of a rainforest floor was dark at noon)
+const { genWorld } = await import('./genworld.mjs');
+const W = genWorld(42);
+const darkShare = (px, pz) => {
+  let dark = 0, all = 0;
+  for (let x = px - 24; x < px + 24; x += 4) for (let z = pz - 24; z < pz + 24; z += 4) {
+    const y = W.top(x, z), name = blockOf(W.get(x, y, z)).name;
+    if (/leaves|_log/.test(name)) continue;
+    all++; if (deepShade(W, x, y + 1, z)) dark++;
+  }
+  return [dark, all];
+};
+test('real worldgen: forest floors are not dark at noon', () => {
+  for (const [name, x, z] of [['dark_forest', -71, 65], ['rainforest', -125, -145], ['forest', -439, -509], ['birch_forest', 893, -727], ['pine_taiga', -719, 1571]]) {
+    const [dark, all] = darkShare(x, z);
+    assert.ok(all > 20, name + ' has ground to judge');
+    assert.equal(dark, 0, `${name}: ${dark}/${all} dark`);
+  }
+});
+test('trees as tall as cliffs shade nothing, stone as tall does', () => {
+  const ring = (id) => ({ get: (x, y, z) => (y <= 100 ? STONE : Math.hypot(x, z) >= 5 && y <= 125 ? id : 0), top(x, z, from) { for (let y = Math.floor(from); y > 90; y--) if (this.get(x, y, z)) return y; return -1; } });
+  assert.equal(deepShade(ring(LEAVES), 0, 101, 0), false);
+  assert.equal(deepShade(ring(STONE), 0, 101, 0), true);
+});

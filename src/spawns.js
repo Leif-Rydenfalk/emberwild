@@ -24,13 +24,28 @@ export function deepShade(w, x, y, z) {
   for (const [dx, dz] of SHADE_DIRS) {
     let slope = 0;
     for (const d of [2, 4, 7, 11, 16, 23]) {
-      const h = topWithin(w, Math.floor(x + dx * d), Math.floor(z + dz * d), y + 64, y + WALL_MIN) - y;
+      const h = topTerrain(w, Math.floor(x + dx * d), Math.floor(z + dz * d), y + 64, y + WALL_MIN) - y;
       if (h >= WALL_MIN && h / d > slope) slope = h / d;
     }
     open += 1 - slope / Math.hypot(1, slope);
     if (open > need) return false;
   }
   return true;
+}
+// Only the land itself shades: trunks, canopies, giant caps and anything built never count as a wall, so forests and
+// villages stay lit at noon (round 3 review: leaves counted, and half of every rainforest floor spawned monsters by day)
+const TERRAIN = /^(stone|grass|dirt|bedrock|sand|red_sand|gravel|sandstone|red_sandstone|clay|mud|obsidian|snow_block|snowy_grass|ice|packed_ice|moss_block|deep_moss|duskstone|cinderstone|ashsoil|magma_rock|palestone|riftstone|gloomrock|umbral_stone|abyssal_basalt|primeval_stone|tidestone|dark_tidestone|spore_turf|violet_turf|fungal_turf|withered_grass|scorched_earth|blighted_soil|andesite|granite|diorite|tuff|calcite|marble|black_marble|aether_stone|deep_rock|coarse_dirt|podzol|wet_sand|forest_floor|needle_floor|frosted_needle_floor|packed_mud|ember_turf|glimmer_turf|glowmoss_block|blue_ice|rime_ice|ancient_bone_block|dripstone_block)$|_clay$|_ore$/;
+const terrain = new Map();
+export function isTerrain(id) {
+  let t = terrain.get(id);
+  if (t === undefined) { const b = id > 0 ? blockOf(id) : null; terrain.set(id, t = !!b?.solid && TERRAIN.test(b.name)); }
+  return t;
+}
+// the highest natural ground block of the column in [low, from]; below low when there is none
+function topTerrain(w, x, z, from, low) {
+  let y = topWithin(w, x, z, from, low);
+  while (y >= low && !isTerrain(w.get(x, y, z))) y = topWithin(w, x, z, y - 1, low);
+  return y;
 }
 export const MOON_FULL = [1, 0.75, 0.5, 0.25, 0, 0.25, 0.5, 0.75];   // phase 0 = full moon, 4 = new moon
 const SNOWY = ['snowy_tundra', 'snowy_peaks'];
