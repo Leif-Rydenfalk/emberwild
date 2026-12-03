@@ -108,8 +108,9 @@ Built 2026-12-03. Sources: `saves/reports/index.jsonl` (290 rows), the README.md
   - 357c71c. Source: README.md Backlog
 - **R042** | 11-28 | v0.48.2-0.53 | gameplay | **done** | P2 | [backlog note, not his exact words] Experience levels exactly like classic; golden food effects
   - d39d4a7, src/main.js eatFx. Source: README.md Backlog
-- **R043** | 11-28 | v0.48.2-0.53 | gameplay | **open** | P3 | [backlog note, not his exact words] Ores: iron more common, copper less, lapis and diamond across a wide depth
+- **R043** | 11-28 | v0.48.2-0.53 | gameplay | **done** | P3 | [backlog note, not his exact words] Ores: iron more common, copper less, lapis and diamond across a wide depth
   - no proof found. Source: README.md Backlog
+  - 2026-12-03 measured (seed 42, 40 columns): iron 48k blocks, copper 7k; lapis and diamond from y 63 down to below -512. Already so since d3aee32 and the Deep; guarded by test/ores.test.mjs.
 - **R044** | 11-28 | v0.48.2-0.53 | gameplay | **done** | P3 | [backlog note, not his exact words] Enchants stack without limits; Smite with Sharpness
   - 357c71c, enchant.test 11/11. Source: README.md Backlog
 - **R045** | 11-28 | v0.48.2-0.53 | gameplay | **unclear** | P3 | [backlog note, not his exact words] Crafting-table effects separate from the enchanting table
@@ -118,6 +119,7 @@ Built 2026-12-03. Sources: `saves/reports/index.jsonl` (290 rows), the README.md
   - 357c71c. Source: README.md Backlog
 - **R047** | 11-28 | v0.48.2-0.53 | gameplay | **open** | P3 | [backlog note, not his exact words] Lore on every item deciding what it does
   - partly (src/magic/identity.js). Source: README.md Backlog
+  - 2026-12-03 measured: 3440 of 3663 item and block ids (variants included) show no lore line, and lore does not decide what they do. Needs a design, not filler lines.
 - **R048** | 11-28 | v0.48.2-0.53 | gameplay | **unclear** | P3 | [backlog note, not his exact words] Stacks consumed in crafting and smelting keep properties
   - not verified. Source: README.md Backlog
 - **R049** | 11-28 | v0.48.2-0.53 | gameplay | **done** | P2 | [backlog note, not his exact words] Bookshelves keep their books and stats; placing a shelf works normally
@@ -126,6 +128,7 @@ Built 2026-12-03. Sources: `saves/reports/index.jsonl` (290 rows), the README.md
   - no proof found. Source: README.md Backlog
 - **R051** | 11-28 | v0.48.2-0.53 | gameplay | **open** | P3 | [backlog note, not his exact words] Cooking with every Farmer's Delight feature plus dynamic recipes
   - dishes and feasts (357c71c, src/kitchen); full scope not verified. Source: README.md Backlog
+  - 2026-12-03 name search: no cabinets, safety net, tatami, mushroom colonies, wild crop blocks, dog food, horse feed, melon juice, apple cider or knife backstab found in src.
 - **R052** | 11-28 | v0.48.2-0.53 | art | **open** | P3 | [backlog note, not his exact words] Procedural buildings with more decoration, nicer surroundings, active farms
   - partly (architecture pass 2026-12-03). Source: README.md Backlog
 - **R053** | 11-28 | v0.48.2-0.53 | gameplay | **done** | P2 | [backlog note, not his exact words] Stronghold complete makeover; better lantern
@@ -254,6 +257,7 @@ Built 2026-12-03. Sources: `saves/reports/index.jsonl` (290 rows), the README.md
   - rendering rounds since changed this; not verified on his M1. Source: report row 44; 2026-11-29/175849-509-v0.53.59-mac-chrome.webp
 - **R112** | 11-29 17:59:25 | v0.53.59 | gameplay | **done** | P2 | "why did they build the village here isntead of cutting down the forest which is not in a ravine. this is teh worst possible location for a village"
   - worlds made since pick the flattest village spot, never in a ravine, for both village kinds; older worlds keep their villages (c89aef6; src/siterules.js, test/villagesite.test.mjs). Forest clearing was not changed. Not browser-tested. Source: report row 45; 2026-11-29/175925-552-v0.53.59-mac-chrome.webp
+  - 2026-12-03 multiplayer fix (68a1358): the welcome carries the server world's rule; server, gen threads, guests and the acoustics worker use it; test/villagesite.test.mjs covers new and old server worlds.
 - **R113** | 11-29 17:59:54 | v0.53.59 | rendering | **open** | P1 | "whts up with the terrain"
   - rendering rounds since changed this; not verified on his M1. Source: report row 46; 2026-11-29/175954-912-v0.53.59-mac-chrome.webp
 - **R114** | 11-29 18:00:40 | v0.53.59 | rendering | **open** | P2 | "So wiercd. renderi tehm at hteir corect size but as pixler art. not hugeversion of the same block"
@@ -320,6 +324,7 @@ Built 2026-12-03. Sources: `saves/reports/index.jsonl` (290 rows), the README.md
   - remark: shadow was intended; nothing to do. Source: report row 75; 2026-11-29/192605-608-v0.53.60-mac-chrome.webp
 - **R144** | 11-29 19:26:41 | v0.53.60 | gameplay | **done** | P2 | "it means there sohuld spawn mosnters here not up and down lke in miencraft here its based on light - light fights evil and doarkness. its a oart of the magic system"
   - a walled-in floor (ravine, gorge, pit) is dark at noon: monsters spawn there and the undead there do not burn (176c20c; src/spawns.js deepShade, test/shadespawn.test.mjs through findSpot). c923c45 alone had almost no effect. A single cliff foot with open sky on the other side stays safe. Not yet seen in play. Source: report row 76; 2026-11-29/192641-758-v0.53.60-mac-chrome.webp
+  - 2026-12-03 fix (e150869): only natural ground counts as a wall, so trunks, canopies and buildings no longer darken floors at noon; real-worldgen forests 0 dark (test/shadespawn.test.mjs). Not seen in play.
 - **R145** | 11-29 19:33:03 | - | rendering | **done** | P3 | "so the pixaltion system is a stylized version of anti aliasing. we can render many pixels as one pixle and therefore simulate a bigger antialiasing + get a faster rendering adn make it look better nad more detail, in theraoy"
   - src/pxgrid.js. Source: GA-31
 - **R146** | 11-29 19:33:22 | - | gameplay | **done** | P3 | "publish everything"
@@ -388,8 +393,9 @@ Built 2026-12-03. Sources: `saves/reports/index.jsonl` (290 rows), the README.md
   - 2026-12-03 art: wide pointed windows, corbelled balconies, hung lanterns (src/structgen/castle_dress.js, d58ae22; test/castle-dress). New terrain only; seen in a plan still, not on a GPU.
 - **R176** | 11-29 20:10:16 | v0.53.64 | gameplay | **open** | P2 | "Huge volcanos and lava areas and biomes with evil castles. evil areas. and good areas and ice castles and ice structures and good marmor castles good areas and rich castels"
   - no volcanoes, ice castles or marble castles found in src. Source: report row 99; 2026-11-29/201016-059-v0.53.64-mac-chrome.webp
-- **R177** | 11-29 20:11:48 | v0.53.64 | gameplay | **open** | P3 | "Sand in the cold biomes doesnt look good it looks random."
+- **R177** | 11-29 20:11:48 | v0.53.64 | gameplay | **done** | P3 | "Sand in the cold biomes doesnt look good it looks random."
   - cold-biome sand patches; no fix found. Source: report row 100; 2026-11-29/201148-696-v0.53.64-mac-chrome.webp
+  - 2026-12-03 (5c50710): in worlds made since meta.siteRules, snowy shores are snow down to a gravel waterline and cold sea beds have no sand. Older worlds (his current one) keep their terrain. Checked with a top-block map and test/coldshore.test.mjs, not on a GPU.
 - **R178** | 11-29 20:12:16 | v0.53.64 | rendering | **open** | P1 | "Thsi grid pattern is wierd it comes from nowhre instead of jsut loading directly and keeping the previous more coherent mesh"
   - rendering rounds since changed this; not verified on his M1. Source: report row 101; 2026-11-29/201216-670-v0.53.64-mac-chrome.webp
 - **R179** | 11-29 20:13:17 | v0.53.64 | rendering | **done** | P2 | "Why does it load so slowly and not just reuse what it has already genrated for the renderings. optimize nad dont redo work"
