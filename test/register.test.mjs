@@ -86,3 +86,24 @@ test('backup worker: full sections sent once plus new ones, encoded off the main
     assert.ok(back.meta.be['0:1,2,3']);
   } finally { globalThis.fetch = saveFetch; globalThis.postMessage = savePost; }
 });
+
+test('pinTick: a wanted section is pinned once its column becomes ready, even with no later arrival', async () => {
+  await import('../vendor/three.module.js');
+  const { World } = await import('../src/world.js');
+  const posts = [];
+  // a stub world: only what pinTick touches; chunks is a real ColMap-like map with ver
+  const chunks = new Map(); chunks.ver = 0; const set = chunks.set.bind(chunks); chunks.set = (k, v) => { chunks.ver++; return set(k, v); };
+  const w = Object.assign(Object.create(World.prototype), {
+    dim: 0, chunks, pinWant: new Set(['0|' + secKey(1, 2, 3)]), pinned: new Map(), pinNew: new Set(), _secIn: 0,
+    worker: { postMessage: (m) => posts.push(m) }, key: (cx, cz) => cx + ',' + cz,
+  });
+  const col = { secs: new Map() };
+  col.secs.set(2, { toMsg: () => 0 }); w._secIn++;   // the section's data arrives in world.cols (not ready yet)
+  w.pinTick();
+  assert.equal(w.pinned.size, 0, 'not ready yet: not pinned');
+  w.chunks.set('1,3', col);                           // checkReady: the column joins world.chunks
+  for (let i = 0; i < 5; i++) w.pinTick();
+  assert.equal(w.pinned.size, 1, 'pinned after the column became ready');
+  assert.equal(w.pinWant.size, 0);
+  assert.equal(posts.length, 1);
+});

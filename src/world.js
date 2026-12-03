@@ -1803,8 +1803,10 @@ export class World {
     // beds) stayed in pinWant for good and were string-split and looked up on every pump (176 after a 30 s walk; every
     // place the player ever built on a long save). Now a scan runs only when something it waits on changed: a new
     // section arrived, the dimension, the wanted or pinned set; each key is parsed once.
-    const sig = this._secIn + '|' + this.dim + '|' + this.pinWant.size + '|' + this.pinned.size;
-    if (sig === this._pinSig) return;
+    // chunks.ver too: a section's data lands in this.cols (bumps _secIn) before its column joins this.chunks in
+    // checkReady, maybe pumps later; without it the wanted section was never pinned while nothing else arrived
+    const pinSig = () => this._secIn + '|' + this.chunks.ver + '|' + this.dim + '|' + this.pinWant.size + '|' + this.pinned.size;
+    if (pinSig() === this._pinSig) return;
     const P = (this._pinParse ||= new Map());
     const list = [];
     for (const k of this.pinWant) {
@@ -1817,7 +1819,7 @@ export class World {
       this.pinned.set(k, msg); this.pinNew.add(k); this.pinWant.delete(k); P.delete(k); list.push([sk, msg]);
       if (list.length >= 64) break;
     }
-    this._pinSig = list.length >= 64 ? null : this._secIn + '|' + this.dim + '|' + this.pinWant.size + '|' + this.pinned.size;   // a full batch: the next pump goes on
+    this._pinSig = list.length >= 64 ? null : pinSig();   // a full batch: the next pump goes on
     if (P.size > 4 * this.pinWant.size + 256) for (const k of P.keys()) if (!this.pinWant.has(k)) P.delete(k);   // cleared wants (a world load)
     if (list.length) { this.worker.postMessage({ t: 'pin', dim: this.dim, list }); if (this._bkw && this._bkPinned === this.pinned) this._bkw.postMessage({ t: 'pins', list: list.map(([sk, msg]) => [this.dim + '|' + sk, msg]) }); }
   }
