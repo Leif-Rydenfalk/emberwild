@@ -9,7 +9,7 @@ const blocks = id => id < 0 || (!!BLOCKS[id]?.solid && !isDoor(id)) || !!BLOCKS[
 const hyp = (a, b) => Math.sqrt(a * a + b * b);
 const K = (x, y, z) => ((x + 32768) * 65536 + (z + 32768)) * 512 + (y + 128);
 
-export function astar(get, from, goal, max = 600, reach = 1.5) {
+export function astar(get, from, goal, max = 600, reach = 1.5, avoid = null) {
   const [gx, gy, gz] = goal;
   const done = (x, y, z) => Math.max(Math.abs(x - gx), Math.abs(z - gz)) <= reach && Math.abs(y - gy) <= 2;
   const h = (x, y, z) => Math.abs(x - gx) + Math.abs(z - gz) + Math.abs(y - gy);
@@ -28,6 +28,7 @@ export function astar(get, from, goal, max = 600, reach = 1.5) {
         const ny = y + dy;
         if (dy === 1 && blocks(get(x, y + 2, z))) continue;
         if (!standable(get, nx, ny, nz)) continue;
+        if (avoid && avoid.has(K(nx, ny, nz))) continue;   // a cell this walker already got stuck on: route round it
         const k = K(nx, ny, nz), c = g0 + 1 + (dy ? 0.5 : 0);
         if (c < (cost.get(k) ?? Infinity)) { cost.set(k, c); came.set(k, cur); push(c + h(nx, ny, nz), [nx, ny, nz]); }
         break;
@@ -53,8 +54,11 @@ export function steerTo(g, e, goal, budget) {
   const off = ai.path && ai.pi < ai.path.length && hyp(ai.path[ai.pi][0] + 0.5 - e.pos.x, ai.path[ai.pi][2] + 0.5 - e.pos.z) > 1.8;
   const want = ai.pk !== key || ai.stuck > 30 || off || (ai.path?.partial && g.ticks - (ai.pt ?? 0) > 60) || g.ticks - (ai.pt ?? 0) > 200;
   if (want && budget.take(g.ticks)) {
+    // stuck: the cell it was walking at is blocked in a way the cell rules do not see (a torch on a stair, a fence post,
+    // a half step): remember it for a while and path round it (Leif v0.53.134 "why did its pathfinding get stuck here")
+    if (ai.stuck > 30 && ai.path && ai.pi < ai.path.length) { if (!ai.avoid || g.ticks - (ai.avoidT ?? 0) > 600) ai.avoid = new Set(); ai.avoidT = g.ticks; ai.avoid.add(K(...ai.path[ai.pi])); }
     ai.pk = key; ai.stuck = 0; ai.pi = 0; ai.pt = g.ticks;
-    ai.path = astar((x, y, z) => g.world.get(x, y, z), [Math.floor(e.pos.x), Math.floor(e.pos.y + 0.01), Math.floor(e.pos.z)], goal, budget.max);
+    ai.path = astar((x, y, z) => g.world.get(x, y, z), [Math.floor(e.pos.x), Math.floor(e.pos.y + 0.01), Math.floor(e.pos.z)], goal, budget.max, 1.5, ai.avoid);
   } else if (ai.pk !== key) { ai.path = null; }
   let tx = goal[0] + 0.5, tz = goal[2] + 0.5;
   while (ai.path && ai.pi < ai.path.length) {
