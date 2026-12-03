@@ -11,6 +11,7 @@
 //   ring  [freq, ratios, dur, gain] hard, bright materials only
 //   dur   seconds; grains/gap: a soft crunch of several micro-hits; buf: noise colour; v: loudness
 import { MATERIAL_SAMPLES } from './samples.js';
+import { foleyPlay, FOLEY_BREAK } from './foleyplay.js';
 import { catalogBuffer, BY_ID as CAT_BY_ID, CATALOG_MATERIAL, CATALOG_MATERIAL_PREFER, MAT_ACT } from './catalog.js';
 export const FAMILIES = {
   stone:      { b: ['lowpass', 1300, 0], t: ['bandpass', 2400, 1.2, 0.3], k: [150, 'sine', 0.3], dur: 0.05, v: 1 },
@@ -170,6 +171,7 @@ function catalogued(A, family, action, o, table) {
   return true;
 }
 export function materialSound(A, family, action, o = {}) {
+  if (action === 'break' && FOLEY_BREAK[family] && foleyPlay(A, 'woodBreak', { pos: o.pos, bus: o.bus, vol: o.vol ?? 0.55, rate: FOLEY_BREAK[family] * (o.pitch ?? 1) })) return;
   if (catalogued(A, family, action, o, CATALOG_MATERIAL_PREFER)) return;
   if (sampled(A, family, action, o)) return;
   if (catalogued(A, family, action, o, CATALOG_MATERIAL)) return;

@@ -374,6 +374,9 @@ export const SAMPLED = {
   bundle_in: () => L([['cloth', 1.2, 1]], 0.14, { bus: 'ui' }), bundle_out: () => L([['cloth', 0.9, 1]], 0.14, { bus: 'ui' }),
   sort: () => L([['ui_drop', 0.9, 1], ['ui_drop', 1.1, 0.7, 0.06]], 0.12, { bus: 'ui' }),
 };
+// the crossbow: the physical model plays first (foleyplay.js); these recordings stand in while it renders
+SAMPLED.crossbow_fire = () => L([['place_wood', 0.8, 1], ['dig_wood', 1.3, 0.6]], 0.3);
+SAMPLED.crossbow_load = () => L([['dig_wood', 1.2, 0.8]], 0.18);
 
 // The blast (Leif 2026-11-29: "make the creeper explosion louder; explosions and loud sounds need more reverb"): one
 // creeper, TNT or fireball explosion as layers on one loud voice that sends fully into the far field (echoes.js), so it

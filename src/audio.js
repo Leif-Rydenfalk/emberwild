@@ -22,6 +22,7 @@ import { Footwork, feelOf } from './audio/footwork.js';
 import { FarCalls } from './audio/far.js';
 import { Callers, callers as CALLERS } from './audio/callers.js';
 import { startRenderWorker, asyncRenders, requestRender, pooled } from './audio/render.js';
+import { foleyPlay, FOLEY_SFX } from './audio/foleyplay.js';
 import { Emitters, LIMITS as EMIT_LIMITS } from './audio/emitters.js';
 import { loudnessNorm } from './audio/ambience.js';
 import { PATTERNS, bodyOf, gaitOf, cycleOf, contacts, footPos, weightOf } from './audio/gait.js';
@@ -592,7 +593,11 @@ export class Audio {
   }
   // a note-block style instrument: inst in NOTE_INSTRUMENTS, pitch 0..24, pos {x,y,z} (optional)
   note(inst, pitch, pos) { if (this.ctx) playNote(this, inst, pitch, pos); }
-  sfx(name, o = {}) { if (this.ctx && MOMENTS[name] && this.moments.play(name, o)) return; if (this.ctx && !this.catalogSfx(name, o) && !this.aetherSfx(name, o) && !this.sampled(name, o) && SFX[name]) SFX[name](this, o); }
+  sfx(name, o = {}) {
+    const F = FOLEY_SFX[name]; if (F) { if (foleyPlay(this, F.model, { pos: o.pos, vol: F.vol, rate: o.rate })) return; }
+    this.sfxOther(name, o);
+  }
+  sfxOther(name, o = {}) { if (this.ctx && MOMENTS[name] && this.moments.play(name, o)) return; if (this.ctx && !this.catalogSfx(name, o) && !this.aetherSfx(name, o) && !this.sampled(name, o) && SFX[name]) SFX[name](this, o); }
   // the Aetherplant catalogue (catalog.js): one rendered buffer per play (2 nodes); false when it cannot render
   playCatalog(ids, o = {}) {
     if (!this.ctx) return false;

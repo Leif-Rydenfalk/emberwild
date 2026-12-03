@@ -125,10 +125,10 @@ export function hunt(E, e, c, { prey, range = 16, reach, keep, cd } = {}) {
   return { mx: dx, mz: dz, t, td };
 }
 // ranged: bow arrows at the player (projectiles only hit the player until entities.js lets them hit mobs)
-export function shootAt(E, e, c, power = 0.7) {
+export function shootAt(E, e, c, power = 0.7, sound) {
   const from = e.pos.clone(); from.y += 1.5;
   const aim = new THREE.Vector3(c.dx, c.dy + 1.2 + c.dist * 0.06, c.dz);
-  E.shoot('arrow', from, aim, e, power);
+  E.shoot('arrow', from, aim, e, power, sound);
   const pr = E.projectiles[E.projectiles.length - 1];
   if (pr && e.def.arrowFx) pr.fx = e.def.arrowFx;           // read by the projectile hit hook (see README WP5)
   return pr;

@@ -243,7 +243,7 @@ export class Entities {
       }
     }
   }
-  shoot(kind, from, dir, owner, power = 1) {
+  shoot(kind, from, dir, owner, power = 1, sound) {   // sound: false = the caller plays its own, a name = that one at the shooter
     const g = kind === 'arrow' ? new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.06, 0.6), new THREE.MeshLambertMaterial({ color: 0x9a6a3a }))
       : kind === 'skull' ? new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.45, 0.45), new THREE.MeshBasicMaterial({ color: 0x2a2622 }))
       : new THREE.Mesh(new THREE.SphereGeometry(kind === 'void' ? 0.4 : 0.3, 8, 6), new THREE.MeshBasicMaterial({ color: kind === 'void' ? 0xc070ff : 0xff8020 }));
@@ -252,7 +252,7 @@ export class Entities {
       dmg: kind === 'arrow' ? Math.ceil(6 * power) : kind === 'void' ? 8 : 5, stuck: false, grav: kind === 'arrow' ? 0.05 : 0 };
     g.position.copy(p.pos);
     this.group.add(g); this.projectiles.push(p);
-    this.game.audio.play(kind === 'arrow' ? 'bow' : 'shoot');
+    if (sound !== false) this.game.audio.play(sound || (kind === 'arrow' ? 'bow' : 'shoot'), sound ? from : undefined);
   }
   remove(e) { this.group.remove(e.mesh); this.list.splice(this.list.indexOf(e), 1); }
 

@@ -58,7 +58,7 @@ export function loadCrossbow(g, st) {
   const p = g.player, a = ammo(p); if (!a) return false;
   if (!a.free && p.mode !== 'creative') { if (a.off) { if (--p.offhand[0].n <= 0) p.offhand[0] = null; } else if (--p.inv[a.i].n <= 0) p.inv[a.i] = null; }
   st.loaded = { id: a.id, pot: a.pot };
-  g.audio?.play?.('click'); g.ui?.refresh?.();
+  g.ui?.refresh?.();   // the latch is the end of the span sound (tickCombat)
   return true;
 }
 export function fireCrossbow(g, st) {
@@ -71,11 +71,12 @@ export function fireCrossbow(g, st) {
     if (L.id === B.sky_rocket) { rocketShot(g, dir); continue; }
     const from = T ? new T.Vector3(p.pos.x + dir.x * 0.5, p.pos.y + p.eye, p.pos.z + dir.z * 0.5) : { x: p.pos.x, y: p.pos.y + p.eye, z: p.pos.z, clone() { return this; } };
     const dv = T ? new T.Vector3(dir.x, dir.y, dir.z) : dir;
-    g.entities.shoot('arrow', from, dv, p, BAL.CROSSBOW.power);
+    g.entities.shoot('arrow', from, dv, p, BAL.CROSSBOW.power, false);
     const pr = g.entities.projectiles[g.entities.projectiles.length - 1];
     if (pr) { pr.dmg = BAL.CROSSBOW.damage; pr.pierce = ench(st, 'skewer'); if (L.pot !== undefined) pr.pot = L.pot; pr.bolt = true; if (L.id === B.glimmer_arrow) { pr.glowT = BAL.REALM?.glimmerArrow?.glowTicks ?? 200; pr.mesh?.material?.color?.setHex?.(0xffe080); } }
   }
   p.damageHeld(multi ? 3 : 1);
+  g.audio?.sfx?.('crossbow_fire', {});
   return true;
 }
 function rocketShot(g, dir) {   // a sky rocket shot from a crossbow bursts where it hits
@@ -161,7 +162,10 @@ export function tickCombat(g) {
   // crossbow: hold to load, click again to fire
   if (isCrossbow(st)) {
     if (st.loaded) { if (right && !S.prevRight) fireCrossbow(g, st); S.cbT = 0; }
-    else if (right) { if (++S.cbT >= crossbowCharge(st)) { loadCrossbow(g, st); S.cbT = -1e9; } }
+    else if (right) {
+      if (++S.cbT === 1 && ammo(p)) g.audio?.sfx?.('crossbow_load', { rate: BAL.CROSSBOW.chargeTicks / crossbowCharge(st) });   // creak, ratchet, latch: as long as the span
+      if (S.cbT >= crossbowCharge(st)) { loadCrossbow(g, st); S.cbT = -1e9; }
+    }
     else S.cbT = 0;
   } else S.cbT = 0;
   if (isSpear(st)) { if (right) S.spearT++; else { if (S.prevRight && S.spearT >= BAL.SPEAR.minPull) releaseSpear(g, st); S.spearT = 0; } } else S.spearT = 0;

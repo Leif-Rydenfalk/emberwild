@@ -47,7 +47,7 @@ function reaverAI(E, e, c) {
   if (c.target && c.dist < 18) {
     c.face(c.dx, c.dz);
     const dmg = crossbowStep(ai, c.dist <= R);
-    if (dmg != null) { const pr = shootAt(E, e, c, ILLAGERS.reaver.power); if (pr) { pr.dmg = dmg; pr.bolt = true; } e.attackAnim = 8; }
+    if (dmg != null) { const pr = shootAt(E, e, c, ILLAGERS.reaver.power, 'crossbow_fire'); if (pr) { pr.dmg = dmg; pr.bolt = true; } e.attackAnim = 8; }
     showLoaded(e);
     return c.dist > R ? { mx: c.dx, mz: c.dz } : c.dist < 5 ? { mx: -c.dx, mz: -c.dz } : { mx: 0, mz: 0 };
   }
@@ -55,7 +55,7 @@ function reaverAI(E, e, c) {
   if (m) {
     const dx = m.e.pos.x - e.pos.x, dz = m.e.pos.z - e.pos.z; c.face(dx, dz);
     const dmg = crossbowStep(ai, m.d <= R);
-    if (dmg != null) { e.attackAnim = 8; g.audio?.play?.('bow'); strike(E, e, m.e, dmg, 0.3); }   // bolts only hit the player in entities.js; at folk it is resolved at once
+    if (dmg != null) { e.attackAnim = 8; g.audio?.play?.('crossbow_fire', e.pos); strike(E, e, m.e, dmg, 0.3); }   // bolts only hit the player in entities.js; at folk it is resolved at once
     showLoaded(e);
     return m.d > R ? { mx: dx, mz: dz } : m.d < 4 ? { mx: -dx, mz: -dz } : { mx: 0, mz: 0 };
   }
