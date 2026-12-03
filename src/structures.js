@@ -2,6 +2,7 @@
 // jittered sites inside large cells (never a visible grid), built deterministically per world position so a
 // structure crossing chunk borders is cut identically in every chunk. The story is in the places; the few
 // inscriptions are short, worn and never explain.
+import { SITE_RULES } from './siterules.js';
 import { hash3, mulberry } from './noise.js';
 import { TP } from './terrain/params.js';
 import { BY_NAME as B, ITEMS, BED } from './blocks.js';
@@ -220,6 +221,8 @@ export class Structures {
       if (!ok || mx - mn > 14) continue;
       for (const size of [520, 160]) { const L = g._lake(Math.floor(x / size), Math.floor(z / size), size); if (L && Math.hypot(L.x - x, L.z - z) < L.r * 1.4 + r + 20) ok = false; }
       if (!ok) continue;
+      // _base heights: the full column asks for the settlements itself
+      if (SITE_RULES.v && !Number.isFinite(this.siteRough(x, z, c.h, 60, (a, b) => g._base(a, b).h))) continue;
       const living = this.h(gx, 41, gz) < LIVING.settlement, type = living ? 'settlement' : 'village_ruin';
       return { type, kind: type, living, x, z, y: Math.round(c.h), r, style: SETTLE_BIOMES[bio], biome: bio, id: (gx * 7349 + gz * 1931) | 0, gx, gz };
     }
@@ -1106,7 +1109,7 @@ Object.assign(Structures.prototype, {
       else if (S.where === 'fossil') { if (c.h < SEA + 12) continue; }
       else if (S.where === 'landsea') { if (!dry && !((isOcean(bn) || isBeach(bn)) && c.h > SEA - 20)) continue; if (dry && (c.river < 4 || c.road || g._slope(x, z, c.h) > 3)) continue; }
       else if (S.where === 'castle') { const cs = this._castleSite(x, z, c, bn); if (!cs) continue; if (!best || cs.score > best.score) best = Object.assign(cs, { type, kind: type, id: (gx * 7919 + gz * 104729 + ti * 1299709) | 0, gx, gz, r: S.r, living: this.h(gx, 63, gz, ti) < LIVING.castle }); continue; }
-      if (type === 'village') { rough = this.siteRough(x, z, c.h); if (rough >= bestRough) continue; }   // the flattest of the cell's spots, never a ravine
+      if (type === 'village' && SITE_RULES.v) { rough = this.siteRough(x, z, c.h); if (rough >= bestRough) continue; }   // the flattest of the cell's spots, never a ravine
       const s = { type, kind: type, x, z, y: c.h, r: S.r, id: (gx * 7919 + gz * 104729 + ti * 1299709) | 0, gx, gz };
       const u = this.h(gx, 61, gz, ti);
       if (type === 'mine') { s.y = Math.min(c.h - 22, 34 + Math.floor(u * 40)); if ((BIOME_STRUCTURES.mesa_mineshaft || ['badlands']).includes(bn)) { s.y = c.h - 9; s.badlands = true; } }   // badlands mines run shallow, out into the canyon walls
@@ -1125,16 +1128,16 @@ Object.assign(Structures.prototype, {
       if (s.y < 8) continue;
       if (type === 'manor') s.living = this.h(gx, 64, gz, ti) < LIVING.manor;
       if (type === 'homestead') s.living = this.h(gx, 64, gz, ti) < LIVING.homestead;
-      if (type === 'village') { best = s; bestRough = rough; if (rough < 14) break; continue; }
+      if (type === 'village' && SITE_RULES.v) { best = s; bestRough = rough; if (rough < 14) break; continue; }
       return s;
     }
     return best;
   },
   // how bad the ground round a village would be (Leif v0.53.59: a village sunk in a forest ravine "is the worst possible
   // location"): walls above, drops below, and sitting lower than the land around. Infinity: not here at all
-  siteRough(x, z, h, r = 60) {
+  siteRough(x, z, h, r = 60, at = (a, b) => this.gen.col(a, b).h) {
     let up = 0, down = 0, mean = 0;
-    for (let k = 0; k < 16; k++) for (const f of [0.5, 1]) { const d = this.gen.col(Math.round(x + Math.cos(k * 0.3927) * r * f), Math.round(z + Math.sin(k * 0.3927) * r * f)).h - h; up = Math.max(up, d); down = Math.max(down, -d); mean += d / 32; }
+    for (let k = 0; k < 16; k++) for (const f of [0.5, 1]) { const d = at(Math.round(x + Math.cos(k * 0.3927) * r * f), Math.round(z + Math.sin(k * 0.3927) * r * f)) - h; up = Math.max(up, d); down = Math.max(down, -d); mean += d / 32; }
     if (up > 22 || down > 32 || mean > 5) return Infinity;
     return up + down * 0.6 + Math.max(0, mean) * 3;
   },

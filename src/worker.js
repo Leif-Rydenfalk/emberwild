@@ -10,6 +10,7 @@
 //   - every section mesh is cached, so an edit re-meshes only the sections it can reach and a
 //     section whose light did not change keeps its mesh.
 // The main thread owns edits and sends them here.
+import { SITE_RULES } from './siterules.js';
 import * as W from './worldgen.js';
 import { registerShapes, resolveShape, shapeTables, SHAPES, IS_CONNECT } from './shapes.js';   // fences, walls, panes, stair corners, door hinges (boxes from src/connect.js)
 import { BLOCKS, BY_NAME, registerBlock } from './blocks.js';
@@ -1351,7 +1352,10 @@ function invalidate(dim, x0, y0, z0, x1, y1, z1) {
 
 onmessage = (e) => {
   const m = e.data;
+  if (m.siteRules !== undefined) SITE_RULES.v = m.siteRules;   // R112 (main.js)
+  if (m.t === 'rules') return;
   if (m.t === 'init') {
+    if (m.genCache && SITE_RULES.v) m.genCache.key += '|s' + SITE_RULES.v;
     bootMark('init');
     gen = new W.WorldGen(m.seed); profGen(gen); tintCorners.clear(); waterCorners.clear(); coldCorners.clear();
     if (m.imported) gen.setImported?.(importSource(m.imported));   // the importer's edge summary: worldgen blends into it

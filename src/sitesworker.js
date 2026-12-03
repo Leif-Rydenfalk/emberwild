@@ -2,6 +2,7 @@
 // world's edge, like lodworker.js), answering gen.st.near(dim, box) for the far calls, the callers and the empires.
 // A cold 1500-block tile of near() was 0.5-2.6 s of one frame on Leif's M1 (v0.53.65 tick:audio.far+caves); here it
 // costs nothing on the main thread. Only the matching sites come back, as plain data (no plans, no caches).
+import { SITE_RULES } from './siterules.js';
 import './blocks.js';
 import './gameplay_blocks.js';
 import * as WG from './worldgen.js';
@@ -50,7 +51,8 @@ self.onmessage = (e) => {
   const m = e.data;
   let out = null, err = null;
   try {
-    const k = m.seed + '|' + (m.imported ? JSON.stringify(m.imported).length : 0);
+    SITE_RULES.v = m.siteRules || 0;
+    const k = m.seed + '|' + SITE_RULES.v + '|' + (m.imported ? JSON.stringify(m.imported).length : 0);
     if (!gen || key !== k) { gen = new WG.WorldGen(m.seed); if (m.imported) gen.setImported?.(importSource(m.imported)); key = k; watch(gen.st); }
     if (m.under) {        // an underworld site's living record (src/plan3d/living.js): plain data, no plan
       const n = nodeAt(gen, m.gx, m.gy, m.gz), r = n ? siteRecord(gen, n) : null;

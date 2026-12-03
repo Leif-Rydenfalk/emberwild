@@ -6,6 +6,7 @@
 // cheaper, the whole horizon in well under a second), then the exact tile replaces it (lod.js cross-fades the
 // layers). Finished tiles and structure summaries are kept in IndexedDB (seed + GEN_VERSION), so a world
 // revisited shows its far terrain and castles at once.
+import { SITE_RULES } from './siterules.js';
 import * as WG from './worldgen.js';
 import { importSource } from './mcimport/blend.js';
 import { structureSteps, roadMask, setBlockColours, treeBoxes, streetTexels, siteList, siteKey, siteSections } from './lod/structures.js';
@@ -673,9 +674,9 @@ if (IS_WORKER) {
     if (m.t === 'init') {
       cur = null;
       setupBlocks(m.extraBlocks, m.texNames, !!m.lv); setWaterSides(!!m.wsides); ringWater = !!m.ringWater;                         // block ids and atlas tiles as the main thread has them
-      if (m.seed !== seed || m.imported !== undefined) { seed = m.seed; gen = new WG.WorldGen(seed); if (m.imported) gen.setImported?.(importSource(m.imported)); }   // far terrain over and round an imported world
+      if ((m.siteRules || 0) !== SITE_RULES.v || m.seed !== seed || m.imported !== undefined) { SITE_RULES.v = m.siteRules || 0; seed = m.seed; gen = new WG.WorldGen(seed); if (m.imported) gen.setImported?.(importSource(m.imported)); }   // far terrain over and round an imported world
       epoch = m.epoch; treeSent.clear(); treeJobs = []; curTree = null; forestJobs = []; curForest = null; queue = []; sent = new Map(); curSite = null; siteCands = null; siteWant = null; surfJobs = []; curSurf = null; siteMem.clear(); surfMem.clear(); rleMem.clear(); litMem.clear();
-      pre = m.imported || m.seed == null ? null : String(m.seed) + '|' + (WG.GEN_VERSION ?? 0) + '|' + CACHE_V + '|' + (FOREST_CELL ? 'f' + FOREST_CELL + '|' : '');   // forest tiles keep their canopy lift (lf) with them
+      pre = m.imported || m.seed == null ? null : String(m.seed) + '|' + (WG.GEN_VERSION ?? 0) + '|' + CACHE_V + '|' + (FOREST_CELL ? 'f' + FOREST_CELL + '|' : '') + (SITE_RULES.v ? 's' + SITE_RULES.v + '|' : '');   // forest tiles keep their canopy lift (lf) with them
       { const t = JSON.stringify([m.texNames || null, (m.extraBlocks || []).map(b => [b.id, b.name]), !!m.lv, !!m.wsides, !!m.ringWater]); let h = 2166136261; for (let i = 0; i < t.length; i++) h = Math.imul(h ^ t.charCodeAt(i), 16777619); meshTag = (h >>> 0).toString(36) + t.length.toString(36); }
     }
     else if (m.t === 'horizon') {   // the ground's horizon round an eye from the generator's exact heights (src/lod/horizon.js)

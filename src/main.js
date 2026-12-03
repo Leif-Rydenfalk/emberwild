@@ -9,6 +9,7 @@ import { BLOCKS, ITEMS, BY_NAME as B, TEX, BED, BED_DIRS } from './blocks.js';
 import { flicker, flickerKind, FK } from './flicker.js';   // light flicker noise (the held torch)
 import { lightColor } from './light.js';
 import { buildAtlas, TILE, COLS, ATLAS_ROWS, registerTextureVariants, loadTexturePack, repaintPack } from './textures.js';
+import { SITE_RULES } from './siterules.js';
 import { WorldGen } from './worldgen.js';
 import { importSource } from './mcimport/blend.js';
 import { seedFromString, hash3 } from './noise.js';
@@ -489,7 +490,7 @@ class Game {
     const existing = (await Save.listWorlds()).find(x => x.name === w.name);
     bootMark('list');
     if (w.isNew && existing) { w.name += ' ' + ((Math.random() * 1000) | 0); }
-    this.meta = w.isNew ? { name: w.name, seed: w.seed, mode: w.mode, created: Date.now(), cheats: !!w.cheats } : existing;
+    this.meta = w.isNew ? { name: w.name, seed: w.seed, mode: w.mode, created: Date.now(), cheats: !!w.cheats, siteRules: 1 } : existing;
     migrateCheats(this.meta, w.isNew);   // Allow Cheats (src/cheats.js): older worlds get it on
     if (this.reseedNext && !w.isNew && this.meta) {
       // every item stored in chests, kilns and other containers rides along and waits in chests beside the new spawn
@@ -505,12 +506,14 @@ class Game {
         return !!sec?.has((x & 15) + ((z & 15) << 4) + ((y & 15) << 8));
       };
       for (const [k, be] of Object.entries(this.meta.be || {})) if (mine(k, be)) for (const it of [...(be.items || []), ...(be.slots || [])]) if (it && it.id) stash.push(it);
-      Object.assign(this.meta, { seed: String((Math.random() * 2 ** 31) | 0), genVersion: -1, worldSpawn: null, stash, be: {} });
+      Object.assign(this.meta, { seed: String((Math.random() * 2 ** 31) | 0), genVersion: -1, siteRules: 1, worldSpawn: null, stash, be: {} });
       // a fresh world: drop every stored record of the old one (edits and pinned full sections), so nothing of the
       // old terrain is pasted into the new seed; the old world stays recoverable from the server backups
       await Save.clearChunks(this.meta.name).catch(() => {});
     }
     this.seed = seedFromString(String(this.meta.seed));
+    SITE_RULES.v = this.meta.siteRules || 0;   // R112: only worlds made since choose village sites the new way
+    for (const wk of this.world.workers || []) wk.postMessage({ t: 'rules', siteRules: SITE_RULES.v });
     this.gen = new WorldGen(this.seed);
     bootMark('gen');
     this.entities.clear();
@@ -523,6 +526,7 @@ class Game {
     if (imp) this.gen.setImported?.(importSource(imp));   // worldgen blends its terrain into the imported edge (src/plan2d/imported.js)
     bootMark('saves');
     this.world.init(this.seed, [...this.modBlocks.values()], imp ? { world: this.meta.name, cols: imp.cols, edges: imp.edges || [] } : null);
+    if (this.world._initMsg) this.world._initMsg.siteRules = SITE_RULES.v;   // a restarted worker gets them too
     bootMark('worldInit');
     const profP = this.myProfile();   // never awaited before the world starts (a slow link must not delay the first frame)
     this.player = new Player(this);

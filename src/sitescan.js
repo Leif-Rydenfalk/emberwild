@@ -7,6 +7,7 @@
 //       a few per call to step(), within MS per call (the union of sub-tile near() is exactly near() of the box)
 //   filter: { kinds: [...names] } or { re: [RegExp, ...] } on s.kind || s.type
 // Pure parts (match, plainSite, tiles) are tested in test/sitescan.test.mjs.
+import { SITE_RULES } from './siterules.js';
 import { system } from './registry.js';
 let warmNodes = null;   // plan3d/index.js, loaded with the first nodes request (kept out of this module's static imports)
 export const SUB = 128, MS = 1.5, WARM_R = 224, WARM_MOVE = 64, WARM_CAP = 140000;
@@ -42,6 +43,7 @@ export class SiteScan {
     if (typeof Worker === 'undefined' || typeof window === 'undefined') { this.dead = true; return false; }
     try {
       this.w = new Worker(new URL('./sitesworker.js', import.meta.url), { type: 'module' });
+      const send = this.w.postMessage.bind(this.w); this.w.postMessage = (m) => send({ ...m, siteRules: SITE_RULES.v });   // R112
       this.w.onmessage = (e) => { const m = e.data, f = this.wait.get(m.id); if (f) { this.wait.delete(m.id); f(m.sites, m.entries, m.rec, m.reach); } };
       this.w.onerror = (e) => { console.warn('[sitescan] worker failed; scans run here in slices', e?.message || ''); this.w = null; this.dead = true; const fs = [...this.wait.values()]; this.wait.clear(); for (const f of fs) f(null); };
     } catch { this.w = null; this.dead = true; }
