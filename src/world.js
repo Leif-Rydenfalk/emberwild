@@ -482,14 +482,14 @@ void main() {
       WTOT = 0u; for (int i = 0; i < 8; i++) if (i < CNT) WTOT += uint(WT[i]);
       if (WTOT == 0u) WTOT = 1u;
       SALT = uint(variantTile(0)) * 0x9e37u;
-      tile = variantTile(pickVariant(cv, N.x != 0 ? 0 : N.y != 0 ? 1 : 2));
+      tile = variantTile(pickVariant(barkT && N.y == 0 ? cv + ivec3(0, ci.y * 8, 0) : cv, N.x != 0 ? 0 : N.y != 0 ? 1 : 2));   // bark: per block up (R307)
     }
     fo = fract(vUv);
     // top/bottom faces: quarter turns + mirror (orient 2: any of 8, orient 1: transpose only)
     vec2 f = fract(vUv);
     if (barkT && N.y == 0) {
       uint hb = hash32(cv, 0x3c6eu), ht = hash32(ivec3(ci.x >> 2, 7, ci.z >> 2), 0x1d2bu);
-      f = fract(f + vec2(float(hb & 15u), float((hb >> 4) & 15u)) / 16.0);
+      f = fract(f + vec2(float(hb & 15u), 0.0) / 16.0);
       float dr = float(ht & 255u) / 255.0 - 0.5, wr = float((ht >> 8) & 255u) / 255.0 - 0.5;   // per-tree value and warm/cool drift
       barkMul = vec3(1.0 + dr * 0.18 + wr * 0.07, 1.0 + dr * 0.18, 1.0 + dr * 0.18 - wr * 0.09);
     }

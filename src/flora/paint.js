@@ -2,6 +2,7 @@
 // each painter so tools (atlas proof sheet, voxel previews) can paint flora tiles without a canvas.
 // Painter signature is the textures.js one: fn(img: Uint8ClampedArray(16*16*4), rng: () => [0,1)).
 import { addPainter } from '../textures.js';
+import { mulberry } from '../noise.js';
 
 export const FLORA_PAINTERS = {};   // texture name -> painter (only flora textures)
 // Every flora painter is post-processed by calm(): Leif wants discrete, low-contrast natural tiles.
@@ -180,7 +181,20 @@ function barkTones(b, n = 7, lo = 0.36, hi = 1.22, cool = [26, 24, 36], warm = [
   return out;
 }
 const wrapD = d => { d = Math.abs(d) % 16; return Math.min(d, 16 - d); };
+// (R307, Leif: "Same texture and repeating") a bark side picks its variant per block UP the trunk too (world.js), so all
+// variants of a bark must stack: the top and bottom rows come from one shared tile, feathered in raggedly over 2 more rows.
 export function barkKit(style, base, o = {}) {
+  const raw = barkRaw(style, base, o); let edge = null;
+  return (img, r) => {
+    raw(img, r);
+    if (!edge) { edge = new Uint8ClampedArray(1024).fill(255); raw(edge, mulberry(0x5ea7 + style.length * 977)); }
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+      const d = Math.min(y, 15 - y);
+      if (d === 0 || (d < 3 && (Math.imul(x * 31 + y * 131 + 7, 0x9e3779b1) >>> 29) >= 2 + d * 2)) { const i = (y * 16 + x) * 4; for (let c = 0; c < 4; c++) img[i + c] = edge[i + c]; }
+    }
+  };
+}
+function barkRaw(style, base, o) {
   let TN = null;
   return (img, r) => {
     TN = TN || barkTones(base, 7, o.lo ?? 0.36, o.hi ?? 1.22);
