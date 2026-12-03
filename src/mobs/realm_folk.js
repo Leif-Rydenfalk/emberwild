@@ -32,6 +32,7 @@ import { addSpawn } from '../spawns.js';
 import { code as potionCode } from '../brewing.js';
 import { biped, quad, cube, hunt, wander, strike, nearestMob } from './hostile.js';
 import { BARTER, barterRoll } from './realm.js';
+import { depthFind } from '../deep/depth.js';
 import './realm.js';
 
 const H = REALM.haggler, BO = REALM.boar;
@@ -124,7 +125,7 @@ AI.haggler = (E, e, c) => {
   // admiring: it stands and turns the ingot over for 6 s, then gives what burns its hands
   if (ai.barter > 0) {
     c.face(c.dx, c.dz); e.look = { x: e.pos.x, y: e.pos.y + 0.6, z: e.pos.z - 0.6 };
-    if (--ai.barter === 0) { const st = barterStack(barterRoll()); if (st) E.dropItem(st.id, st.n, e.pos.x, e.pos.y + 1, e.pos.z, st.dmg !== undefined ? Object.assign({ dmg: st.dmg }, st.extra) : st.extra); g.audio?.play?.('pop'); }
+    if (--ai.barter === 0) { const st = barterStack(barterRoll()); if (st) E.dropItem(st.id, st.n, e.pos.x, e.pos.y + 1, e.pos.z, st.dmg !== undefined ? Object.assign({ dmg: st.dmg }, st.extra) : st.extra); g.audio?.play?.('pop'); const more = B[depthFind(e.pos.y)]; if (more !== undefined) E.dropItem(more, 1, e.pos.x, e.pos.y + 1, e.pos.z); }
     return { mx: 0, mz: 0 };
   }
   // retreat: the cold flame (soul fire, torches, lanterns, campfires), the greyed, and boars that outnumber the band

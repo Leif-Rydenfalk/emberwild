@@ -10,6 +10,7 @@
 // The places themselves are src/deep/plan.js + index.js; this file only reads them.
 import { BY_NAME as B, BLOCKS } from '../blocks.js';
 import { hash3 } from '../noise.js';
+import './depth.js';   // system 'descent': the bell and the words that tell the depth
 import { Rand } from '../structgen/core.js';
 import { storyFor } from '../structgen/story.js';
 import { system } from '../registry.js';

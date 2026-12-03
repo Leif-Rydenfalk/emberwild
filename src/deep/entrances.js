@@ -5,6 +5,7 @@
 // foot somewhere below y -3200.
 // Hosts come from the structure cells (structures.js _cell): wayside (112), landmark (640), ruin (3000).
 import { hash3 } from '../noise.js';
+import { SITE_RULES } from '../siterules.js';
 import { cacheOf, levelFloor } from './plan.js';
 
 const HOSTS = [
@@ -38,7 +39,7 @@ function placeMouth(g, s, dist, type, gx, gz) {
     for (const [ox, oz] of [[-3, -3], [3, -3], [-3, 3], [3, 3], [0, 4], [4, 0], [0, -4], [-4, 0]]) { const h = g.col(x + ox, z + oz).h; lo = Math.min(lo, h); hi = Math.max(hi, h); }
     if (hi - lo > 3) continue;
     const foot = 135 + Math.floor(hash3(gx, 7, gz, (g.seed | 0) + 76005) * 120);
-    return { kind: 'entrance', host: s.kind || type, hostType: type, hx: s.x, hz: s.z, x, z, a: ENTRANCE_A, yTop: c.h, yBot: levelFloor(foot), ph: 0, doors: true, wall: 'stone_bricks', mouth: true, id: (gx * 48611 + gz * 96769 + type.length) | 0 };
+    return { kind: 'entrance', host: s.kind || type, hostType: type, hx: s.x, hz: s.z, x, z, a: ENTRANCE_A, yTop: c.h, yBot: levelFloor(foot), ph: 0, doors: true, wall: 'stone_bricks', mouth: true, church: SITE_RULES.v >= 4, id: (gx * 48611 + gz * 96769 + type.length) | 0 };
   }
   return null;
 }
@@ -49,7 +50,8 @@ export function entrancesNear(g, x0, z0, x1, z1) {
     const pad = type === 'landmark' ? 200 : type === 'ruin' ? 120 : 40;
     for (let gx = Math.floor((x0 - pad) / S); gx <= Math.floor((x1 + pad) / S); gx++) for (let gz = Math.floor((z0 - pad) / S); gz <= Math.floor((z1 + pad) / S); gz++) {
       const e = hostEntrance(g, type, gx, gz, kinds);
-      if (e && e.x + e.a + 3 >= x0 && e.x - e.a - 3 <= x1 && e.z + e.a + 3 >= z0 && e.z - e.a - 3 <= z1) out.push(e);
+      const m = e && (e.church ? 7 : e.a + 3);
+      if (e && e.x + m >= x0 && e.x - m <= x1 && e.z + m >= z0 && e.z - m <= z1) out.push(e);
     }
   }
   return out;

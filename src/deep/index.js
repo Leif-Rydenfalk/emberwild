@@ -15,6 +15,8 @@ import { BY_NAME as B } from '../blocks.js';
 import '../content/deep.js';
 import { SEAL_TOP, SEAL_SOLID, SEAL_BOT, SEAL_CY, LEVEL0_Y, LH, levelFloor, levelOfY, mod, CELL, cellAt, stairAt, THEME, featuresNear, abyssCentre, abyssHalf, bridgeAt, BRIDGE_EVERY, doorDir, isDeepY } from './plan.js';
 import { entrancesNear } from './entrances.js';
+import { BANDS, bandOf } from './depth.js';
+import { SITE_RULES } from '../siterules.js';
 
 export * from './plan.js';
 export { entrancesNear, entrancesAround } from './entrances.js';
@@ -32,7 +34,7 @@ function ids() {
     hunger: b('hunger_stone'), altar: b('hunger_altar'), obsidian: b('obsidian'), lava: B.lava, water: B.water, magma: b('magma_rock'), anvil: b('anvil'), barrel: b('barrel'),
     shelf: b('bookshelf'), books: B.book_stack ?? b('bookshelf'), bars: b('iron_bars'), web: B.silk_web ?? B.cobweb ?? 0, chest: b('chest'), table: b('crafting_table'),
     wood: b('dead_wood'), wool: [b('purple_wool'), b('red_wool'), b('black_wool'), b('magenta_wool')], carpet: b('red_carpet'), merlon: b('spiked_merlon'), finial: b('crowned_finial'),
-    tracery: b('gothic_tracery'), maze: b('maze_stone'), hold: b('hold_bricks'),
+    tracery: b('gothic_tracery'), glass: b('purple_stained_glass'), lamp: b('lantern'), maze: b('maze_stone'), hold: b('hold_bricks'),
     stairs: [B.flagstone_stairs_0, B.flagstone_stairs_1, B.flagstone_stairs_2, B.flagstone_stairs_3].map(v => v ?? b('stone_bricks')),
     ore: { coal: B.deep_coal_ore, iron: B.deep_iron_ore, gold: B.deep_gold_ore, azurite: B.deep_azurite_ore, sky: B.deep_skycrystal_ore, heart: B.heartstone_ore },
   };
@@ -46,10 +48,12 @@ export const SECTION_STATS = { n: 0, ms: 0 };
 // =====================================================================================================
 export function deepSection(g, cx, cy, cz) {
   const t0 = typeof performance !== 'undefined' ? performance.now() : 0;
-  const K = ids(), seed = g.seed | 0, ox = cx * 16, oy = cy * 16, oz = cz * 16;
+  let K = ids(); const seed = g.seed | 0, ox = cx * 16, oy = cy * 16, oz = cz * 16;
   const d = new Uint16Array(4096);
   // rock: deep rock with bands of basalt and primeval stone every few dozen levels
   const k0 = cy <= SEAL_CY - 1 ? levelOfY(oy) : -1;
+  // worlds since siteRules 4: the lamps of the Deep tell the depth (warm, cold, red)
+  if (SITE_RULES.v >= 4 && k0 >= 0) K = { ...K, cursed: B[BANDS[bandOf(oy + 8)].lamp] ?? K.cursed };
   const rock = k0 < 0 ? K.rock : [K.rock, K.rock, K.basalt, K.rock, K.primeval][Math.floor(k0 / 24) % 5];
   d.fill(rock);
   if (cy === SEAL_CY) sealRows(d, K, ox, oy, oz, seed);
@@ -72,7 +76,7 @@ export function deepPass(g, d, base, ox, oy, oz) {
   const es = entrancesNear(g, ox, oz, ox + 15, oz + 15);
   if (!es.length) return;
   const K = ids();
-  for (const e of es) if (e.yBot <= oy + 15 && e.yTop + 6 >= oy) shaftPass(d, K, e, ox, oy, oz, base);
+  for (const e of es) if (e.yBot <= oy + 15 && e.yTop + (e.church ? 10 : 6) >= oy) shaftPass(d, K, e, ox, oy, oz, base);
 }
 
 // ---------------- the bedrock floor of the world ----------------
@@ -246,8 +250,13 @@ function shaftPass(d, K, s, ox, oy, oz, base = 0) {
   for (let lz = z0; lz <= z1; lz++) for (let lx = x0; lx <= x1; lx++) {
     const dx = ox + lx - s.x, dz = oz + lz - s.z, ch = Math.max(Math.abs(dx), Math.abs(dz));
     for (let ly = 0; ly < 16; ly++) {
-      const y = oy + ly; if (y < bot || y > top + 5) continue;
+      const y = oy + ly; if (y < bot || y > top + (s.church ? 10 : 5)) continue;
       const i = base + IDX(lx, ly, lz);
+      if (s.church) {
+        const inside = Math.abs(dx) <= CHURCH_X && Math.abs(dz) <= CHURCH_Z;
+        if (y > top) { if (inside || (dx === 0 && Math.abs(dz) === CHURCH_Z + 1 && y <= top + 3)) churchVoxel(d, i, K, s, dx, dz, ch, y - top); continue; }
+        if (inside && ch > R && y >= top - 3) { d[i] = K.stone_bricks; continue; }   // the floor and its footing
+      }
       if (y > top) { if (s.mouth || s.parapet) mouthVoxel(d, i, K, s, dx, dz, ch, y - top); continue; }
       if (ch <= a) {
         if (y === bot) { d[i] = wall || K.tiles; continue; }
@@ -286,6 +295,25 @@ function mouthVoxel(d, i, K, s, dx, dz, ch, up) {
     return;
   }
   if (up <= 4) d[i] = 0;
+}
+
+// the church over a stair (worlds since siteRules 4): 11 x 13, a door at each end, tall windows, a gabled roof, pews,
+// and in the middle of the floor the stair behind its low rail
+export const CHURCH_X = 5, CHURCH_Z = 6;
+function churchVoxel(d, i, K, s, dx, dz, ch, up) {
+  const ax = Math.abs(dx), az = Math.abs(dz), roof = 5 + CHURCH_X - ax;
+  if (az > CHURCH_Z) { d[i] = 0; return; }                                   // the step outside each door
+  if (up > roof) { d[i] = 0; return; }
+  if (up === roof) { d[i] = K.bricks; return; }
+  if (ax === CHURCH_X || az === CHURCH_Z) {
+    if (az === CHURCH_Z && dx === 0 && up <= 3) { d[i] = 0; return; }        // the doors
+    if (ax === CHURCH_X && (az === 2 || az === 4) && up >= 2 && up <= 3) { d[i] = K.glass; return; }
+    d[i] = ((dx * 31 + dz * 17 + up * 7) & 7) < 2 ? K.mossy : K.stone_bricks;
+    return;
+  }
+  if (ch <= s.a + 1) { d[i] = 0; mouthVoxel(d, i, K, s, dx, dz, ch, up); return; }
+  if (up === 1 && az === 5 && ax >= 2 && ax <= 3) { d[i] = ax === 3 ? K.stone_bricks : K.wood; return; }   // pews
+  d[i] = up === 2 && ax === 3 && az === 5 ? K.lamp : 0;
 }
 
 // ---------------- cathedral caverns ----------------
