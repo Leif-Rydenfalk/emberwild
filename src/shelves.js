@@ -10,14 +10,14 @@ import { bookMeta, leafCount } from './stacking.js';
 import { hash3 } from './noise.js';
 
 export const SHELF_SLOTS = 6;
-export const isShelf = (id) => /^(chiseled_)?bookshelf(_\d)?$/.test(BLOCKS[id]?.name || '');
+export const isShelf = (id) => /^((chiseled|golden|iron_bound)_)?bookshelf(_\d)?$/.test(BLOCKS[id]?.name || '');
 const key = (g, x, y, z) => g.beKey(x, y, z);
 // the books of the shelf at (x, y, z), generating them once for a shelf the world made
 export function shelfBooks(game, x, y, z) {
   const be = game.blockEntity(x, y, z, 'bookshelf'); be.items ||= [];
   if (!be.filled) {
     be.filled = true;
-    if (!be.items.length && BLOCKS[game.world.get(x, y, z)]?.name === 'bookshelf') {   // a generated plain shelf: random books
+    if (!be.items.length && BLOCKS[game.world.get(x, y, z)]?.name === 'bookshelf') {   // a generated plain shelf: random books (only wooden ones are generated)
       const seed = (game.seed | 0) ^ 0x5be1f, r = (k) => hash3(x * 7 + k, y, z * 13 - k, seed);
       const deep = y < 40 ? 1 : 0, n = 2 + Math.floor(r(0) * 5);
       for (let k = 0; k < n; k++) { const b = lootBook(r(k + 1), deep + (r(k + 9) < 0.15 ? 1 : 0), (seed + k * 7919 + x * 31 + z) | 0); be.items.push(b ? { ...b, n: 1 } : { id: B.book, n: 1 }); }
@@ -35,12 +35,15 @@ export function placedShelf(game, x, y, z, stack = null) {
 }
 // the plain shelf shows its books: 3 or more the full shelf, 1-2 the partly filled look, none the bare boards
 // (content/enchanting.js bookshelf_0 / bookshelf_1); chiseled shelves keep their own per-book looks
-export const isPlainShelf = (id) => /^bookshelf(_[01])?$/.test(BLOCKS[id]?.name || '');
-export function shelfLookId(n) { return n <= 0 ? B.bookshelf_0 ?? B.bookshelf : n < 3 ? B.bookshelf_1 ?? B.bookshelf : B.bookshelf; }
+// (golden and iron-bound ones too: content/gilded_shelves.js)
+const PLAIN = /^((?:golden_|iron_bound_)?bookshelf)(_[01])?$/;
+export const isPlainShelf = (id) => PLAIN.test(BLOCKS[id]?.name || '');
+export const shelfBase = (id) => B[PLAIN.exec(BLOCKS[id]?.name || '')?.[1] ?? 'bookshelf'];
+export function shelfLookId(n, base = B.bookshelf) { const name = BLOCKS[base]?.name || 'bookshelf'; return n <= 0 ? B[name + '_0'] ?? base : n < 3 ? B[name + '_1'] ?? base : base; }
 export function shelfLook(game, x, y, z) {
   const cur = game.world?.get?.(x, y, z); if (!isPlainShelf(cur)) return cur;
   const be = game.blockEntities?.get?.(game.beKey(x, y, z)); if (!be?.filled) return cur;
-  const want = shelfLookId(leafCount({ items: be.items || [] }));
+  const want = shelfLookId(leafCount({ items: be.items || [] }), shelfBase(cur));
   if (want !== cur && want !== undefined && game.world.set) game.world.set(x, y, z, want);
   return want;
 }
@@ -61,8 +64,9 @@ export function bookValue(st) {
 // an empty shelf nothing; a generated shelf nobody opened yet counts as a classic full one
 export function shelfValue(game, x, y, z) {
   const be = game.blockEntities?.get(key(game, x, y, z));
+  const own = BLOCKS[game.world?.get?.(x, y, z)]?.shelfPower || 1;   // a golden shelf lends its books more
   if (!be?.filled) return 1;
-  return Math.min(1.5, (be.items || []).reduce((t, s) => t + bookValue(s), 0) / 3);
+  return Math.min(1.5, own * (be.items || []).reduce((t, s) => t + bookValue(s), 0) / 3);
 }
 // the table's power: the classic ring (two out, one gap, two high), each shelf by its books; 15 = classic level 30.
 // Returns { power (0..15, what the offers use), luck (0..1: good books beyond the classic count), shelves }

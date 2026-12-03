@@ -50,3 +50,18 @@ test('the enchanting table: a full ring of ordinary shelves is classic 15; empty
   const half = game(); for (const [dx, dy, dz] of ring.slice(0, 6)) { half.world.set(dx, 64 + dy, dz, B.bookshelf); const be = half.blockEntity(dx, 64 + dy, dz); be.items = [{ id: B.book, n: 1 }]; be.filled = true; }
   assert.equal(S.enchantPower(half, 0, 64, 0).power, 2, 'six shelves with one book each: a weak table');
 });
+
+test('golden and iron-bound bookshelves: the same shelf, their own looks, golden lends the table more', async () => {
+  await import('../src/content/index.js'); const R = await import('../src/recipes.js'); R.finalizeRecipes?.();
+  const { BY_NAME: N, BLOCKS } = await import('../src/blocks.js');
+  const S = await import('../src/shelves.js');
+  for (const k of ['golden_bookshelf', 'iron_bound_bookshelf']) {
+    const id = N[k]; assert.ok(id !== undefined && S.isShelf(id) && S.isPlainShelf(N[k + '_0']));
+    assert.equal(S.shelfBase(N[k + '_1']), id); assert.equal(S.shelfLookId(0, id), N[k + '_0']); assert.equal(S.shelfLookId(1, id), N[k + '_1']); assert.equal(S.shelfLookId(3, id), id);
+    assert.equal(BLOCKS[N[k + '_0']].drop, id); assert.equal(BLOCKS[id].onUse, BLOCKS[N.bookshelf].onUse);
+    assert.ok(R.RECIPES.some(r => r.out === id), k + ' can be crafted');
+  }
+  assert.equal(S.shelfBase(N.bookshelf), N.bookshelf);
+  const val = (name) => S.shelfValue({ beKey: () => 'k', world: { get: () => N[name] }, blockEntities: new Map([['k', { filled: true, items: [{ id: N.book, n: 3 }] }]]) }, 0, 0, 0);
+  assert.ok(val('golden_bookshelf') > val('bookshelf')); assert.equal(val('iron_bound_bookshelf'), val('bookshelf'));
+});

@@ -320,7 +320,7 @@ function addStorageBlocks() {
 let lateDone = 0;
 export function finalizeRecipes(force = false) {
   // packages that recipes.js itself imports register their recipes here, once (HOOKS.recipes)
-  while (lateDone < HOOKS.recipes.length) { try { HOOKS.recipes[lateDone]({ shaped, shapeless }); } catch (e) { console.error(e); } lateDone++; }
+  while (lateDone < HOOKS.recipes.length) { try { HOOKS.recipes[lateDone]({ shaped, shapeless, recipes: RECIPES }); } catch (e) { console.error(e); } lateDone++; }
   if (!force && finN >= 0 && now() - finT < 1000) return false;
   finT = now();
   const n = Object.keys(B).length; if (n === finN && RECIPES.length === finR) return false;

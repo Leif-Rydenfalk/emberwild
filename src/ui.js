@@ -29,7 +29,7 @@ import { menuNav } from './menukit.js';   // keyboard / gamepad between a menu's
 import { spineSpec, spineIcon, openShelf } from './shelfui.js';
 import { startSway, liquidColor } from './invsway.js';
 import { backupRows, restoreAt, restoreWhenReady } from './backups.js';
-import { enchantPower, tableLore, shelfFromBooks } from './shelves.js';
+import { enchantPower, tableLore, shelfFromBooks, isPlainShelf } from './shelves.js';
 import { craftEntries, smeltEntries, potEntries, bookList, haveOf, CATS, newlyUnlocked, entryKey } from './recipebook.js';
 import { UI_SCREENS } from './registry.js';
 import { ING_SLOTS as POT_ING_SLOTS } from './kitchen/pot.js';
@@ -1536,7 +1536,7 @@ export class UI {
       // papers that go into a book live on inside it (Leif: "a book made from lore notes contains them")
       const kept = famOf(res.id) === 'books' ? taken.filter(g => g && famOf(g.id) === 'papers' && (ITEMS[g.id].name !== 'paper' || Object.keys(g).some(k => k !== 'id' && k !== 'n'))) : [];
       // a bookshelf keeps the books it was made of when any is more than a plain book (shelves.js placedShelf)
-      const bookUnits = res.id === BY_NAME.bookshelf ? taken.filter(g => g && famOf(g.id) === 'books') : [];
+      const bookUnits = isPlainShelf(res.id) ? taken.filter(g => g && famOf(g.id) === 'books') : [];
       const books = bookUnits.some(b => Object.keys(b).some(k => k !== 'id' && k !== 'n')) ? shelfFromBooks(bookUnits) : null;
       this.lostOk = (this.lostOk || 0) + used; this.ledger.used += used; this.ledger.made += res.n;
       this.game.events?.emit('craft', res.id, res.n);

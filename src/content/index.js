@@ -30,3 +30,4 @@ import './forge.js';      // Great furnaces: forge bricks (block 34200), src/mag
 import './works.js';      // Powered builds and machinery: millstone, bellows, potion / relic / crystal shelves, the Book of Works (blocks 34210-34219, items 34220-34229), src/works
 import './furniture.js';  // cozy furniture: chairs, stool, table (blocks 34300-34305), src/structgen/interior.js, src/villagers/rest.js
 import './horror.js';     // the rift trap of deadly evil castles: dread sigil, spent sigil (blocks 37400-37401), src/systems/dreadtrap.js
+import './gilded_shelves.js';   // golden and iron-bound bookshelves (blocks 37500-37505)

@@ -136,7 +136,7 @@ if (BN.bookshelf !== undefined) {
   const d = BL[BN.bookshelf];
   d.drop = BN.bookshelf; delete d.dropN; d.display = 'Bookshelf';
   // placing: the shelf item in hand carries its books (stack.books: crafted from them, or taken down with them)
-  d.onPlace = ({ x, y, z, game }) => { const p = game.player, st = p?.inv?.[p.sel]; placedShelf(game, x, y, z, st && st.id === BN.bookshelf ? st : null); };
+  d.onPlace = ({ x, y, z, game }) => { const p = game.player, st = p?.inv?.[p.sel]; placedShelf(game, x, y, z, st && isPlainShelf(st.id) ? st : null); };
   d.onBreak = ({ x, y, z, game }) => { try { shelfBooks(game, x, y, z); } catch { /* no block entities here */ } return true; };
   // Leif: right-click opens a shelf only with an empty hand or while sneaking; with anything else in hand the click
   // places normally (a bookshelf against a bookshelf builds a wall). sneakUse: main.js lets a sneaking click reach onUse.
