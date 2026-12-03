@@ -35,4 +35,6 @@ out. Check what already exists first (several are partly built).
 - 9 built (3df33c9, src/deep/depth.js; new worlds only, siteRules 4).
 - 10 built (src/systems/rarenights.js): red, green and silver nights, each with its creature (src/mobs/nightfolk.js:
   redmaw, mourner, moonstag).
+- Also: the Corpse Candle (src/mobs/candle.js): on some quiet nights a pale flame waits, leads you along a safe way
+  and leaves a gift where it stops.
 - Also: the Long Walk (src/mobs/procession.js), harmless shades crossing the land on some quiet nights.
