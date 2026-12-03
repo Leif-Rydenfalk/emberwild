@@ -19,3 +19,8 @@ Later, on the 10 proposed ideas (docs/IDEAS-PROPOSED-2026-12-03.md):
 "yes i likethe idea of special piles or chests like bundles but palcable like woodpiles capable of storing much wood.
 implement all of htis. in addition to the lod and optimization and performance. i like all of your ideas we also need
 optimization and the lod so that the game isplyable and rendering is not glitchy. so many glitches. ahve you ifixed them all?"
+
+Then:
+"do all of them and teh mdoular procedural building and accessories and rooms with purpsoe system .each room in the
+generation systm has purpose. every thing like a farm too. adn everytihn gonnects together all of th ethigns someone need
+sto live there"
