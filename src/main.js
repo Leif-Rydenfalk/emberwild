@@ -38,6 +38,7 @@ import './mobs/animals.js';   // WP3 animals and fish
 import './mobs/companions.js'; // pets and followers: donkey, mule, the sworn, collars (src/pets, src/army)
 import './mobs/individual.js'; // every mob an individual: stats around classic, traits, defects, scars, abilities (e.ind)
 import './mobs/ghost.js';     // ghosts: ruins, castles, tombs at night; skull face, fading, their own voices (README "Horror monsters")
+import './mobs/nightfolk.js';   // the creatures of the rare nights: redmaw, mourner, moonstag (before mob art)
 import './mobs/horror.js';     // the voidling family (Voidling, Gaunt, Watcher), the Nightfiend, rotten flesh, nausea (README "Horror monsters")
 import './systems/dreadtrap.js'; // the rift trap of deadly evil castles and their dread sounds (README "Horror monsters" 6)
 import './systems/shelfguard.js';   // haunted shelves defend their books (R349)

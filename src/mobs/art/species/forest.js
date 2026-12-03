@@ -309,6 +309,10 @@ S.hollowstag = {
   anim: stagAnim,
 };
 
+// ---------------------------------------------------------------- the rare nights' own (src/mobs/nightfolk.js)
+S.redmaw = { ...S.gloomwolf, id: 'redmaw', variants: 1, look: () => ({ ...WOLF[0], n: 'red', c: '#5a1512', back: '#380a08', belly: '#74231a', eye: '#ff5a30', eyeHi: '#ffd0a0' }) };
+S.moonstag = { ...S.hollowstag, id: 'moonstag', variants: 1, look: () => ({ ...STAG[0], n: 'moon', c: '#c4cce0', back: '#aab2cc', belly: '#e4e8f4', bone: '#f4f4ff', flesh: '#8a90b0', eye: '#ffffff', hollow: '#38405a', moss: '#8aa0c0', mossHi: '#c0d4f0', antler: '#d0d8f0', tine: '#f0f4ff', hang: '#ffffff' }) };
+
 // ---------------------------------------------------------------- animation
 const ease = (dt, rate) => 1 - Math.exp(-dt * rate);
 const HQ = new THREE.Quaternion(), HQ2 = new THREE.Quaternion(), HE = new THREE.Euler();

@@ -150,4 +150,7 @@ def('ghost', {
   },
 });
 
+// the green night's mourner (src/mobs/nightfolk.js): the ghost's shroud gone green
+S.mourner = { ...S.ghost, id: 'mourner', variants: 1, look: () => ({ shroud: '#5aa882', bone: '#d0e4d4', eye: '#b0ffd8' }) };
+
 export default S;
