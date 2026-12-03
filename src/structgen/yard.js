@@ -17,6 +17,8 @@
 //  - trees and plants are cleared over footprints and paths (and the flora keeps a disc round the yard clear:
 //    structures.js clearDiscs).
 // Everything is a pure function of the terrain view and the seed, so any cut of the world builds the same blocks.
+import { SITE_RULES } from '../siterules.js';
+import { storeIdFor } from '../storepile.js';
 import { BY_NAME as B, BLOCKS } from '../blocks.js';
 import { DIRS, H } from './core.js';
 import { placeHouse } from './houses.js';
@@ -321,6 +323,11 @@ defineModule('woodpile', {
     plan.op(m.x0, y + 1, m.z0, m.x1, y + 3, m.z1, c => {
       for (let k = 0; k < m.props.len; k++) {
         const x = alongX ? m.x0 + 1 + k : m.x0 + 1, z = alongX ? m.z0 + 1 : m.z0 + 1 + k;
+        if (SITE_RULES.v >= 3 && !o.burned) {   // real piles (src/storepile.js): they hold wood, and the folk burn and restack it
+          const lvl = o.living ? (m.props.high > 1 && k < m.props.len - 1 ? 5 : 3) : 1;
+          c.set(x, y + 1, z, storeIdFor('woodpile', lvl, alongX ? 1 : 0));   // log ends out to the front of the row
+          continue;
+        }
         c.set(x, y + 1, z, log);
         if (m.props.high > 1 && k < m.props.len - 1 && !o.burned) c.set(x, y + 2, z, log);
       }

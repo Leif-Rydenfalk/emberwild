@@ -62,3 +62,14 @@ test('on the real land of a world (seed 42): the same rules for its homesteads',
   for (const s of found) mods += check(T, s.id, { site: s, t: 'seed42@' + s.x + ',' + s.z, living: s.living }).mods.length;
   assert.ok(mods >= found.length * 2, 'modules on real land: ' + mods);
 });
+
+test('siteRules 3: village woodpiles are real store piles, and the same yard rules hold', async () => {
+  const { storeOf } = await import('../src/storepile.js');
+  let piles = 0;
+  for (let i = 0; i < 6; i++) {
+    check(TERRAINS[i % 4], 9100 + i, { t: i % 4, rules: 3 });
+    const { sink } = build(TERRAINS[i % 4], 9100 + i, { rules: 3 });
+    for (const id of sink.m.values()) if (storeOf(id)?.kind === 'woodpile') piles++;
+  }
+  assert.ok(piles >= 6, 'woodpile blocks: ' + piles);
+});
