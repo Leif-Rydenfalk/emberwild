@@ -1,0 +1,29 @@
+<!doctype html><html><body style="margin:0;background:#101420"><canvas id="c" width="900" height="520"></canvas>
+<!-- Near-camera plant models (src/plantmodels.js) with their real shader, no world: ?n=sugar-cane stack heights.
+     tools/preview/shot.sh plants.html out.png 900x520 -->
+<script type="module">
+import * as THREE from '../../vendor/three.module.js';
+import '../../src/content/index.js';
+import { BY_NAME as B, BLOCKS } from '../../src/blocks.js';
+import { buildAtlas, COLS } from '../../src/textures.js';
+import { PlantModels } from '../../src/plantmodels.js';
+const q = new URLSearchParams(location.search), name = q.get('block') || 'reeds';
+const atlas = buildAtlas();
+const renderer = new THREE.WebGLRenderer({ canvas: c, preserveDrawingBuffer: true });
+const scene = new THREE.Scene(); scene.background = new THREE.Color(0x101420);
+const camera = new THREE.PerspectiveCamera(42, 900 / 520, 0.1, 60); camera.position.set(0.5, 2.3, 7); camera.lookAt(0.5, 1.5, 0);
+const one = new THREE.DataTexture(new Uint8Array([128, 128, 128, 255]), 1, 1); one.needsUpdate = true;
+const info = new THREE.DataTexture(new Uint8Array(1024 * 256 * 4), 1024, 256); info.needsUpdate = true;
+const V = (x, y, z) => ({ value: new THREE.Vector3(x, y, z) });
+const u = { tintMap: { value: one }, tileInfo: { value: info }, time: { value: 1 }, windStr: { value: 0.2 }, modelR: { value: 40 }, windDir: { value: new THREE.Vector2(1, 0) },
+  push: { value: Array.from({ length: 8 }, () => new THREE.Vector4()) }, pushN: { value: 0 }, skyLight: V(0.9, 0.9, 1.0), ambient: V(0.35, 0.35, 0.4), keyDir: V(0.4, 0.8, 0.45), keyRad: V(1.2, 1.1, 0.95), torchLight: V(1, 0.7, 0.4),
+  fogNear: { value: 40 }, fogFar: { value: 60 }, fogColor: { value: new THREE.Color(0x101420) }, exposure: { value: 0.8 }, toneInline: { value: 1 }, cols: { value: COLS } };
+const P = new PlantModels({ atlasCanvas: atlas, scene, camera }, u);
+const id = B[name], tile = BLOCKS[id].tiles.side, pal = P.palette(tile, 6);
+const heights = (q.get('n') || '1,2,3').split(',').map(Number);
+heights.forEach((n, i) => { const k = i * 4; P.a0.set([(i - 1) * 2, 0, 0, n], k); P.a1.set([6, 0, 11.5 + i * 17, 240], k); P.a2.set([pal[0], pal[1], pal[2], tile], k); });
+for (const k of ['i0', 'i1', 'i2']) P.geo.getAttribute(k).needsUpdate = true;
+P.geo.instanceCount = heights.length; P.mesh.visible = true;
+const floor = new THREE.Mesh(new THREE.PlaneGeometry(10, 3), new THREE.MeshBasicMaterial({ color: 0x4a4230 })); floor.rotation.x = -Math.PI / 2; floor.position.y = -0.002; scene.add(floor);
+renderer.render(scene, camera); document.title = 'done';
+</script></body></html>

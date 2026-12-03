@@ -261,31 +261,39 @@ Part part(int i, float fam, float v, float seed, float n, vec3 A, vec3 B, vec3 C
     P.col = A * (0.75 + 0.3 * R.x) * (k == 1 ? 1.12 : 0.92);
     if (dry > 0.5 && R.y > 0.5) P.col = mix(P.col, C, 0.6);
     if (frost > 0.5 && k == 1) P.col = mix(P.col, vec3(0.8, 0.85, 0.9), 0.5);
-  } else if (fam == 6.0 && v == 0.0) {   // sugar cane (Leif 2026-11-29 214312: "a lot more detail ... like actual grass at the base, like our onions and carrots"):
-    // a clump of 3-4 round jointed stalks (node rings every third of a block), two long blade leaves from the upper nodes
-    // of each stalk on alternate sides plus a spindle of young leaves at the top, and a tuft of grass blades round the foot
+  } else if (fam == 6.0 && v == 0.0) {   // sugar cane (Leif 2026-11-29 214312: "a lot more detail ... like actual grass at the base"; R298:
+    // "more natural at the top and bottom"): a clump of 3-4 jointed stalks of clearly different heights (node rings every third
+    // of a block), a blade leaf off a middle node and a long leaf arching out of the top of each, a thinner pale young shoot on
+    // every stalk, feathery seed plumes over the two tall ones; at the foot dry papery sheaths hugging the clump and grass
     float nst = 3.0 + step(0.4, S.x);
-    int s = i < 4 ? i : i < 16 ? (i - 4) / 3 : -1;
-    if (s >= 0) {
-      if (float(s) >= nst) return P;
-      vec4 R = hash42(vec2(seed, float(s) + 131.0));
-      vec2 at = s == 0 ? (R.xy - 0.5) * 0.1 : vec2(cos(R.x * 6.283 + float(s) * 1.9), sin(R.x * 6.283 + float(s) * 1.9)) * (0.13 + 0.1 * R.y);
-      float Ht = n - 0.05 - 0.35 * R.z * (s > 0 ? 1.0 : 0.3);
+    int st = i < 4 ? i : i < 12 ? (i - 4) / 2 : i < 16 ? i - 12 : i < 18 ? i - 16 : 0;   // the stalk this part belongs to
+    vec4 R = hash42(vec2(seed, float(st) + 131.0));
+    vec2 at = st == 0 ? (R.xy - 0.5) * 0.1 : vec2(cos(R.x * 6.283 + float(st) * 1.9), sin(R.x * 6.283 + float(st) * 1.9)) * (0.13 + 0.1 * R.y);
+    float Ht = n - 0.3 - (st == 0 ? 0.08 * R.z : st == 1 ? 0.2 + 0.2 * R.z : 0.36 + 0.28 * R.z);
+    if (i < 18) {
+      if (float(st) >= nst) return P;
       P.ok = true; P.H = n; P.lean = (R.zw - 0.5) * 0.08 * n;
-      if (i < 4) { P.yaw = R.w * 6.283; P.c = vec3(at.x, Ht * 0.5, at.y); P.h = vec3(s == 0 ? 1.3 * T : 1.1 * T, Ht * 0.5, s == 0 ? 1.3 * T : 1.1 * T); P.col = B * (0.88 + 0.18 * R.x); P.pat = 4.0; P.round = 1.0; }
-      else {
-        int q = i - 4 - s * 3; vec4 Q = hash42(vec2(seed, float(i) + 141.0));
+      if (i < 4) { P.yaw = R.w * 6.283; P.c = vec3(at.x, Ht * 0.5, at.y); P.h = vec3(st == 0 ? 1.3 * T : 1.1 * T, Ht * 0.5, st == 0 ? 1.3 * T : 1.1 * T); P.col = B * (0.88 + 0.18 * R.x); P.pat = 4.0; P.round = 1.0; }
+      else if (i < 12) {
+        int q = (i - 4) - st * 2; vec4 Q = hash42(vec2(seed, float(i) + 141.0));
         float ly, len, a;
-        if (q < 2) { ly = Ht * (0.42 + 0.26 * float(q) + 0.12 * Q.x); len = (0.42 + 0.34 * Q.y) * min(1.0, 0.55 + 0.25 * n); a = 0.7 + 0.5 * Q.z; P.yaw = R.w * 6.283 + float(q) * 3.1416 + (Q.w - 0.5) * 0.9; P.col = A * (0.8 + 0.25 * Q.x); P.rank = float(q); }
-        else { ly = Ht - 0.04; len = 0.22 + 0.2 * Q.y; a = 0.1 + 0.25 * Q.z; P.yaw = Q.w * 6.283; P.col = A * 1.12; P.rank = 1.0; }
+        if (q == 0) { ly = Ht * (0.45 + 0.25 * Q.x); len = (0.42 + 0.34 * Q.y) * min(1.0, 0.55 + 0.25 * n); a = 0.7 + 0.5 * Q.z; P.yaw = R.w * 6.283 + (Q.w - 0.5) * 0.9; P.col = A * (0.8 + 0.25 * Q.x); }
+        else { ly = Ht - 0.06; len = 0.36 + 0.26 * Q.y; a = 0.5 + 0.55 * Q.z; P.yaw = R.w * 6.283 + 3.1416 + (Q.w - 0.5) * 1.2; P.col = A * 1.18; }
         P.pitch = a; P.c = vec3(at.x, ly, at.y) + upOf(P.yaw, a) * len * 0.5; P.h = vec3(1.0 * T, len * 0.5, 0.2 * T); P.pat = 5.0;
+      } else if (i < 16) {                     // the young shoot out of the top: thin and pale, narrowing the end
+        float L = 0.2 + 0.12 * R.x;
+        P.yaw = R.w * 6.283; P.c = vec3(at.x, Ht + L * 0.5, at.y); P.h = vec3(0.55 * T, L * 0.5, 0.55 * T); P.col = mix(A * 1.35, C, 0.15); P.round = 1.0;
+      } else {                                 // a feathery plume over the two tallest stalks of a grown cane
+        if (n < 2.0) { P.ok = false; return P; }
+        P.yaw = R.w * 6.283; P.pitch = 0.18; P.c = vec3(at.x, Ht + 0.31 + 0.12 * R.x, at.y); P.h = vec3(1.5 * T, 0.17, 1.5 * T); P.col = mix(C, vec3(0.72, 0.68, 0.56), 0.55); P.pat = 0.5;
       }
-    } else {                                   // grass-like blades round the foot of the clump, a few dry ones
-      int b = i - 16; vec4 Q = hash42(vec2(seed, float(b) + 151.0));
-      float yw = float(b) * 0.785 + Q.x * 0.6, a = 0.3 + 0.65 * Q.y, len = 0.24 + 0.3 * Q.z;
-      P.ok = true; P.H = 0.5; P.yaw = yw; P.pitch = a;
-      P.c = vec3(sin(yw), 0.0, cos(yw)) * 0.07 + upOf(yw, a) * len * 0.5; P.h = vec3(0.9 * T, len * 0.5, 0.2 * T);
-      P.col = Q.w > 0.78 ? C * 0.95 : A * (0.68 + 0.25 * Q.w); P.pat = 5.0; P.rank = b < 4 ? 0.0 : 1.0;
+    } else {                                   // the foot: two dry sheaths, four blades of grass
+      int b = i - 18; vec4 Q = hash42(vec2(seed, float(b) + 151.0));
+      P.ok = true; P.H = 0.5; P.pat = 5.0;
+      float yw = float(b) * (b < 2 ? 3.1416 : 1.5708) + Q.x * 1.2;
+      float a = b < 2 ? 0.12 + 0.2 * Q.y : 0.45 + 0.6 * Q.y, len = b < 2 ? 0.36 + 0.2 * Q.z : 0.28 + 0.24 * Q.z;
+      P.yaw = yw; P.pitch = a; P.c = vec3(sin(yw), 0.0, cos(yw)) * 0.09 + upOf(yw, a) * len * 0.5; P.h = vec3(b < 2 ? 1.2 * T : 0.9 * T, len * 0.5, 0.2 * T);
+      P.col = b < 2 ? C * (0.48 + 0.26 * Q.w) : A * (0.68 + 0.25 * Q.w); P.rank = b < 4 ? 0.0 : 1.0;
     }
   } else if (fam == 6.0) {   // reeds / cane / rush / cattails: segmented stalks through the stack
     int s = i / 6, k = i - s * 6;
@@ -410,6 +418,9 @@ void main(){
   } else if (pat == 3.0) {                                                 // a leafy clump: ragged texels, light and dark leaves
     if (r < 0.14) discard;
     alb *= r > 0.7 ? 1.15 : r < 0.3 ? 0.8 : 1.0;
+  } else if (pat == 0.5) {                                                 // a feathery plume: mostly air, ragged
+    if (r < 0.58) discard;
+    alb *= r > 0.84 ? 1.18 : 0.9;
   } else if (pat == 4.0 && face != 1.0) {                                  // a cane stalk: a node ring every third of a block, the waxy band under it
     float m = mod(ay + 64.0, 5.333);
     alb *= m < 0.9 ? 1.28 : m < 1.9 ? 0.78 : 0.96 + 0.08 * h21(vec2(tx.x, 0.0) + vSeed);
