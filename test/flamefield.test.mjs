@@ -46,4 +46,18 @@ for (const n of ['fire', 'pale_flame']) {
   let top = 16; for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) if (img[(y * 16 + x) * 4 + 3] > 0) top = Math.min(top, y);
   assert.ok(top >= 13, n + ' ember bed only, top row ' + top);
 }
+
+// torches burn too (R354): a placed one in the world list, a held one on its mesh; a glimmer (circuit) torch does not
+const { torchTip, heldFlame, TORCH_STRANDS } = await import('../src/flamefield.js');
+assert.ok(torchTip(BLOCKS[B.torch]) && torchTip(BLOCKS[B.side_torch]) && torchTip(BLOCKS[B.soul_torch])[3] === 2);
+assert.strictEqual(torchTip(BLOCKS[B.glimmer_torch]), null);
+const f3 = new FlameField(game);
+for (const l of listeners) l(2, 64, 2, 0, B.torch);
+assert.strictEqual(f3.tgeo.instanceCount, TORCH_STRANDS); assert.strictEqual(f3.geo.instanceCount, 0);
+assert.strictEqual(f3.nearTorches.length, 1); assert.strictEqual(f3.nearTorches[0].y, 64.5);
+for (const l of listeners) l(2, 64, 2, B.torch, 0);
+assert.strictEqual(f3.torchMesh.visible, false);
+const kids = [], holder = { add: (m) => kids.push(m) };
+assert.ok(heldFlame(holder, BLOCKS[B.torch])); assert.strictEqual(kids.length, 1);
+assert.strictEqual(heldFlame(holder, BLOCKS[B.stone]), null);
 console.log('flamefield OK');

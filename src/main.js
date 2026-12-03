@@ -66,7 +66,7 @@ import './works/index.js';          // powered builds and machinery: one surroun
 import './magic/aura.js';            // home aura: area fields from what is built and grown (enchanting, whispers, spawns, life, the Athanor)
 import { playerArm } from './mobs/art/index.js';         // mob art: painted atlas skins, variants, animation for every mob model (after all mob packages); the player's first-person arm
 import { GFX_ON, installGfx, gfxSeed, parseCam } from './gfx.js';   // graphics-only mode (?gfx): renderer + world, no gameplay
-import { FirstPersonHand, itemKind, fpDepth } from './fphand.js';   // the classic first-person arm and held item (the classic matrix stack)
+import { FirstPersonHand, itemKind, fpDepth, heldFlame } from './fphand.js';   // the classic first-person arm and held item (the classic matrix stack)
 import { applyNames } from './names.js';
 import * as WGNS from './worldgen.js';
 import { LORE } from './story.js';
@@ -1072,7 +1072,7 @@ class Game {
       const fp = (this.fpHand ||= new FirstPersonHand(playerArm(0)));
       let it = null, g = 'empty';
       if (s) { it = this.itemMesh(s.id, s); g = itemKind(ITEMS[s.id], it.geometry.type === 'BoxGeometry'); }
-      fp.setItem(it, g);
+      fp.setItem(it, g, s && ITEMS[s.id], this);
       this.hand.add(fp.root);
       this.equip = 1;
     }
@@ -1081,7 +1081,7 @@ class Game {
       this.offKey = okey;
       if (this.offMesh) this.handRoot.remove(this.offMesh);
       this.offMesh = null;
-      if (oh) { const om = this.itemMesh(oh.id); const isCube = om.geometry.type === 'BoxGeometry'; om.scale.setScalar(isCube ? 0.28 : 0.55); om.position.set(-0.5, -0.38, -0.7); om.rotation.set(0, isCube ? Math.PI / 4 : Math.PI / 2 - 0.3, isCube ? 0 : -Math.PI / 8); this.handRoot.add(om); this.offMesh = om; }
+      if (oh) { const om = this.itemMesh(oh.id); const isCube = om.geometry.type === 'BoxGeometry'; om.scale.setScalar(isCube ? 0.28 : 0.55); om.position.set(-0.5, -0.38, -0.7); om.rotation.set(0, isCube ? Math.PI / 4 : Math.PI / 2 - 0.3, isCube ? 0 : -Math.PI / 8); this.handRoot.add(om); this.offMesh = om; heldFlame(om, ITEMS[oh.id], this); }
     }
     if (this.offMesh) this.offMesh.position.y = -0.38 + (this.settings.bob ? Math.abs(Math.sin(p.walkDist * Math.PI)) * 0.02 : 0);
     if (!this.fpHand || !this.hand.children[0]) return;

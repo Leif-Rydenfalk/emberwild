@@ -8,6 +8,8 @@
 // Drawing: everything stays in the main scene under game.handRoot (drawn last, after the water copy); fpDepth squeezes
 // depth into the nearest 1% of the range: always over the world, yet an item's own faces occlude correctly.
 import * as THREE from '../vendor/three.module.js';
+import { heldFlame } from './flamefield.js';   // a held torch burns (R354)
+export { heldFlame };
 
 const D2R = Math.PI / 180, PI = Math.PI;
 // a matrix stack like GL's: every op right-multiplies (the last op applies to the model first)
@@ -85,7 +87,9 @@ export class FirstPersonHand {
     this.st = new Stack(); this.item = null; this.kind = 'empty';
     this.swingF = 1; this._sw = 0; this.lagYaw = null; this.lagPitch = 0;
   }
-  setItem(mesh, kind) {
+  // def: the held item's def (a torch gets its live flame)
+  setItem(mesh, kind, def, game) {
+    if (mesh && def) heldFlame(mesh, def, game);
     this.holder.clear(); this.item = mesh; this.kind = mesh ? kind : 'empty';
     const m = mesh || this.armMesh;
     if (m) { m.matrixAutoUpdate = false; m.matrix.identity(); m.matrixWorldNeedsUpdate = true; this.holder.add(m); }

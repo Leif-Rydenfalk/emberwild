@@ -79,7 +79,17 @@ export class AmbientFX {
   update(dt) {
     const B = this.game.budget, t0 = performance.now();
     try { (this.flames ||= new FlameField(this.game)).update(dt); } catch (e) { if (!this._flameErr) { this._flameErr = true; console.error('flames', e); } }
+    try { this.torchSmoke(dt); } catch (e) { if (!this._torchErr) { this._torchErr = true; console.error('torch smoke', e); } }
     try { this.update0(dt, B, t0); } finally { this._live = -1; B?.rec('fx.total', performance.now() - t0, true); }
+  }
+  // the near torches give off a thread of smoke and now and then a spark that climbs (R354)
+  torchSmoke(dt) {
+    const g = this.game, L = this.flames?.nearTorches; if (!L?.length || !g.particles || !g.playing || !this.on()) return;
+    for (const v of L) {
+      const r = Math.random();
+      if (r < dt * 1.4) { const c = 0.12 + Math.random() * 0.08; this.add(v.x, v.y + 0.42, v.z, 0, 0.012 + Math.random() * 0.008, 0, new THREE.Color(c, c, c * 1.05), 1.2 + Math.random(), 0.07, -0.02, 2, { spr: SPR.SMOKE, frames: SMOKE_FRAMES, drag: 1.2, grow: true, rot: Math.random() * 6.283 }); }
+      else if (r < dt * 2.6) this.add(v.x, v.y + 0.2, v.z, (Math.random() - 0.5) * 0.02, 0.03 + Math.random() * 0.02, (Math.random() - 0.5) * 0.02, new THREE.Color(v.w > 1.5 ? 0x55c8e8 : 0xff8a30).multiplyScalar(1.9), 0.5 + Math.random() * 0.6, 0.03, -0.01, 3, { spr: SPR.SPARK, drag: 0.8 });
+    }
   }
   update0(dt, BU, t0) {
     const g = this.game, P = g.particles, w = g.world, p = g.player;
