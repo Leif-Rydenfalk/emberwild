@@ -43,20 +43,35 @@ HOOKS.playerHurt.push(shieldHurt);
 
 // ---------------------------------------------------------------- crossbow
 export const crossbowCharge = st => Math.max(1, BAL.CROSSBOW.chargeTicks - BAL.CROSSBOW.quickPer * ench(st, 'quickdraw'));
+// the next arrow of a carried quiver (offhand first), without taking it: the same order the bow shoots in
+function quiverNext(p) {
+  const ui = p.game?.ui; if (!ui?.nextOf) return null;
+  for (const q of [p.offhand?.[0], ...p.inv]) { if (!q || ITEMS[q.id]?.holds !== 'arrows') continue; const nx = ui.nextOf(q); if (nx) return nx.item; }
+  return null;
+}
 function ammo(p) {
+  const q = quiverNext(p);
+  if (q) return { quiver: true, id: q.id, pot: q.id === B.tipped_arrow ? q.dmg | 0 : undefined };
   const ti = B.tipped_arrow !== undefined ? p.inv.findIndex(x => x?.id === B.tipped_arrow) : -1;
   if (ti >= 0) return { i: ti, id: B.tipped_arrow, pot: p.inv[ti].dmg | 0 };
   const gi = B.glimmer_arrow !== undefined ? p.inv.findIndex(x => x?.id === B.glimmer_arrow) : -1;   // spectral role (mobs/realm_folk.js)
   if (gi >= 0) return { i: gi, id: B.glimmer_arrow };
   const ai = p.inv.findIndex(x => x?.id === B.arrow);
   if (ai >= 0) return { i: ai, id: B.arrow };
+  // none loose: out of any other bundle that carries them
+  for (const id of [B.tipped_arrow, B.glimmer_arrow, B.arrow]) if (id !== undefined && p.count?.(id)) return { deep: true, id };
   const ri = B.sky_rocket !== undefined ? p.offhand?.[0]?.id === B.sky_rocket : false;
   if (ri) return { off: true, id: B.sky_rocket };
   return p.mode === 'creative' ? { id: B.arrow, free: true } : null;
 }
 export function loadCrossbow(g, st) {
   const p = g.player, a = ammo(p); if (!a) return false;
-  if (!a.free && p.mode !== 'creative') { if (a.off) { if (--p.offhand[0].n <= 0) p.offhand[0] = null; } else if (--p.inv[a.i].n <= 0) p.inv[a.i] = null; }
+  if (!a.free && p.mode !== 'creative') {
+    if (a.quiver || a.deep) {
+      const one = a.quiver ? p.game.ui.quiverArrow() : p.takeOne(a.id); if (!one) return false;
+      a.id = one.id; a.pot = one.id === B.tipped_arrow ? one.dmg | 0 : undefined;
+    } else if (a.off) { if (--p.offhand[0].n <= 0) p.offhand[0] = null; } else if (--p.inv[a.i].n <= 0) p.inv[a.i] = null;
+  }
   st.loaded = { id: a.id, pot: a.pot };
   g.ui?.refresh?.();   // the latch is the end of the span sound (tickCombat)
   return true;

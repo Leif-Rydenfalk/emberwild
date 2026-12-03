@@ -1496,12 +1496,15 @@ export class UI {
   // armour, offhand or a machine's slots, which must keep reading the thing itself.
   tieInto(stack, arr, from = 0, to = arr.length) {
     if (this.game.settings?.autoBundle === false || !(stack.n > 0) || stack.items || !this.bundleable(stack)) return false;
-    if (arr === this.game.player.inv) from = Math.max(from, 9); else if (!this.screen?.pools?.includes(arr)) return false;
+    const inv = arr === this.game.player.inv;
+    if (inv) from = Math.max(from, 9); else if (!this.screen?.pools?.includes(arr) || this.screen.noTie) return false;
     const fam = famOf(stack.id), cid = containerFor(fam); if (cid === undefined) return false;
     for (let i = from; i < to; i++) {
       const s = arr[i];
       if (!s || s === stack || s.items || !this.bundleable(s) || famOf(s.id) !== fam) continue;
       if (s.id === stack.id && !(fam === 'books' && (ITEMS[s.id].maxStack || 64) <= 1)) continue;   // the same thing just stacks
+      // carried fuel and things with different kiln uses stay loose, so shift-click still sends them to the kiln
+      if (inv && (FUEL[s.id] !== undefined || FUEL[stack.id] !== undefined || (SMELT[s.id] === undefined) !== (SMELT[stack.id] === undefined))) continue;
       const box = { id: cid, n: 1, items: [] };
       if (this.bundlePut(box, { ...s }) !== s.n || !this.bundlePut(box, stack)) continue;   // the partner alone fills it: leave both
       arr[i] = box; if (arr === this.game.player.inv) this.stowed(i, stack.id, box);
@@ -1510,6 +1513,15 @@ export class UI {
     return false;
   }
 
+  // is this the store of a thrower, spout or funnel? They act on the thing in the slot, so nothing is tied there
+  feedsMachine(contents) {
+    const g = this.game;
+    for (const [k, be] of g.blockEntities || []) if (be.items === contents) {
+      const [x, y, z] = k.slice(k.indexOf(':') + 1).split(',').map(Number);
+      return /^(thrower|dropper|funnel)$/.test(BLOCKS[g.world.get(x, y, z)]?.circuit || '');
+    }
+    return false;
+  }
   // how many of this stack the inventory can still take (the way player.give fills it)
   roomFor(st) {
     const max = ITEMS[st.id]?.maxStack || 64, { id, n, ...extra } = st, plain = !Object.keys(extra).length && max > 1;
@@ -1892,6 +1904,7 @@ export class UI {
     const scr = this.show(panel);
     scr.redraw = () => redraws.forEach(f => f());
     scr.pools = stores;   // double-click gathers from the chest too
+    scr.noTie = this.feedsMachine(contents);
     // into the chest: top up matching stacks in both halves first, then the first free slot (left half first)
     const intoChest = (s) => { for (const a of stores) this.moveInto(s, a, 0, a.length, true); for (const a of stores) this.tieInto(s, a); for (const a of stores) if (s.n) this.moveInto(s, a, 0, a.length); return s.n; };
     scr.quickMove = (arr, i, src = arr, si = i) => {

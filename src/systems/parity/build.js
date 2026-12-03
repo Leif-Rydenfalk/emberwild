@@ -10,7 +10,7 @@ import { shaped, shapeless, SMELT, RECIPES } from '../../recipes.js';
 import { FAMILY, COLOR_IDS } from '../../content/imported.js';
 import { COLOR_BEDS } from '../../content/parity.js';
 import { tag } from '../../materials.js';
-import { familyOf, bundleAccepts, isBookStack, isBasket, isCrate, roomIn, sortBasket, CAPACITY, sortBooks, counted as countedBox } from '../../stacking.js';   // a bundle holds one family (Leif 2026-11-27)
+import { familyOf, bundleAccepts, isBookStack, isBasket, isCrate, roomIn, sortBasket, CAPACITY, sortBooks, counted as countedBox, dishJoins, joinDish, splitDish } from '../../stacking.js';   // a bundle holds one family (Leif 2026-11-27)
 import { orientedId, orientable, facingToward, sixWay, baseOf } from '../../orient.js';
 
 // ---------------------------------------------------------------- stairs and slabs
@@ -173,6 +173,12 @@ export function bundlePut(b, st) {
   const per = counted ? 1 : st.items && isBundleDef(ITEMS[st.id]) ? weightOf({ ...st, n: 1 }) : BUNDLE.cap / (ITEMS[st.id]?.maxStack || 64);
   const room = counted ? roomIn(b) : BUNDLE.cap - bundleWeight(b), k = Math.min(st.n, Math.floor(room / per + 1e-9)); if (k <= 0) return 0;
   const { n, ...extra } = st, plain = !st.items;   // similar things bundle together, each keeping its essence
+  if (plain && !books && Array.isArray(st.dishes)) {   // mixed dishes carry one recipe per portion: moved by the dish rules, the top ones first
+    const to = b.items.find(x => !x.items && dishJoins(x, st) && x.n + k <= (ITEMS[st.id]?.maxStack || 64));
+    if (to) joinDish(to, st, k); else if (k < n) b.items.push(splitDish(st, k)); else { b.items.push({ ...st }); st.n = 0; }
+    if (isBasket(b)) sortBasket(b);
+    return k;
+  }
   const same = plain && b.items.find(x => x.id === st.id && !x.items && canMerge(x, st) && x.n + k <= (ITEMS[st.id]?.maxStack || 64));
   if (same) { mixInto(same, st, k); same.n += k; } else if (books) { for (let j = 0; j < k; j++) b.items.push(tailCopy(st, 1)); } else b.items.push(st.items ? { ...extra, id: st.id, n: k } : tailCopy(st, k));
   if (books) b.items = sortBooks(b.items);   // by category, rarity, quality

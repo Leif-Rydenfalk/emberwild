@@ -1144,3 +1144,66 @@ test('pickup keeps each thing\'s own data and puts essence-bearing drops into th
   assert.equal(q.ui.pickup(B.raw_iron, 2, { ess: { q: 0.05 } }), 0);
   assert.equal(stackCount(q.p.inv[12]), 5, 'as a shift quick-move would'); assert.deepEqual(units(q.p.inv[12].items[1])[0].ess, { q: 0.05 });
 });
+
+// the game replaces the bundle rules at run time (systems/parity/build.js): the same overrides, on this ui
+async function live() {
+  const P = await import('../src/systems/parity/build.js');
+  const m = makeGame(); Object.assign(m.ui, { bundleable: P.bundleable, bundlePut: P.bundlePut, bundleCount: b => P.countThings(b) });
+  return m;
+}
+const portions = (list) => { const out = {}; const walk = s => { if (!s) return; if (s.items) return s.items.forEach(walk); for (const u of s.dishes || [{ food: s.food, n: s.n }]) { const k = u.food?.nutrition ?? '-'; out[k] = (out[k] || 0) + u.n; } }; list.forEach(walk); return out; };
+
+test('live bundle rules: mixed dish portions keep their own recipe through shift-click into a bunch', async () => {
+  const { ui, p } = await live(); const chest = new Array(27).fill(null);
+  p.inv[9] = { id: B.food_bunch ?? B.basket, n: 1, items: [{ id: B.bread, n: 60 }] };
+  chest[0] = { id: B.kitchen_slush, n: 10, food: { nutrition: 4 }, dishes: [{ food: { nutrition: 3 }, n: 6 }, { food: { nutrition: 4 }, n: 4 }] };
+  ui.chestScreen(chest); ui.clickSlot(chest, 0, ev({ shiftKey: true }));
+  assert.deepEqual(portions([...p.inv, ...chest].filter(s => s?.items ? true : s?.id === B.kitchen_slush)), { 3: 6, 4: 4, '-': 60 });
+});
+
+test('shift-click never ties things in a thrower, spout or funnel', async () => {
+  await import('../src/content/imported.js'); await import('../src/content/parity.js');
+  for (const name of ['thrower', 'dropper', 'funnel']) {
+    assert.ok(B[name] !== undefined, name);
+    const { ui, p, game } = await live(); const slots = new Array(9).fill(null); slots[0] = { id: B.arrow, n: 10 };
+    game.world = { dim: 0, get: () => B[name] }; game.blockEntities = new Map([['0:1,2,3', { type: 'chest', items: slots }]]);
+    p.inv[9] = { id: B.tipped_arrow, n: 5 };
+    ui.chestScreen(slots); ui.clickSlot(p.inv, 9, ev({ shiftKey: true }));
+    assert.deepEqual(slots.filter(Boolean).map(s => [s.id, s.n]), [[B.arrow, 10], [B.tipped_arrow, 5]], name);
+  }
+});
+
+test('the crossbow loads from the quiver that shift-click made, and from any other bundle', async () => {
+  const C = await import('../src/systems/parity/combat.js');
+  const { ui, p, game } = await live(); const chest = new Array(27).fill(null); chest[0] = { id: B.arrow, n: 20 };
+  p.inv[9] = { id: B.tipped_arrow, n: 5, dmg: 2 };
+  ui.chestScreen(chest); ui.clickSlot(chest, 0, ev({ shiftKey: true })); ui.close();
+  assert.ok(p.inv[9]?.items, 'tied into a quiver');
+  let st = { id: B.crossbow, n: 1 }; assert.ok(C.loadCrossbow(game, st), 'loads');
+  assert.equal(portionsOfArrows(p.inv), 24); assert.ok([B.arrow, B.tipped_arrow].includes(st.loaded.id));
+  p.inv.fill(null); p.inv[10] = { id: B.gathered_bundle, n: 1, items: [{ id: B.arrow, n: 2 }] };
+  st = { id: B.crossbow, n: 1 }; assert.ok(C.loadCrossbow(game, st)); assert.equal(st.loaded.id, B.arrow); assert.equal(portionsOfArrows(p.inv), 1);
+});
+const portionsOfArrows = inv => inv.reduce((t, s) => t + stackCount(s), 0);
+
+test('carried fuel and raw ore stay loose, so shift-click still sends them to the kiln', async () => {
+  const { ui, p } = await live(); const chest = new Array(27).fill(null); chest[0] = { id: B.coal, n: 4 };
+  p.inv[9] = { id: B.raw_iron, n: 3 };
+  ui.chestScreen(chest); ui.clickSlot(chest, 0, ev({ shiftKey: true }));
+  assert.deepEqual(p.inv.filter(Boolean).map(s => s.id).sort(), [B.coal, B.raw_iron].sort());
+});
+
+test('live bundle rules: random shift-clicks conserve every item and every dish recipe', async () => {
+  const ids = [B.arrow, B.tipped_arrow, B.bread, B.apple, B.raw_iron, B.iron_ingot, B.wheat_seeds, B.kitchen_slush];
+  let seed = 7; const r = n => (seed = (seed * 48271) % 2147483647) % n;
+  for (let round = 0; round < 60; round++) {
+    const { ui, p } = await live(); const chest = new Array(27).fill(null);
+    const make = () => { const id = ids[r(ids.length)], n = 1 + r(id === B.kitchen_slush ? 16 : 64); return id !== B.kitchen_slush ? { id, n } : n > 3 ? { id, n, food: { nutrition: 4 }, dishes: [{ food: { nutrition: 3 }, n: n - 2 }, { food: { nutrition: 4 }, n: 2 }] } : { id, n, food: { nutrition: 3 } }; };
+    for (const arr of [chest, p.inv]) for (let i = 0; i < arr.length; i++) if (r(10) < (round % 2 ? 9 : 4)) arr[i] = make();
+    chest[r(27)] = { id: B.basket, n: 1, items: [{ id: B.bread, n: 40 + r(24) }] }; p.inv[9 + r(27)] = { id: B.basket, n: 1, items: [{ id: B.bread, n: 40 + r(24) }] };   // bunches near full: stacks go in partly
+    ui.chestScreen(chest);
+    const tally = () => { const out = {}; const walk = s => { if (!s) return; if (s.items) return s.items.forEach(walk); for (const u of s.dishes || [{ food: s.food, n: s.n }]) { const k = s.id + ':' + (u.food?.nutrition ?? ''); out[k] = (out[k] || 0) + u.n; } }; [...p.inv, ...chest].forEach(walk); return out; };
+    const before = tally();
+    for (let k = 0; k < 150; k++) { const arr = r(2) ? chest : p.inv; ui.clickSlot(arr, r(arr.length), ev({ shiftKey: true })); assert.deepEqual(tally(), before, `round ${round} click ${k}`); }
+  }
+});
