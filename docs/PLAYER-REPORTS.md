@@ -253,7 +253,7 @@ Built 2026-12-03. Sources: `saves/reports/index.jsonl` (290 rows), the README.md
 - **R111** | 11-29 17:58:49 | v0.53.59 | rendering | **open** | P2 | "sooo noisy trees"
   - rendering rounds since changed this; not verified on his M1. Source: report row 44; 2026-11-29/175849-509-v0.53.59-mac-chrome.webp
 - **R112** | 11-29 17:59:25 | v0.53.59 | gameplay | **done** | P2 | "why did they build the village here isntead of cutting down the forest which is not in a ravine. this is teh worst possible location for a village"
-  - village spec sites take the flattest of their spots and never one in a ravine or under cliffs (bbb7269; src/structures.js siteRough, test/villagesite.test.mjs). Forest clearing was not changed; existing saved land keeps its village. Source: report row 45; 2026-11-29/175925-552-v0.53.59-mac-chrome.webp
+  - worlds made since pick the flattest village spot, never in a ravine, for both village kinds; older worlds keep their villages (c89aef6; src/siterules.js, test/villagesite.test.mjs). Forest clearing was not changed. Not browser-tested. Source: report row 45; 2026-11-29/175925-552-v0.53.59-mac-chrome.webp
 - **R113** | 11-29 17:59:54 | v0.53.59 | rendering | **open** | P1 | "whts up with the terrain"
   - rendering rounds since changed this; not verified on his M1. Source: report row 46; 2026-11-29/175954-912-v0.53.59-mac-chrome.webp
 - **R114** | 11-29 18:00:40 | v0.53.59 | rendering | **open** | P2 | "So wiercd. renderi tehm at hteir corect size but as pixler art. not hugeversion of the same block"
@@ -319,7 +319,7 @@ Built 2026-12-03. Sources: `saves/reports/index.jsonl` (290 rows), the README.md
 - **R143** | 11-29 19:26:05 | v0.53.60 | art | **done** | P3 | "oh its in shadow thast why thats good and cool"
   - remark: shadow was intended; nothing to do. Source: report row 75; 2026-11-29/192605-608-v0.53.60-mac-chrome.webp
 - **R144** | 11-29 19:26:41 | v0.53.60 | gameplay | **done** | P2 | "it means there sohuld spawn mosnters here not up and down lke in miencraft here its based on light - light fights evil and doarkness. its a oart of the magic system"
-  - deep daytime shade (sky light <= 4, no block light) now spawns monsters (c923c45; src/spawns.js, test/shadespawn.test.mjs); not yet seen in play. Source: report row 76; 2026-11-29/192641-758-v0.53.60-mac-chrome.webp
+  - a walled-in floor (ravine, gorge, pit) is dark at noon: monsters spawn there and the undead there do not burn (176c20c; src/spawns.js deepShade, test/shadespawn.test.mjs through findSpot). c923c45 alone had almost no effect. A single cliff foot with open sky on the other side stays safe. Not yet seen in play. Source: report row 76; 2026-11-29/192641-758-v0.53.60-mac-chrome.webp
 - **R145** | 11-29 19:33:03 | - | rendering | **done** | P3 | "so the pixaltion system is a stylized version of anti aliasing. we can render many pixels as one pixle and therefore simulate a bigger antialiasing + get a faster rendering adn make it look better nad more detail, in theraoy"
   - src/pxgrid.js. Source: GA-31
 - **R146** | 11-29 19:33:22 | - | gameplay | **done** | P3 | "publish everything"
@@ -741,8 +741,8 @@ Built 2026-12-03. Sources: `saves/reports/index.jsonl` (290 rows), the README.md
   - 12-03: shelf blocks glow with enchanted books, brighter with deeper magic (a240c51); a world-generated shelf shows it only after it was opened
 - **R348** | 11-30 14:47:12 | v0.53.112 | art | **done** | P2 | "it need sto make sounds and be more horryfying"
   - ghost voices and dread (src/audio/ghost.js). Source: report row 221; 2026-11-30/144712-864-v0.53.112-mac-chrome.webp
-- **R349** | 11-30 14:48:42 | v0.53.112 | gameplay | **open** | P2 | "Whe ndamaging bookshelves and stealing the books in a haunted place like this ghosts and the books should protect theselves especially magic ones and they are bound to this place so they should spawn monsters and try to kill you and lots of effects must show up and soudns when breaking them. the more you take and the more pwoerful the book and books in the shelfs the worse it gets"
-  - taking books from haunted shelves wakes nothing; not built. Source: report row 222; 2026-11-30/144842-578-v0.53.112-mac-chrome.webp
+- **R349** | 11-30 14:48:42 | v0.53.112 | gameplay | **done** | P2 | "Whe ndamaging bookshelves and stealing the books in a haunted place like this ghosts and the books should protect theselves especially magic ones and they are bound to this place so they should spawn monsters and try to kill you and lots of effects must show up and soudns when breaking them. the more you take and the more pwoerful the book and books in the shelfs the worse it gets"
+  - taking or breaking books in a haunted place warns first (sound, gloom, a line), then ghosts come, more for more and magic books; putting them back or leaving ends it; placed shelves never wake (f8139c7; src/systems/shelfguard.js, test/shelfguard.test.mjs). Not yet played in a browser. Source: report row 222; 2026-11-30/144842-578-v0.53.112-mac-chrome.webp
 - **R350** | 11-30 14:49:28 | v0.53.112 | gameplay | **open** | P2 | "The loot must be a lot more intutiive and realsitic and a lot more random and have lore and actually matter and be tied to the places and depend on the room and specifics"
   - chest loot has lore (magic/chestlore.js) but predates this report; room-specific meaningful loot not redone. Source: report row 223; 2026-11-30/144928-288-v0.53.112-mac-chrome.webp
 - **R351** | 11-30 14:50:07 | v0.53.112 | art | **open** | P3 | "The puddle on the floor has tsome rendering issues and should look more shiny and wet"

@@ -103,7 +103,7 @@ Total: 196 ideas (94 done, 41 partly, 61 open). Status follows the ledger; its "
 - Thin ice creaks and breaks if you jump on it | R174 | partly
 - Vault over fences with a parkour animation | R365 | done
 - Minecraft-style water splashes for jumping and items | R070 | done
-- Haunted bookshelves and books fight back when damaged or stolen | R349 | open
+- Haunted bookshelves and books fight back when damaged or stolen | R349 | done
 - Taller, ghostly, see-through monsters with glowing eyes | R353 | done
 - Horrifying ghosts with creepy looks and sounds | R345, R348 | done
 - Very tall dark demons that vanish by day | R399 | done
