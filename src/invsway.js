@@ -1,7 +1,7 @@
 // The inventory moves with you (Leif 2026-11-29: "make the bucket in the inventory and animate and spill some water
 // when you move and stop rapidly nicely make the inventory feel alive and moving with you"): what you carry hangs and
 // swings on a damped spring driven by how your body speeds up, turns and stops (and, for a carried stack, by how the
-// hand moves it); a bucket sloshes further and throws a few drops over the rim on a hard stop. Look only: nothing is
+// hand moves it); a blow jolts it all; a bucket sloshes further and throws a few drops over the rim on a hard stop. Look only: nothing is
 // lost, nothing about play changes. At rest it writes nothing.
 export const LIQUIDS = [[/lava_bucket$/, '#ff8a1a'], [/milk_bucket$/, '#e8e8e0'], [/(water_bucket|_bucket)$/, '#3a7aff']];
 export const liquidColor = (name) => (!name || name === 'bucket' ? '' : LIQUIDS.find(([re]) => re.test(name))?.[1] || '');
@@ -26,13 +26,14 @@ export function stopDetector({ fast = 0.14, slow = 0.05, within = 0.35 } = {}) {
   };
 }
 
+export const JOLT = 260;   // the spring's kick for a blow
 const STEP = 2;   // pixel art turns in steps, not smoothly
 const q = (a) => Math.round(a / STEP) * STEP;
 
 export function startSway(ui, root = globalThis.document) {
   if (!globalThis.requestAnimationFrame || !root?.querySelectorAll) return null;
   const body = spring(), hand = spring(), stopped = stopDetector();
-  let last = performance.now(), px = 0, pz = 0, py = 0, shown = 0, handShown = 0, mx = null, mvx = 0;
+  let hurtBefore = null, last = performance.now(), px = 0, pz = 0, py = 0, shown = 0, handShown = 0, mx = null, mvx = 0;
   const things = () => root.querySelectorAll('.hotbar .slot, .screen-wrap .slot');
   // buckets swing twice as far as the spring, everything else half as far
   const tilt = (el, a) => { const img = el.firstElementChild; if (img?.tagName === 'IMG') img.style.rotate = a ? a * (el.classList.contains('liq') ? 2 : 0.5) + 'deg' : ''; };
@@ -52,7 +53,9 @@ export function startSway(ui, root = globalThis.document) {
     const s = Math.sin(p.yaw), c = Math.cos(p.yaw), side = p.vel.x * c - p.vel.z * s, fwd = -p.vel.x * s - p.vel.z * c, up = p.vel.y;
     const dx = side - px, dz = fwd - pz, dy = up - py; px = side; pz = fwd; py = up;
     const push = Math.abs(dx) + Math.abs(dz) + Math.abs(dy) > 2 ? 0 : -(dx * 320 + dz * 220 + dy * 80);   // a teleport pushes nothing
-    const a = q(swing(body, push, dt));
+    // a blow jolts everything carried (R367: the inventory moves as the player takes damage)
+    const hurt = p.hurtTime || 0, blow = hurtBefore !== null && hurt > hurtBefore; hurtBefore = hurt;
+    const a = q(swing(body, blow ? push + JOLT : push, dt));
     const speed = Math.hypot(p.vel.x, p.vel.z), hard = stopped(speed, dt);
     if (a !== shown || hard) {
       shown = a;

@@ -23,3 +23,17 @@ test('which things hold a liquid', () => {
   assert.equal(liquidColor('bucket'), ''); assert.equal(liquidColor('iron_sword'), '');
   assert.equal(liquidColor('water_bucket'), '#3a7aff'); assert.equal(liquidColor('lava_bucket'), '#ff8a1a'); assert.equal(liquidColor('cod_bucket'), '#3a7aff');
 });
+
+test('through the frame loop: a blow jolts a carried thing; at rest nothing is written', async () => {
+  const { startSway } = await import('../src/invsway.js');
+  let frame; globalThis.requestAnimationFrame = (f) => { frame = f; };
+  const img = { tagName: 'IMG', style: {} }, el = { firstElementChild: img, classList: { contains: () => false } };
+  const p = { vel: { x: 0, y: 0, z: 0 }, yaw: 0, hurtTime: 0 }, ui = { game: { player: p }, cursor: null };
+  startSway(ui, { querySelectorAll: () => [el] });
+  let t = performance.now(); const run = (n) => { for (let i = 0; i < n; i++) frame(t += 16); };
+  run(10); assert.equal(img.style.rotate, undefined);
+  p.hurtTime = 10; let seen = false; for (let i = 0; i < 20; i++) { run(1); seen ||= !!img.style.rotate; }
+  assert.ok(seen, 'jolted');
+  run(600); assert.equal(img.style.rotate, '', 'and settles');
+  delete globalThis.requestAnimationFrame;
+});

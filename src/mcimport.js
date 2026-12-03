@@ -17,7 +17,7 @@ const css = `
 .mci-glyph{position:absolute;right:calc(var(--gui,2)*4px);bottom:calc(var(--gui,2)*3px);font-size:1.6em;color:#ffb347;background:rgba(0,0,0,.45);border:2px solid #6a4a24;
   width:1.8em;height:1.8em;line-height:1.6em;text-align:center;cursor:pointer;text-shadow:2px 2px 0 #000;z-index:5}
 .mci-glyph:hover{color:#fff;border-color:#ffb347}
-.mci-panel{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(7,6,11,.82);z-index:50;font-family:inherit;color:#e8e0d8}
+.mci-panel{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(7,6,11,.82);z-index:50;font-family:var(--font,monospace);color:#e8e0d8}
 .mci-zone{width:min(80vw,520px);padding:28px 20px;border:3px dashed #6a4a24;text-align:center;background:#1a120a;image-rendering:pixelated}
 .mci-zone.over{border-color:#ffb347;background:#2a1a0e}
 .mci-big{font-size:3em;color:#ffb347;text-shadow:3px 3px 0 #000;letter-spacing:.1em}
@@ -37,7 +37,7 @@ const css2 = `
 .mci-list{text-align:left;max-height:30vh;overflow:auto;margin:10px auto 0;width:max-content;max-width:90%;font-size:.85em;line-height:1.5}
 .mci-list .bad{color:#e07060}.mci-list .num{opacity:.6;margin-left:8px}
 .mci-hint{position:fixed;left:50%;bottom:calc(var(--gui,2)*28px);transform:translateX(-50%);background:rgba(20,14,10,.88);border:2px solid #6a4a24;color:#f0d8b0;
-  padding:6px 12px;font:14px ui-monospace,monospace;z-index:40;pointer-events:none;white-space:nowrap}
+  padding:6px 12px;font:14px var(--font,monospace);z-index:40;pointer-events:none;white-space:nowrap}
 .mci-hint b{color:#ffb347}`;
 
 function mountGlyph(el) {
