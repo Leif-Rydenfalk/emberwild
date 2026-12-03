@@ -170,7 +170,9 @@ function blob(col, spots, rx = 5.2, ry = 5) {
 // near-neutral ramps for tinted tiles (multiplied by a biome colour in the shader); slight cool
 // shadows / warm highlights survive the multiply so the hue shift is kept after tinting
 const NEUTRAL = Ls => Ls.map((L, k) => { const t = k / (Ls.length - 1); return [L * (0.9 + 0.14 * t), L, L * (1.08 - 0.22 * t)].map(v => Math.round(clamp(v))).concat(255); });
-const N_GRASS = NEUTRAL([136, 149, 161, 173, 186, 204]);
+// 2026-12-03 (Leif: "grass is not saturated enough", "foliage grass merges with the grass block"): the block's blades are painted
+// deeper and more saturated (less red / blue), the loose tall grass warmer and yellower, so the tuft stands apart from the turf
+const N_GRASS = NEUTRAL([136, 149, 161, 173, 186, 204]).map(c => [Math.round(c[0] * 0.88), c[1], Math.round(c[2] * 0.9), 255]);
 // leaves (art direction 2026-11-29): a wide value range so the bunches read as clear lit / shaded clusters
 const N_LEAF = NEUTRAL([58, 88, 124, 166, 214]);
 const N_LEAF_LIGHT = NEUTRAL([86, 120, 156, 194, 234]);
@@ -559,7 +561,8 @@ function leaves(col, o = {}) {
 }
 // hand-drawn quick shapes for cross plants
 function plant(stem, flower, kind) {
-  const sp = Array.isArray(stem[0]) ? stem : ramp(stem, 4, 0.55, 1.25);
+  let sp = Array.isArray(stem[0]) ? stem : ramp(stem, 4, 0.55, 1.25);
+  if (kind === 'grass' && stem === N_PLANT) sp = sp.map(c => [Math.min(255, Math.round(c[0] * 1.16)), Math.round(c[1] * 1.03), Math.round(c[2] * 0.78), 255]);
   return (img, r) => {
     clear(img);
     if (kind === 'grass') {
@@ -2549,7 +2552,8 @@ const sparkle = (img, x, y) => { px(img, x, y, W1); for (const [dx, dy] of [[1, 
 // facet, bright tip, one white specular pixel). Every vein is lit top-left, has a dark rim cut into the rock (deeper
 // below / right), a rust / oxide stain or glow halo in the host, and one specular pixel; all writes wrap (seamless).
 const OREV = {
-  iron: R('#40241c', '#84503e', '#bc866c', '#e6b89e', '#fff2e6'), gold: V.gold, copper: V.copper,
+  iron: R('#2a1e2c', '#7a5450', '#c8a08a', '#f4e6d8', '#ffffff'), gold: V.gold, copper: V.copper,   // 2026-12-03 (Leif: iron ore must shine): cool dark core, wide steel-to-bone value range, white glint
+
   coal: R('#050507', '#13131a', '#2a2a38', '#5c6486', '#eef2ff'),
 };
 const METAL_SHAPES = [
