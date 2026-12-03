@@ -381,9 +381,24 @@ export function insertOne(be, st, from = 'top') {
   for (const i of idx) if (!arr[i]) { arr[i] = one; return true; }
   return false;
 }
+// a bundle tied for free (src/stacking.js freeContainer: quivers, ore sacks, book stacks...) is a wrapping, not a thing: a funnel,
+// a dropper or a cart takes its things out one at a time, the top one first, so a kiln or a thrower behind it still gets
+// raw ore, coal or an arrow and never the sack itself; the emptied wrapping goes
+function pullOne(items) {
+  for (let j = items.length - 1; j >= 0; j--) {
+    const s = items[j]; if (!s || !(s.n > 0)) { items.splice(j, 1); continue; }
+    if (Array.isArray(s.items) && freeContainer(s)) { const one = pullOne(s.items); if (!s.items.length) items.splice(j, 1); if (one) return one; continue; }
+    const one = tailCopy(s, 1); s.n--; if (s.n <= 0) items.splice(j, 1); return one;
+  }
+  return null;
+}
 export function takeOne(be) {
   const arr = be.items || be.slots, idx = be.slots ? [2] : arr.map((_, i) => i);
-  for (const i of idx) { const s = arr[i]; if (s && s.n > 0) { const one = tailCopy(s, 1); s.n--; if (s.n <= 0) arr[i] = null; return one; } }
+  for (const i of idx) {
+    const s = arr[i]; if (!s || !(s.n > 0)) continue;
+    if (Array.isArray(s.items) && freeContainer(s)) { const one = pullOne(s.items); if (!s.items.length) arr[i] = null; if (one) return one; continue; }
+    const one = tailCopy(s, 1); s.n--; if (s.n <= 0) arr[i] = null; return one;
+  }
   return null;
 }
 const dropOut = (g, st, x, y, z, f) => { const { id, n, ...extra } = st; g.entities?.dropItem?.(id, n, x + 0.5 + f[0] * 0.7, y + 0.5 + f[1] * 0.7, z + 0.5 + f[2] * 0.7, Object.keys(extra).length ? extra : null); const d = g.entities?.drops?.[g.entities.drops.length - 1]; if (d?.vel?.set) d.vel.set(f[0] * 0.2, f[1] * 0.2 + 0.05, f[2] * 0.2); };

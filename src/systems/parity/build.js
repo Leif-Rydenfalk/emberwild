@@ -180,7 +180,7 @@ export function bundlePut(b, st) {
     return k;
   }
   const same = plain && b.items.find(x => x.id === st.id && !x.items && canMerge(x, st) && x.n + k <= (ITEMS[st.id]?.maxStack || 64));
-  if (same) { mixInto(same, st, k); same.n += k; } else if (books) { for (let j = 0; j < k; j++) b.items.push(tailCopy(st, 1)); } else b.items.push(st.items ? { ...extra, id: st.id, n: k } : tailCopy(st, k));
+  if (same) { mixInto(same, st, k); same.n += k; } else if (books) { for (let j = 0; j < k; j++) { b.items.push(tailCopy(st, 1)); st.n--; } st.n += k; } else b.items.push(st.items ? { ...extra, id: st.id, n: k } : tailCopy(st, k));   // (each book the top one each time: st.n restored, lowered by k below)
   if (books) b.items = sortBooks(b.items);   // by category, rarity, quality
   if (isBasket(b)) sortBasket(b);   // the food that spoils soonest on top: it comes out and is eaten first
   st.n -= k; return k;

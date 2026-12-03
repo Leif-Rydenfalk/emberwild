@@ -1095,7 +1095,7 @@ export class UI {
     b.items ||= [];
     if (!bundleAccepts(b, st)) return 0;   // another family, or no family: refused (the click swaps instead)
     const room = counted(b) ? roomIn(b) : CAPACITY - this.bundleCount(b), k = Math.min(room, st.n); if (k <= 0) return 0;
-    if (isBookStack(b)) { for (let j = 0; j < k; j++) b.items.push(tailCopy(st, 1)); b.items = sortBooks(b.items); st.n -= k; return k; }   // each book keeps all its data
+    if (isBookStack(b)) { for (let j = 0; j < k; j++) { b.items.push(tailCopy(st, 1)); st.n--; } b.items = sortBooks(b.items); return k; }   // each book keeps all its data (the top one each time)
     if (!st.items && Array.isArray(st.dishes)) {   // a stack of mixed dishes carries one recipe per portion: moved by the dish rules, the top ones first
       const same = b.items.find(x => !x.items && dishJoins(x, st)); if (same) joinDish(same, st, k); else if (k < st.n) b.items.push(splitDish(st, k)); else { b.items.push({ ...st }); st.n = 0; }
     } else {

@@ -798,6 +798,21 @@ test('bubble columns: the marker becomes water, magma pulls down and drowns boat
   for (let i = 0; i < 20; i++) V.tickBoat(g, b); assert.ok(b.pos.y < Y + 4.5, 'pulled under: ' + b.pos.y); V.VEH.length = 0;
 });
 
+// review 2026-12-03: an auto-tied ore sack in a chest over a funnel must not reach a kiln as a sack (it cannot smelt there):
+// a funnel, a dropper or a cart takes a free bundle's things out one at a time
+test('a funnel takes the things out of a tied bundle one at a time: the kiln gets raw ore, never the sack', async () => {
+  const { G } = await circuitGame();
+  const chest = { type: 'chest', items: new Array(27).fill(null) };
+  chest.items[0] = { id: B.ore_sack, n: 1, items: [{ id: B.raw_iron, n: 2 }, { id: B.raw_gold, n: 1 }] };
+  const kiln = { type: 'kiln', slots: [null, null, null] };
+  const one = G.takeOne(chest); assert.equal(one.id, B.raw_gold, 'the top thing, not the sack'); assert.equal(one.n, 1);
+  assert.ok(G.insertOne(kiln, one)); assert.equal(kiln.slots[0].id, B.raw_gold);
+  assert.deepEqual([G.takeOne(chest).id, G.takeOne(chest).id], [B.raw_iron, B.raw_iron]);
+  assert.equal(chest.items[0], null, 'the emptied wrapping goes'); assert.equal(G.takeOne(chest), null);
+  const crafted = { type: 'chest', items: [{ id: B.basket, n: 1, items: [{ id: B.bread, n: 2 }] }] };
+  if (B.basket !== undefined) assert.equal(G.takeOne(crafted).id, B.basket, 'a crafted basket is a thing of its own: it moves whole');
+});
+
 test('funnel and spout transfers emit a funnel event (for sounds)', async () => {
   const { O, w, g, use } = await circuitGame(); const got = []; g.events.on('funnel', (x, y, z, id) => got.push([x, y, z, id]));
   w.set(0, Y1 + 2, 0, B.chest); w.set(0, Y1 + 1, 0, B.funnel); w.set(0, Y1, 0, B.chest); g.blockEntity(0, Y1 + 2, 0, 'chest').items[0] = { id: B.torch, n: 1 };

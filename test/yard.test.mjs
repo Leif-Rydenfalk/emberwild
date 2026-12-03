@@ -82,6 +82,12 @@ function check(T, id, o = {}) {
   for (const [k, [x, y, z]] of S) { const bk = x + ',' + (y - 1) + ',' + z, below = sink.get(x, y - 1, z); if (below !== 0 && !S.has(bk)) { grounded.add(k); stack.push([x, y, z]); } }
   while (stack.length) { const [x, y, z] = stack.pop(); for (const [a, b, c] of [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]]) { const k = (x + a) + ',' + (y + b) + ',' + (z + c); if (S.has(k) && !grounded.has(k)) { const v = S.get(k)[3]; if (v === 0) continue; grounded.add(k); stack.push([x + a, y + b, z + c]); } } }
   for (const [k, [x, y, z, v]] of S) if (v !== 0 && !grounded.has(k)) assert.fail(`${tag}: ${BLOCKS[v]?.name} floats at ${k}`);
+  // every cell of every path (the front step at the house included): solid underfoot, never hollow beneath
+  for (const k of new Set(yard.paths.flat())) {
+    if (yard.own[k] === -4 && h.entrance?.stair) continue;   // the front step is the approach's last stair: the house built it
+    const x = yard.X0 + ((k / yard.N) | 0), z = yard.Z0 + k % yard.N, y = yard.Y[k], v = sink.get(x, y, z), u = sink.get(x, y - 1, z);
+    assert.ok(standOn(v) && standOn(u), `${tag}: path at ${x},${y},${z} is ${BLOCKS[v]?.name ?? v} over ${BLOCKS[u]?.name ?? u}`);
+  }
   // a living home's fields and pens are fenced all round (the gate included)
   if (yard.o.living) for (const m of mods) if (m.def.fenced) {
     let n = 0, ring = 0;

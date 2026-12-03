@@ -93,8 +93,11 @@ export function house(plan, s) {
     }
   });
   // stilt houses: a stair from the door down to the ground (or to the water)
-  if (s.steps) {
-    const [sx, sz] = [doorX + ddx, doorZ + ddz], SR = SITE_RULES.v >= 2 ? 30 : 6;   // (worlds since siteRules 2: the stair reaches the ground however far down)
+  // (worlds since siteRules 2: the stilt stair is the approach below, with fence posts under every step, so it runs down or
+  // cuts up the bank to the real ground in front of the door)
+  const stiltWalk = s.steps && SITE_RULES.v >= 2;
+  if (s.steps && !stiltWalk) {
+    const [sx, sz] = [doorX + ddx, doorZ + ddz], SR = 6;   // (worlds since siteRules 2: the stair reaches the ground however far down)
     // where the stair meets the ground (structgen/yard.js starts the farmstead's paths there)
     for (let k = 1; k <= SR + 1; k++) {
       const x = sx + ddx * k, z = sz + ddz * k, g = plan.T.ground(x, z), w = plan.T.water ? plan.T.water(x, z) : -1;
@@ -175,25 +178,28 @@ export function house(plan, s) {
   // straight out, the walk follows the land within one block a step; where the land falls away a stair of real steps on a masonry
   // footing goes down to it (railed on the high part), where it rises the stair is cut into the bank, three clear over every step.
   // Reads only c.ground and the platform's own blend (levelSite: margin m, smoothstep), never neighbouring voxels.
-  if (!boarded && !s.steps && s.approach !== false && !/:/.test(s.role || '')) {
-    const m = s.margin ?? 2, t0 = Math.max(1, pd), MAXA = 12, st = P.S.stair ?? 100, OPPD = [1, 0, 3, 2];
-    const surf = (x, z, t) => { const g = plan.T.ground(x, z); if (t > m) return g; const u = t / (m + 1); return Math.round(y + (g - y) * u * u * (3 - 2 * u)); };
+  if ((stiltWalk || (!boarded && !s.steps)) && s.approach !== false && !/:/.test(s.role || '')) {
+    const m = s.margin ?? 2, t0 = Math.max(1, pd), MAXA = stiltWalk ? 30 : 12, st = stiltWalk ? 100 : P.S.stair ?? 100, OPPD = [1, 0, 3, 2];
+    const wat = (x, z) => plan.T.water ? plan.T.water(x, z) : -1;
+    const surf = (x, z, t) => { const g = plan.T.ground(x, z); if (stiltWalk) return Math.max(g, wat(x, z)); if (t > m) return g; const u = t / (m + 1); return Math.round(y + (g - y) * u * u * (3 - 2 * u)); };
     const walk = []; let L = y;
     for (let t = t0 + 1; t <= t0 + MAXA; t++) {
       const [x, z] = at(t, 0), T0 = surf(x, z, t), Ln = T0 > L ? L + 1 : T0 < L ? L - 1 : L;
       walk.push([x, z, Ln, T0, Ln > L ? doorD : Ln < L ? OPPD[doorD] : -1]); L = Ln;
       if (Ln === T0 && t > m + 1) { const [x2, z2] = at(t + 1, 0); if (Math.abs(surf(x2, z2, t + 1) - Ln) <= 1) break; }
     }
-    { const e = walk[walk.length - 1]; s.entrance = { x: e[0], z: e[1], h: e[2], stair: e[2] !== e[3], corridor: [...Array.from({ length: t0 + 1 }, (_, t) => at(t, 0)), ...walk.slice(0, -1).map(w => [w[0], w[1]])] }; }
-    if (walk.some(w => w[4] >= 0)) {
-      const xs = walk.map(w => w[0]), zs = walk.map(w => w[1]);
-      plan.op(Math.min(...xs) - 1, y - 30, Math.min(...zs) - 1, Math.max(...xs) + 1, y + MAXA + 4, Math.max(...zs) + 1, c => {
+    { const e = walk[walk.length - 1]; s.entrance = { x: e[0], z: e[1], h: e[2], stair: e[2] !== e[3], wet: stiltWalk && wat(e[0], e[1]) > plan.T.ground(e[0], e[1]), corridor: [...Array.from({ length: t0 + 1 }, (_, t) => at(t, 0)), ...walk.slice(0, -1).map(w => [w[0], w[1]])] }; }
+    if (stiltWalk || walk.some(w => w[4] >= 0)) {
+      const xs = walk.map(w => w[0]).concat(doorX + ddx), zs = walk.map(w => w[1]).concat(doorZ + ddz);
+      plan.op(Math.min(...xs) - 1, y - 32, Math.min(...zs) - 1, Math.max(...xs) + 1, y + MAXA + 4, Math.max(...zs) + 1, c => {
+        // a stilt house's landing before the door, on a post
+        if (stiltWalk) { const [lx, lz] = at(1, 0), g = c.ground(lx, lz); if (g < y) { for (let q = Math.max(g + 1, y - 31); q < y; q++) c.set(lx, q, lz, P.W.log); c.set(lx, y, lz, P.W.planks); } for (let q = y + 1; q <= y + 3; q++) c.set(lx, q, lz, 0); }   // (headroom to step up a cut stair)
         for (const [x, z, Lk, Tk, dir] of walk) {
           const g = c.ground(x, z);
-          for (let q = Math.max(g + 1, Lk - 30); q < Lk; q++) c.set(x, q, z, P.rough(x, q, z));      // the footing
+          for (let q = Math.max(g + 1, Lk - 31); q < Lk; q++) c.set(x, q, z, stiltWalk ? P.W.fence : P.rough(x, q, z));      // the footing (a stilt stair: a post)
           c.set(x, Lk, z, dir >= 0 ? st + dir : (Lk === Tk ? (c.get(x, Lk, z) || P.S.slab) : P.rough(x, Lk, z)));
           for (let q = Lk + 1; q <= Lk + 3; q++) c.set(x, q, z, 0);                                  // headroom
-          if (Lk - Tk >= 2) for (const a of [-1, 1]) {                                                // a railing where it stands high
+          if (Lk - Tk >= 2 && !stiltWalk) for (const a of [-1, 1]) {                                                // a railing where it stands high
             const sx = x + lat[0] * a, sz = z + lat[1] * a, gs = c.ground(sx, sz);
             if (gs < Lk - 1) { for (let q = Math.max(gs + 1, Lk - 30); q <= Lk; q++) c.set(sx, q, sz, P.rough(sx, q, sz)); c.set(sx, Lk + 1, sz, P.W.fence); }
           }

@@ -156,7 +156,8 @@ export class Yard {
         for (const [, s, ex, ez] of sides.slice(0, 2)) {
           const ek = this.k(ex, ez); if (ek < 0 || this.wet[ek] || this.own[ek] !== -1) continue;
           if (Math.abs(this.Y[ek] - y) > 1) continue;   // the step from the gate to the bank outside it
-          const cells = this.route(ex, ez); if (!cells) continue;
+          const Y0 = this.Y[ek]; if (def.door) this.Y[ek] = y;   // a door's apron lies level with the floor (the house keeps the doorway clear two out)
+          const cells = this.route(ex, ez); if (!cells) { this.Y[ek] = Y0; continue; }
           const [dx, dz] = DIRS[s]; m.side = s; m.gate = [ex - dx, ez - dz]; m.entrance = [ex, ez]; this.lay(cells); done = cells; break;
         }
         if (!done) { for (const [k, Y, own, bank] of saved) { this.Y[k] = Y; this.own[k] = own; this.bank[k] = bank; } continue; }
@@ -347,7 +348,7 @@ defineModule('lamp', {
 });
 // a shed: a small store house (houses.js) on the module's graded ground, its door toward the house
 defineModule('shed', {
-  maxRise: 3, side: 'side', band: [1, 8],
+  maxRise: 3, side: 'side', band: [1, 8], door: true,
   ok: o => o.living,   // (a ruined roof leaves loose tiles hanging: an empty farm has no shed)
   props: rng => ({ sw: rng.pick([5, 5, 6, 7]), style: rng.pick(['plank', 'plank', 'stone']), over: rng.pick([0, 1]) }),
   size: (rng, o, p) => [p.sw + 2, p.sw + 2],

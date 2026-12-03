@@ -1161,6 +1161,21 @@ test('live bundle rules: mixed dish portions keep their own recipe through shift
   assert.deepEqual(portions([...p.inv, ...chest].filter(s => s?.items ? true : s?.id === B.kitchen_slush)), { 3: 6, 4: 4, '-': 60 });
 });
 
+// review 2026-12-03: putting books into a book stack moved the top book's data k times (plain books became essence books)
+test('books going into a book stack each keep their own data (base and live rules)', async () => {
+  const { setUnits, unitsOf } = await import('../src/magic/essence.js');
+  const E = { o: 'ember', t: 1, a: { fire: 2 } };
+  for (const rules of ['base', 'live']) {
+    const { ui } = rules === 'live' ? await live() : makeGame();
+    const st = setUnits({ id: B.book, n: 7 }, [{ ess: null, n: 4 }, { ess: E, n: 3 }]);
+    const b = { id: B.book_stack, n: 1, items: [{ id: B.written_book, n: 1, book: { cat: 'lore', rarity: 1, quality: 1 } }] };
+    const k = ui.bundlePut(b, st); assert.equal(k, 7, rules); assert.equal(st.n, 0, rules);
+    const books = b.items.filter(x => x.id === B.book); let plain = 0, ess = 0;
+    for (const x of books) for (const u of unitsOf(x)) { if (u.ess) ess += u.n; else plain += u.n; }
+    assert.deepEqual([plain, ess], [4, 3], rules + ': 4 plain and 3 essence books, as they went in');
+  }
+});
+
 test('shift-click never ties things in a thrower, spout or funnel', async () => {
   await import('../src/content/imported.js'); await import('../src/content/parity.js');
   for (const name of ['thrower', 'dropper', 'funnel']) {
