@@ -68,11 +68,11 @@ export function emitOrb(P, o, t, budget) {
   if (!P?.emit || budget <= 0) return 0;
   const C = moteColor(t * 0.05 + (o.phase || 0)), y = o.y + 0.18 + Math.sin((t + o.value) * 0.15) * 0.04;
   let n = 0;
-  P.emit({ x: o.x, y, z: o.z, c: C, life: 0.09, size: 0.1 + Math.min(0.08, Math.log2(o.value + 1) * 0.012), spr: SPR_STAR, em: true, grav: 0, nofade: true }); n++;   // the pale point
+  P.emit({ x: o.x, y, z: o.z, c: C, life: 0.22, size: 0.16 + Math.min(0.12, Math.log2(o.value + 1) * 0.016), spr: SPR_STAR, em: true, grav: 0, nofade: true }); n++;   // the pale point
   const motes = Math.min(4, 1 + Math.floor(Math.log2(o.value + 1) / 2));
-  if (t % 2 === 0) for (let k = 0; k < motes && n < budget; k++) {
+  if (t % 3 === 0) for (let k = 0; k < motes && n < budget; k++) {
     const a = (o.phase || 0) * 7 + t * 0.12 + k * 6.283 / motes, r = 0.16 + 0.05 * Math.sin(t * 0.07 + k);
-    P.emit({ x: o.x + Math.cos(a) * r, y: y + Math.sin(a * 1.7) * 0.08, z: o.z + Math.sin(a) * r, vx: -Math.sin(a) * 0.004, vy: 0.003, vz: Math.cos(a) * 0.004, c: moteColor(t * 0.05 + k + (o.phase || 0)), life: 0.5 + 0.3 * ((k * 0.37) % 1), size: 0.06, spr: SPR_MOTE, em: true, grav: -0.02, drag: 1, swirl: 0.8, ox: o.x, oz: o.z, frames: 2 }); n++;
+    P.emit({ x: o.x + Math.cos(a) * r, y: y + Math.sin(a * 1.7) * 0.08, z: o.z + Math.sin(a) * r, vx: -Math.sin(a) * 0.004, vy: 0.003, vz: Math.cos(a) * 0.004, c: moteColor(t * 0.05 + k + (o.phase || 0)), life: 0.5 + 0.3 * ((k * 0.37) % 1), size: 0.09, spr: SPR_MOTE, em: true, grav: -0.02, drag: 1, swirl: 0.8, ox: o.x, oz: o.z, frames: 2 }); n++;
   }
   return n;
 }

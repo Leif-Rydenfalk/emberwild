@@ -73,7 +73,8 @@ function world(seed, dim) {
   if (w.n > 60000) { w.tree.clear(); w.giant.clear(); w.under.clear(); w.feat.clear(); w.blocks.clear(); w.n = 0; }
   return w;
 }
-const ck = (x, z) => (x + 33554432) * 67108864 + (z + 33554432);
+// anchor caches are row maps (z -> x -> anchor|null): Smi keys never box a double the way a packed (x, z) key does
+function rowOf(map, z) { let r = map.get(z); if (r === undefined) { r = new Map(); map.set(z, r); } return r; }
 
 function effectiveKind(biome, climate) {
   const k = biomeKind(biome), m = climate && climate.magic || 0;
@@ -197,11 +198,11 @@ function treeAnchor(ctx, W, x, z, layer) {
   const [salt, MAX, PR, EXT] = LAYER[layer], giant = layer === 'g', under = layer === 'u';
   const p = hash3(x, salt, z, W.s);
   if (p >= MAX) return null;
-  const map = giant ? W.giant : under ? W.under : W.tree, key = ck(x, z);
-  let a = map.get(key);
+  const row = rowOf(giant ? W.giant : under ? W.under : W.tree, z);
+  let a = row.get(x);
   if (a !== undefined) return a;
   a = null;
-  map.set(key, null); W.n++;
+  row.set(x, null); W.n++;
   if (beaten(x, z, p, salt, W.s, PR)) return null;
   const smp = sampleAt(ctx, x, z);
   if (smp.noTrees) return null;
@@ -286,7 +287,7 @@ function treeAnchor(ctx, W, x, z, layer) {
   a = { ax: x, az: z, ay: smp.y + 1, cols, rot, mir, ext: EXT, species: inst, reach: base.reach + 0.5, top: base.top ?? 8, age: inst.age ?? 1, layer,
     conifer: inst.shape === 'conical' || /fir|pine|larch|juniper/.test(fam), log: inst.log, leaves: inst.leaves[0], litter: litterFor(fam, x, z),
     sapling: sap !== undefined && BLOCKS[sap] && BLOCKS[sap].shape === 'cross' ? sap : 0, dry: kind === 'savanna' || kind === 'desert' || kind === 'badlands' };
-  map.set(key, a);
+  row.set(x, a);
   return a;
 }
 // LOD: the trees standing in [x0, x1) x [z0, z1), from the exact placement chunk generation uses (canopy and giant
@@ -333,10 +334,10 @@ const FEAT = {
 function featAnchor(ctx, W, x, z) {
   const p = hash3(x, 51, z, W.s);
   if (p >= FMAX) return null;
-  const key = ck(x, z);
-  let a = W.feat.get(key);
+  const row = rowOf(W.feat, z);
+  let a = row.get(x);
   if (a !== undefined) return a;
-  a = null; W.feat.set(key, null); W.n++;
+  a = null; row.set(x, null); W.n++;
   if (beaten(x, z, p, 51, W.s, 5)) return null;
   const smp = sampleAt(ctx, x, z);
   if (smp.noTrees || smp.water > smp.y) return null;
@@ -363,7 +364,7 @@ function featAnchor(ctx, W, x, z) {
   const mush = magic ? [PLANTS.glowshroom, PLANTS.violet_glowcap] : cold ? [] : [PLANTS.tan_cap, PLANTS.spotted_toadstool, PLANTS.ink_cap];
   const model = featureModel(type, { log, moss, mush, stone: stone.filter(Boolean), len, root, wide: big }, r);
   a = { ax: x, az: z, ay: smp.y + 1, cols: [compileModel(model)], type, ext: 8, rot: 0, mir: 0 };
-  W.feat.set(key, a);
+  row.set(x, a);
   return a;
 }
 
@@ -412,19 +413,28 @@ function tables() {
 // are identical to a per-column sweep). Columns then only walk these short lists.
 const BS = 16;
 function blockOf(ctx, W, wx, wz) {
-  const bx = Math.floor(wx / BS), bz = Math.floor(wz / BS), key = ck(bx, bz);
+  const bx = Math.floor(wx / BS), bz = Math.floor(wz / BS), key = (bx + 33554432) * 67108864 + (bz + 33554432);
   let b = W.blocks.get(key);
   if (b) return b;
   const s = W.s, x0 = bx * BS, z0 = bz * BS;
   b = { giants: [], trees: [], under: [], feats: [], patches: [] };
-  for (let z = z0 - GEXTENT; z < z0 + BS + GEXTENT; z++) for (let x = x0 - GEXTENT; x < x0 + BS + GEXTENT; x++) {
-    if (hash3(x, 21, z, s) < GMAX) { const a = treeAnchor(ctx, W, x, z, 'g'); if (a) b.giants.push(a); }
+  for (let z = z0 - GEXTENT; z < z0 + BS + GEXTENT; z++) {
+    const row = rowOf(W.giant, z);
+    for (let x = x0 - GEXTENT; x < x0 + BS + GEXTENT; x++) {
+      if (hash3(x, 21, z, s) < GMAX) { let a = row.get(x); if (a === undefined) a = treeAnchor(ctx, W, x, z, 'g'); if (a) b.giants.push(a); }
+    }
   }
-  for (let z = z0 - TEXT; z < z0 + BS + TEXT; z++) for (let x = x0 - TEXT; x < x0 + BS + TEXT; x++) {
-    if (hash3(x, 11, z, s) < DMAX) { const a = treeAnchor(ctx, W, x, z, 't'); if (a) b.trees.push(a); }
+  for (let z = z0 - TEXT; z < z0 + BS + TEXT; z++) {
+    const row = rowOf(W.tree, z);
+    for (let x = x0 - TEXT; x < x0 + BS + TEXT; x++) {
+      if (hash3(x, 11, z, s) < DMAX) { let a = row.get(x); if (a === undefined) a = treeAnchor(ctx, W, x, z, 't'); if (a) b.trees.push(a); }
+    }
   }
-  for (let z = z0 - UEXTENT; z < z0 + BS + UEXTENT; z++) for (let x = x0 - UEXTENT; x < x0 + BS + UEXTENT; x++) {
-    if (hash3(x, 61, z, s) < UMAX) { const a = treeAnchor(ctx, W, x, z, 'u'); if (a) b.under.push(a); }
+  for (let z = z0 - UEXTENT; z < z0 + BS + UEXTENT; z++) {
+    const row = rowOf(W.under, z);
+    for (let x = x0 - UEXTENT; x < x0 + BS + UEXTENT; x++) {
+      if (hash3(x, 61, z, s) < UMAX) { let a = row.get(x); if (a === undefined) a = treeAnchor(ctx, W, x, z, 'u'); if (a) b.under.push(a); }
+    }
   }
   for (let z = z0 - 6; z < z0 + BS + 6; z++) for (let x = x0 - 6; x < x0 + BS + 6; x++) {
     if (hash3(x, 51, z, s) < FMAX) { const a = featAnchor(ctx, W, x, z); if (a) b.feats.push(a); }
@@ -538,6 +548,9 @@ function patchHere(wx, wz, s, b) {
   return PH;
 }
 const PH = { x: 0, z: 0, t: 0, u: 0, d: 0 };
+const PATHK = [0, 0.3, 0.65, 1], PDENS = { flower: 0.78, crop: 0.5, tallgrass: 0.8, berry: 0.45, fern: 0.65, mushroom: 0.32, glow: 0.45 };
+const ROLL = { acc: 0, r: 0 };
+const rollP = p => { ROLL.acc += p || 0; return ROLL.r < ROLL.acc; };
 const PATCH = {   // type weights per kind: [flower, crop, tallgrass, berry, fern, mushroom, reeds-free]
   meadow: { flower: 8, crop: 0.7, tallgrass: 1.5, berry: 0.3 }, plains: { flower: 4, crop: 1, tallgrass: 2.5, berry: 0.3 },
   forest: { flower: 1.2, crop: 0.4, tallgrass: 0.6, berry: 0.8, fern: 3, mushroom: 1.5 }, birch: { flower: 1.5, crop: 0.3, tallgrass: 0.6, berry: 0.6, fern: 2, mushroom: 0.8 },
@@ -621,8 +634,8 @@ function placeGround(ctx, W, T) {
   }
   if (above !== 0) return;
   const sc = surfClass(ctx.surfaceBlock), sea = ctx.sea ?? SEA_DEFAULT;
-  const put = id => { if (id) ctx.set(lx, y, lz, id, false); };
-  const put2 = (b, t) => { if (ctx.get(lx, y + 1, lz) === 0) { ctx.set(lx, y, lz, b, false); ctx.set(lx, y + 1, lz, t, false); } else put(b); };
+  CUR.ctx = ctx; CUR.y = y;
+  const put = cput, put2 = cput2;   // module-level (no per-column closures): same writes as the old local put / put2
   // water nearby (shores get reeds, lush grass, crops)
   let wet = ctx.water > surfaceY;
   if (!wet && C) {
@@ -691,7 +704,7 @@ function placeGround(ctx, W, T) {
   const gn = C ? C.gn[ci] : wnoise(wx, wz, 7, s + 67);
   // ground cover: short tufts on most grass, taller where it is moist or the noise peaks, thinning to bare
   // ground within 3 blocks of trodden paths and in deep shade (grassFactor)
-  const pathK = C ? [0, 0.3, 0.65, 1][C.path[ci]] : 1;
+  const pathK = C ? PATHK[C.path[ci]] : 1;
   const gcov = Math.min(0.97, (0.4 + 1.2 * (g.grass || 0.2)) * (0.6 + 0.45 * h01 + (wet ? 0.2 : 0)) * gF * (0.75 + 0.5 * gn) * (edge ? 1.15 : 1)) * pathK;
   const grassy = r3 < gcov;
   const pal = tuftPalette(kind, climate, sc);
@@ -707,7 +720,7 @@ function placeGround(ctx, W, T) {
     const type = pickType(PATCH[kind] || PATCH.plains, ph.t);
     const fall = 1 - ph.d * ph.d;
     const habit = type === 'fern' || type === 'mushroom' ? (shade ? 1 : 0.35) : type === 'glow' ? 1 : (shade ? 0.15 : 1);
-    const dens = { flower: 0.78, crop: 0.5, tallgrass: 0.8, berry: 0.45, fern: 0.65, mushroom: 0.32, glow: 0.45 }[type] || 0;
+    const dens = PDENS[type] || 0;
     if (type && r < dens * fall * habit) {
       if (type === 'flower') {
         const pool = flowerPool(ctx.seed, kind, climate);
@@ -734,8 +747,8 @@ function placeGround(ctx, W, T) {
     }
   }
   // 3. scattered understory: shade-tolerant ferns/mushrooms/moss under canopy, shrubs on edges
-  let acc = 0;
-  const roll = p => { acc += p || 0; return r < acc; };
+  ROLL.acc = 0; ROLL.r = r;
+  const roll = rollP;
   if (roll((g.mush || 0) * uF)) return put(magic && r2 < 0.5 ? PLANTS.glowshroom : [PLANTS.spotted_toadstool, PLANTS.tan_cap, PLANTS.ink_cap, PLANTS.chanterelle][Math.floor(r2 * 4)]);
   if (roll((g.moss || 0) * uF)) return put(magic ? PLANTS.glow_moss : PLANTS.moss_carpet);
   if (roll((g.fern || 0) * Math.max(0.5, uF))) return put(magic && r2 < 0.4 ? PLANTS.glowfern : PLANTS.fern);
@@ -766,8 +779,8 @@ export function plantColumn(ctx) {
   if (ctx.dim !== undefined && ctx.dim !== 0 && ctx.dim !== 'overworld') return;
   const dim = ctx.dim ?? 0;
   const W = LASTW && LASTW.seed === ctx.seed && LASTW.dim === dim && LASTW.w.n <= 60000 ? LASTW.w : (LASTW = { seed: ctx.seed, dim, w: world(ctx.seed, dim) }).w;   // caches are pure: a held world stays valid
-  const bk = ck(Math.floor(ctx.wx / BS), Math.floor(ctx.wz / BS));
-  const b = LASTB && LASTB.w === W && LASTB.k === bk && W.blocks.get(bk) === LASTB.b ? LASTB.b : (LASTB = { w: W, k: bk, b: blockOf(ctx, W, ctx.wx, ctx.wz) }).b;
+  const bx = ctx.wx >> 4, bz = ctx.wz >> 4;   // = Math.floor(w / BS); a block is a pure function of the world, so a held one stays valid
+  const b = LASTB && LASTB.w === W && LASTB.bx === bx && LASTB.bz === bz ? LASTB.b : (LASTB = { w: W, bx, bz, b: blockOf(ctx, W, ctx.wx, ctx.wz) }).b;
   const tinfo = writeTrees(ctx, W, b);
   tinfo.block = b;
   placeGround(ctx, W, tinfo);

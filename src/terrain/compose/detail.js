@@ -78,6 +78,8 @@ export function waterfallsNear(g, x0, z0, x1, z1) {
 }
 
 // ---------------- drawing into one base column ----------------
+let SOFT_SET = null;   // built once (the block table is fixed after boot)
+const BIOME_FLAGS = new Map();   // biome name -> [forest, plains-like] (two regex tests per column before)
 export function detailPass(g, d, cx, cz, cols) {
   const ox = cx * 16, oz = cz * 16, seed = g.seed;
   // roads first (terrain/compose/roads.js: graded, walkable, with their furniture); decals keep off them
@@ -85,7 +87,7 @@ export function detailPass(g, d, cx, cz, cols) {
   R.side = new Uint8Array(256); for (let k = 0; k < 256; k++) { const ra = roadAt(g, ox + (k & 15), oz + (k >> 4)); if (ra) R.side[k] = 1; }
   const I = (lx, y, lz) => lx + (lz << 4) + (y << 8);
   const inC = (x, z) => x >= ox && x < ox + 16 && z >= oz && z < oz + 16;
-  const SOFT = new Set([B.grass, B.dirt, B.sand, B.red_sand, B.snowy_grass, B.leaf_litter, B.withered_grass, B.blighted_soil, B.scorched_earth, B.ashsoil, B.gravel, B.moss_block, B.deep_moss, B.violet_turf, B.mud, B.coarse_dirt, B.trodden_path, B.spore_turf].filter(v => v !== undefined));
+  const SOFT = SOFT_SET || (SOFT_SET = new Set([B.grass, B.dirt, B.sand, B.red_sand, B.snowy_grass, B.leaf_litter, B.withered_grass, B.blighted_soil, B.scorched_earth, B.ashsoil, B.gravel, B.moss_block, B.deep_moss, B.violet_turf, B.mud, B.coarse_dirt, B.trodden_path, B.spore_turf].filter(v => v !== undefined)));
   const clearUp = (lx, y, lz, n) => { for (let k = 0; k < n; k++) { const i = I(lx, y + k, lz); if (y + k < 384 && d[i] !== 0 && !SOFT.has(d[i])) { const nm = d[i]; if (nm === B.water) break; } if (y + k < 384) d[i] = 0; } };
   for (let lz = 0; lz < 16; lz++) for (let lx = 0; lx < 16; lx++) {
     const c = cols[lx + lz * 16], x = ox + lx, z = oz + lz, h = c.h;
@@ -124,7 +126,8 @@ export function detailPass(g, d, cx, cz, cols) {
     const out = vnoise2(x / 7, z / 7, seed + 84001);
     if (out > 0.9 - Math.min(0.08, slope * 0.02) && bn !== 'desert' && bn !== 'beach') { d[I(lx, h + 1, lz)] = out > 0.95 ? B.mossy_cobblestone : (B.andesite ?? B.stone); continue; }
     if (slope >= 2 && c.mtn > 0.2 && vnoise2(x / 5, z / 5, seed + 84002) > 0.6) { d[I(lx, h, lz)] = hash3(x, 12, z, seed) < 0.6 ? B.gravel : B.cobblestone; c.top = d[I(lx, h, lz)]; c.fv = null; continue; }
-    const forest = /forest|wood|taiga|rainforest/.test(bn);
+    let bf = BIOME_FLAGS.get(bn); if (bf === undefined) { bf = [/forest|wood|taiga|rainforest/.test(bn), /plains|meadow|savanna|taiga/.test(bn)]; BIOME_FLAGS.set(bn, bf); }
+    const forest = bf[0];
     if (forest && top === B.grass) {
       const mn = vnoise2(x / 8, z / 8, seed + 84003);
       if (mn > 0.72) { d[I(lx, h, lz)] = B.moss_block; c.top = B.moss_block; c.fv = null; }
@@ -136,7 +139,7 @@ export function detailPass(g, d, cx, cz, cols) {
       if (held) { d[I(lx, h, lz)] = B.water; c.top = B.water; c.fv = null; c.puddle = true; continue; }
     }
     // animal trails
-    if ((forest || /plains|meadow|savanna|taiga/.test(bn)) && Math.abs(vnoise2(x / 60, z / 60, seed + 84005) - 0.5) < 0.012) { d[I(lx, h, lz)] = B.trodden_path; c.top = B.trodden_path; c.fv = null; continue; }
+    if ((forest || bf[1]) && Math.abs(vnoise2(x / 60, z / 60, seed + 84005) - 0.5) < 0.012) { d[I(lx, h, lz)] = B.trodden_path; c.top = B.trodden_path; c.fv = null; continue; }
     // campfire remains and carved standing stones (rare)
     if (r > 0.99975 && slope === 0) { d[I(lx, h, lz)] = B.scorched_earth ?? B.gravel; d[I(lx, h + 1, lz)] = B.campfire ?? B.cobblestone; continue; }
     if (r > 0.9996 && r <= 0.99975 && slope <= 1) { const n = 2 + Math.floor(hash3(x, 9, z, seed) * 3); for (let k = 1; k <= n; k++) d[I(lx, h + k, lz)] = k === n ? B.cracked_stone_bricks : B.mossy_stone_bricks; continue; }

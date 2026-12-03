@@ -92,7 +92,9 @@ export class FlickerField {
     this.data = new Uint8Array(FIELD_N * FIELD_N * 4).fill(128);
     const t = this.tex = new THREE.DataTexture(this.data, FIELD_N, FIELD_N, THREE.RGBAFormat, THREE.UnsignedByteType);
     t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = t.minFilter = THREE.LinearFilter; t.generateMipmaps = false; t.needsUpdate = true;
-    this.amp = [(PROFILES[1][0] + PROFILES[3][0]) / 2, (PROFILES[1][1] + PROFILES[3][1]) / 2, PROFILES[3][2] * 0.5, PROFILES[3][3] * 0.6, 1];
+    // round 15 (Leif 12-01 214949: "light must flicker"): the grid's pools hid a +-7 % signal after the tone curve; the
+    // grid flame now breathes at torch strength x1.5 and gusts deeper (still slow noise, 0.4-8 Hz, never a strobe)
+    this.amp = [PROFILES[3][0] * 1.2, PROFILES[3][1] * 1.7, PROFILES[3][2] * 1.8, PROFILES[3][3] * 1.3, 1];
   }
   update(t, cx, cz) {   // camera position in blocks
     const D = this.data, N = FIELD_N, ox = Math.floor(cx / FIELD_CELL) - N / 2, oz = Math.floor(cz / FIELD_CELL) - N / 2;

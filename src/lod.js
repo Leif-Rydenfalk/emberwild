@@ -196,7 +196,7 @@ export class Lod {
       const again = tries < 2;
       setTimeout(() => {
         this.startWorkers(again ? urls : urls.slice(1), again ? tries + 1 : 0);
-        this.pausedAll = this.pausedStruct = undefined;          // new workers: send the pause state again
+        this.pausedAll = this.pausedStruct = this.pausedAllow = undefined;          // new workers: send the pause state again
         for (const nw of this.workers) nw.postMessage(this.initMsg());
         this.resend = true;
       }, again ? 1500 * (tries + 1) : 0);
@@ -296,10 +296,36 @@ export class Lod {
     // preview cubes round the player against 301 of 349 and real terrain with it off, while the chunk streaming was as
     // good either way (scratchpad r14/stream-tree2 vs stream-tree3)
     const pauseNear = !pauseAll && !!this._pauseNear && (this.lodNearOn ??= /[?&]lodnear=1(&|$)/.test(globalThis.location?.search || ''));
-    if (pauseAll !== this.pausedAll || pauseStruct !== this.pausedStruct || pauseNear !== this.pausedNear) {
-      this.pausedAll = pauseAll; this.pausedStruct = pauseStruct; this.pausedNear = pauseNear;
+    // round 15 worker budget (Leif's M1 dumps 2026-12-01/02: a chunk section took 13-40 ms of worker time while the 3 LOD
+    // workers were idle and 300-5,200 ms while 2-3 of them were busy: 5 chunk + 3 LOD workers + main on 8 cores). At most
+    // cores - 2 workers busy at once across chunk + LOD: the LOD workers from the end of the list (the ring worker first,
+    // then the second tile worker) are HELD (no step at all, messages still answered) while that many chunk workers have
+    // jobs out. Floor: one LOD worker always runs (the far view never stops), except while the 5 x 5 columns round the player
+    // are missing (world.js nearHoles), at most 10 s at a stretch, when the chunk workers get every core. Re-judged twice a
+    // second; a hold lasts at least 500 ms. Never on 4-core machines with 2 chunk + 1 LOD worker (allow = 1 = all).
+    // `?wbudget=0` turns it off. Telemetry: lod.stats.budget, lod.wk[].pause 'H', stream.stats.busyWorkers (his reports)
+    let allow = this.workers.length;
+    if (!pauseAll && this.workers.length && (this.budgetOn ??= !/[?&]wbudget=0(&|$)/.test(globalThis.location?.search || '')) && !this.game.mobile) {
+      const tb = performance.now();
+      if (tb - (this._bT || 0) >= 500) {
+        this._bT = tb;
+        const cores = navigator.hardwareConcurrency || 4, max = Math.max(2, cores - 2), busy = W?.stats?.busyWorkers | 0;
+        const nh = (W?._nh | 0) > 0;
+        if (!nh) this._bNh = 0; else if (!this._bNh) this._bNh = tb;
+        const floor = nh && tb - this._bNh < 10000 ? 0 : 1;
+        this._bAllow = Math.max(floor, Math.min(this.workers.length, max - busy));
+        const B = this.stats.budget || (this.stats.budget = { cores, max, busy: 0, allow: this.workers.length, holds: 0, heldMs: 0, floor0Ms: 0 });
+        if (this._bAllow < B.allow) B.holds++;
+        if (B.allow < this.workers.length) B.heldMs += tb - (this._bT0 || tb);
+        if (B.allow === 0) B.floor0Ms += tb - (this._bT0 || tb);
+        this._bT0 = tb; B.busy = busy; B.allow = this._bAllow;
+      }
+      allow = this._bAllow ?? this.workers.length;
+    }
+    if (pauseAll !== this.pausedAll || pauseStruct !== this.pausedStruct || pauseNear !== this.pausedNear || allow !== this.pausedAllow) {
+      this.pausedAll = pauseAll; this.pausedStruct = pauseStruct; this.pausedNear = pauseNear; this.pausedAllow = allow;
       if (pauseNear) this.stats.nearPauses = (this.stats.nearPauses || 0) + 1;
-      for (const wk of this.workers) wk.postMessage({ t: 'pause', all: pauseAll, struct: pauseStruct, near: pauseNear });
+      this.workers.forEach((wk, i) => wk.postMessage({ t: 'pause', all: pauseAll, struct: pauseStruct, near: pauseNear, hold: i >= allow }));
       if (!pauseStruct) this.resend = true;                    // streaming calmed: queue the structure jobs now
     }
     if (this.structMore && !pauseStruct && this.frame % 120 === 0) { this.structMore = false; this.resend = true; }

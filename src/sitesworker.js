@@ -8,26 +8,50 @@ import * as WG from './worldgen.js';
 import { importSource } from './mcimport/blend.js';
 import { match, plainSite } from './sitescan.js';
 import { nodeAt, siteRecord, nodesFor } from './plan3d/index.js';
-import { lootParts } from './structures.js';
+import { lootParts, SITES_CHANNEL, tpKey } from './structures.js';
+globalThis.EW_SITES_WORKER = true;   // this thread's generator shares, it never adopts (structures.js shareListen)
 
 let gen = null, key = null;
 // warm requests: the site-cache entries (structures.js st.sites: raw candidates, spaced cells, land.js records) that a
 // near() over the box reads or writes are sent back, so the main thread's structureAt / find / near round the player
 // hit its cache instead of planning cold cells in a frame (a cold structureAt was up to ~200 ms: spawning, villagers)
 let rec = null;
+// every site object is copied when first stored (PRISTINE), before a plan moves or resizes it (structgen planners set
+// site.r / x / z / y): the chunk workers adopt these copies (structures.js adoptShared), the values they would derive
+const PRISTINE = new WeakMap();
 function watch(st) {
   const m = st.sites; if (m._watched) return; m._watched = true;
   const get = m.get.bind(m), set = m.set.bind(m), has = m.has.bind(m);
   m.get = (k) => { if (rec) rec.add(k); return get(k); };
   m.has = (k) => { if (rec) rec.add(k); return has(k); };
-  m.set = (k, v) => { if (rec) rec.add(k); return set(k, v); };
+  m.set = (k, v) => { if (rec) rec.add(k); if (v && typeof v === 'object' && !PRISTINE.has(v)) { let c = null; try { c = structuredClone(v); } catch { /* not plain: not shared */ } PRISTINE.set(v, c); } return set(k, v); };
+}
+// (2026-12-03) the warm-up's cells and reaches go to the chunk workers too (BroadcastChannel; structures.js adoptShared)
+let bc = null;
+// the reach of every site in the entries, keyed as a chunk worker keys it (structures.js reachOf: kind:id:x:z of the site
+// as first derived), and the reaches measured now
+function reachOfEntries(entries, RC, fresh) {
+  const out = new Map(fresh);
+  for (const [, v] of entries) { const c = v && PRISTINE.get(v); if (!c) continue; const k = (c.kind || c.type) + ':' + c.id + ':' + c.x + ':' + c.z, r = RC.get(k); if (r !== undefined) out.set(k, r); }
+  return [...out];
+}
+// entries as first derived: each site's pristine copy (one copy per object, so a raw candidate and its cell stay one object)
+function pristine(entries) {
+  const e = [];
+  for (const [k, v] of entries) { if (!v || typeof v !== 'object') { e.push([k, v]); continue; } const c = PRISTINE.get(v); if (c) e.push([k, c]); }
+  return e;
+}
+function share(e, reach) {
+  if (gen?.imp) return;
+  try { bc ||= new BroadcastChannel(SITES_CHANNEL); } catch { return; }
+  if (e.length || reach.length) try { bc.postMessage({ seed: gen.seed, tp: tpKey(), entries: e, reach }); } catch { /* the workers derive them */ }
 }
 self.onmessage = (e) => {
   const m = e.data;
   let out = null, err = null;
   try {
     const k = m.seed + '|' + (m.imported ? JSON.stringify(m.imported).length : 0);
-    if (!gen || key !== k) { gen = new WG.WorldGen(m.seed); if (m.imported) gen.setImported?.(importSource(m.imported)); key = k; }
+    if (!gen || key !== k) { gen = new WG.WorldGen(m.seed); if (m.imported) gen.setImported?.(importSource(m.imported)); key = k; watch(gen.st); }
     if (m.under) {        // an underworld site's living record (src/plan3d/living.js): plain data, no plan
       const n = nodeAt(gen, m.gx, m.gy, m.gz), r = n ? siteRecord(gen, n) : null;
       const rec = r ? { kind: r.kind, id: r.id, x: r.x, y: r.y, z: r.z, r: r.r, residents: r.residents || null, town: r.town ? JSON.parse(JSON.stringify(r.town)) : null, sounds: (r.sounds || []).map(s => ({ x: s.x, y: s.y, z: s.z, r: s.r, tag: s.tag })) } : null;   // town: the plain town record (villagers' under towns, round 4)
@@ -79,8 +103,13 @@ self.onmessage = (e) => {
       // with reach (round 4): the structures' true reach (reachOf: their whole plan, up to ~1.8 s for a castle) is measured
       // here and sent back, so the main thread's find() / structureAt never plans a castle to learn how far it reaches
       const RC = gen.st._reachC || (gen.st._reachC = new Map()), had = new Set(RC.keys()); let reach = [];
-      try { const got = gen.st.near(m.dim | 0, m.x0, m.z0, m.x1, m.z1, (m.dim | 0) === 0); if ((m.dim | 0) === 0) for (const st of got) gen.st.reachOf(st); } finally { const keys = rec; rec = null; out = []; for (const kk of keys) if (gen.st.sites.has(kk)) out.push([kk, gen.st.sites.get(kk)]); for (const [kk, r] of RC) if (!had.has(kk)) reach.push([kk, r]); }
-      self.postMessage({ id: m.id, entries: out, reach, err: null });   // structured clone keeps shared site objects shared
+      let all = [];   // every reach in the box (a chunk worker that started later lacks the older ones too)
+      try { const got = gen.st.near(m.dim | 0, m.x0, m.z0, m.x1, m.z1, (m.dim | 0) === 0); if ((m.dim | 0) === 0) for (const st of got) gen.st.reachOf(st); } finally { const keys = rec; rec = null; out = []; for (const kk of keys) if (gen.st.sites.has(kk)) out.push([kk, gen.st.sites.get(kk)]); for (const [kk, r] of RC) if (!had.has(kk)) reach.push([kk, r]); all = reachOfEntries(out, RC, reach); }
+      // (2026-12-03) the pristine copies: a planned site carries its plan (closures over the terrain: "could not be
+      // cloned"), so this reply failed whenever the box held a planned structure, i.e. nearly always (reachOf plans them)
+      const clean = pristine(out);
+      self.postMessage({ id: m.id, entries: clean, reach, err: null });   // structured clone keeps shared site objects shared
+      if ((m.dim | 0) === 0) share(clean, all);
       return;
     }
     const f = { kinds: m.kinds || null, re: m.re ? m.re.map(r => new RegExp(r)) : null };

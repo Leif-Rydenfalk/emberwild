@@ -56,7 +56,7 @@ export const GROUND = [
 
 // ---------- shaders ----------
 const VERT = `
-uniform sampler2D surf, tintMap; uniform float surfS, sFine, dens0, gR, time, windStr, pxW;
+uniform sampler2D surf, tintMap, cano; uniform vec4 heldLight; uniform vec3 heldLightColor; uniform float surfS, sFine, dens0, gR, time, windStr, pxW, bitsOn;
 uniform vec4 ring;                                       // this draw's lattice: spacing, half side (cells), chebyshev radius, inner radius
 uniform vec2 ringR;                                      // the first two rings' radii (density knees)
 uniform vec2 windDir; uniform vec4 push[8]; uniform float pushN;
@@ -93,7 +93,17 @@ void main(){
   vec2 fine = floor(cc * (s / sFine) + 0.5);             // the fine-lattice cell this blade belongs to (the same blade from every ring)
   vec2 hp = mod(fine, 4096.0);
   vec4 A = hash42(hp);
-  vec2 wp = (fine + 0.5) * sFine;                           // the root: a texel centre of the block's 16-texel grid (pixel art)
+  // rank inside the 4x4 fine block: 0 = the coarsest lattice, 1..3 the middle one, the rest the fine one; the coarse lattices
+  // are subsets of the fine one (a blade never changes with its ring). Round 15 (Leif: a circle pattern from above): a blade
+  // of the coarse lattices lands on a hashed texel of its own 4x4 (2x2) block instead of the lattice point (no grid, no moire),
+  // and its threshold is hashed (not the cell's position in the block), so the density's fade never draws rings.
+  vec2 m4 = mod(fine, 4.0), m2 = mod(fine, 2.0);
+  float rank, thBase;
+  vec2 jit = vec2(0.0);
+  if (m4 == vec2(0.0)) { rank = 0.0; thBase = A.z * 0.95; jit = floor(hash42(hp + 201.3).xy * 4.0); }
+  else if (m2 == vec2(0.0)) { rank = 1.0; thBase = 0.55 + A.z * 3.3; jit = floor(hash42(hp + 201.3).xy * 2.0); }
+  else { rank = 4.0 + A.w * 12.0; thBase = rank + A.z * 0.5; }
+  vec2 wp = (fine + 0.5 + jit) * sFine;                     // the root: a texel centre of the block's 16-texel grid (pixel art)
   ivec2 ti = ivec2(mod(floor(wp), surfS));
   vec4 T = floor(texelFetch(surf, ti, 0) * 255.0 + 0.5);
   float type = mod(T.b, 16.0);
@@ -103,20 +113,21 @@ void main(){
   float mx = 2.5 * projectionMatrix[0][0], my = 2.5 * projectionMatrix[1][1];   // room for a tall blade leaning toward the camera at the screen edge
   if (abs(c0.x) > c0.w + mx || c0.y > c0.w + my || c0.y < -c0.w - my) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
   float d = length(wp - cameraPosition.xz);
-  // rank inside the 4x4 fine block: 0 = the coarsest lattice, 1..3 the middle one, 4..16 the rest; a blade exists where
-  // rank + h < density (per 4x4 block), so each coarser ring draws exactly the finer ring's survivors
-  vec2 m4 = mod(fine, 4.0), m2 = mod(fine, 2.0);
-  float rank;
-  if (m4 == vec2(0.0)) rank = 0.0;
-  else if (m2 == vec2(0.0)) rank = (m4.x > 1.5 ? 1.0 : 0.0) + (m4.y > 1.5 ? 2.0 : 0.0);
-  else rank = 4.0 + A.w * 12.0;
-  float th = rank + A.z * 0.5;
+  // a blade exists where its threshold < density (per 4x4 block), so each coarser ring draws exactly the finer ring's survivors
+  float th = thBase;
   // density per 4x4 fine block by distance: dens0 at the feet, 4 at the first knee, 1 at the second, then the far ring complete
   float dens = d < ringR.x ? mix(dens0, 4.0, smoothstep(2.0, ringR.x, d)) : mix(4.0, 1.0, smoothstep(ringR.x, ringR.y, d));
-  const float DM[11] = float[11](0.0, 1.0, 0.7, 0.45, 0.3, 0.3, 0.2, 0.5, 0.6, 0.5, 0.12);
+  const float DM[11] = float[11](0.0, 1.0, 0.7, 0.45, 0.0, 0.3, 0.2, 0.5, 0.6, 0.5, 0.12);
   float alt = T.b > 127.5 ? 1.0 : 0.0;
   float dm = DM[int(type)] * (mod(floor(T.b / 64.0), 2.0) > 0.5 ? 0.6 : 1.0);    // fewer blades where a plant block already stands
-  float grow = clamp((dens * dm - th) * 2.0, 0.0, 1.0);     // grows out of the ground as the density reaches this blade
+  float fallK = floor(texelFetch(cano, ti, 0).b * 255.0 + 0.5);   // a leaf crown this far above the ground (0 = none)
+  if (fallK > 0.5 && fallK < 2.5) dm = 0.0;                 // under a low crown: the blades would show through the leaf sprites' gaps
+  // ?gfbits=1 (default off): ground bits in the field's own sprites, from the stable coarse lattice (a few per 16x16 column):
+  // twigs under trees, stones and twigs on bare dirt and paths (a short leaning stick, a 2x2-texel pebble)
+  float bitP = bitsOn > 0.5 && rank < 0.5 ? (type == 4.0 || type == 10.0 ? 0.012 : fallK > 0.5 && type < 6.5 ? 0.03 : 0.0) : 0.0;
+  vec4 J2 = hash42(hp + 9.9);
+  bool bit = J2.x < bitP;
+  float grow = bit ? 1.0 : clamp((dens * dm - th) * 2.0, 0.0, 1.0);     // grows out of the ground as the density reaches this blade
   float far = 1.0 - smoothstep(gR * 0.75, gR, d);           // the far edge shrinks into the ground
   if (grow <= 0.0 || far <= 0.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
   vec4 B = hash42(hp + 57.31), C = hash42(hp + 113.7);
@@ -131,16 +142,18 @@ void main(){
   else if (type != 6.0 && type < 6.5 && rank < 3.5 && pat3 > 0.74 && B.x < 0.3) kind = 3.0;
   // spore stalks (mycelium-likes), ember-tipped wires (nylium-likes), moss sporophytes: a 1-texel stalk with a bright tip
   if (kind == 0.0 && rank < 3.5 && ((type == 7.0 && B.x < 0.22) || (type == 8.0 && B.x < 0.3) || (type == 2.0 && pat3 > 0.5 && B.x < 0.12))) kind = 4.0;
+  if (bit) kind = (fallK > 0.5 || J2.y < 0.3) ? 5.0 : 6.0;
   float flowerKind = floor(h21(floor(blk / 7.0) + 2.2) * 5.99);
   // the blade (pixel art, Leif 2026-11-29: "it must be stylized pixel-art ... not normal triangles"): a column of world
   // texels (1/16 block, never under one screen pixel), a whole number of rows tall; lean, wind and pushers shift each row by
   // whole texels (a stair-stepped pixel spine, moving texel by texel), flat colour steps per row. One camera-facing quad per
   // blade spans the spine's reach; the fragment shader keeps only the blade's own texels (hard pixel edges, no thin tris).
   float hb = B.y, tuft = 0.8 + 0.4 * cfn(wp / 3.5 + 1.3);
-  float hgt = kind == 0.0 ? (0.19 + 0.32 * hb * hb) * tuft * (type == 2.0 || type == 6.0 ? 0.55 : type == 7.0 ? 0.4 : type == 8.0 ? 0.7 : type == 4.0 || type == 5.0 ? 0.6 : type == 10.0 ? 0.45 : 1.0) : kind == 1.0 ? 0.55 + 0.4 * hb : kind == 2.0 ? 0.36 + 0.2 * hb : kind == 4.0 ? (type == 2.0 ? 0.12 : 0.2) + 0.12 * hb : 0.14 + 0.06 * hb;
+  float hgt = kind == 0.0 ? (0.19 + 0.32 * hb * hb) * tuft * (type == 2.0 || type == 6.0 ? 0.55 : type == 7.0 ? 0.4 : type == 8.0 ? 0.7 : type == 4.0 || type == 5.0 ? 0.6 : type == 10.0 ? 0.45 : 1.0) : kind == 1.0 ? 0.55 + 0.4 * hb : kind == 2.0 ? 0.36 + 0.2 * hb : kind == 4.0 ? (type == 2.0 ? 0.12 : 0.2) + 0.12 * hb : kind == 5.0 ? 0.13 + 0.09 * hb : kind == 6.0 ? 0.1 : 0.14 + 0.06 * hb;
   float leanA = B.w * 6.2832, leanL = (0.04 + 0.32 * C.x * C.x) * hgt, curve = 1.3 + 1.4 * C.y;
   float stiff = 0.25 + 0.75 * C.z, freq = 1.1 + 1.7 * C.w, phase = A.z * 6.2832;
-  hgt *= grow * far;
+  if (kind > 4.5) { leanL = kind == 5.0 ? hgt * (0.7 + 0.3 * C.x) : 0.0; curve = 1.0; }   // a twig leans on the ground, a pebble stands
+  hgt *= kind > 4.5 ? far : grow * far;
   // wind: travelling gusts along the wind (18 and 6 block waves, drifting), flutter at the blade's own frequency and phase
   float along = dot(wp, windDir);
   float g1 = sin(along * 0.35 - time * 2.2 + 2.0 * sin(dot(wp, vec2(0.11, 0.07)) + time * 0.4));
@@ -156,7 +169,7 @@ void main(){
     vec4 P = push[k]; vec2 dp = wp - P.xz; float L = length(dp);
     if (L < P.w && abs(ty - P.y) < 1.6) { float f = 1.0 - L / P.w; pushOff += dp / max(L, 0.05) * f * 0.8 * hgt; squash *= 1.0 - f * 0.5; }
   }
-  vec2 lean = vec2(cos(leanA), sin(leanA)) * leanL, bend = wind + pushOff;
+  vec2 lean = vec2(cos(leanA), sin(leanA)) * leanL, bend = kind > 4.5 ? vec2(0.0) : wind + pushOff;
   float sag = min(length(lean + bend) / max(hgt, 1e-3), 1.2);
   vec2 toCam = cameraPosition.xz - wp; float dist = max(length(toCam), 1e-3); toCam /= dist;
   vec2 rt = vec2(-toCam.y, toCam.x);
@@ -164,7 +177,7 @@ void main(){
   float H = floor(hgt / tex + 0.5);                        // rows
   if (H < 1.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
   float leanR = dot(lean, rt) / tex, windR = dot(bend, rt) / tex;   // the spine's reach across the view, texels at the tip
-  float W = kind == 3.0 ? 3.0 : kind == 1.0 ? 2.0 : (kind == 0.0 && B.z > 0.92 && H > 5.0 ? 2.0 : 1.0);
+  float W = kind == 3.0 ? 3.0 : kind == 1.0 || kind == 6.0 ? 2.0 : (kind == 0.0 && B.z > 0.92 && H > 5.0 ? 2.0 : 1.0);
   float lo = min(0.0, leanR) + min(0.0, windR) - (W > 2.5 || kind == 2.0 ? 1.5 : 0.5) - 0.5;
   float hi = max(0.0, leanR) + max(0.0, windR) + (W > 2.5 || kind == 2.0 ? 1.5 : W - 0.5) + 0.5;
   float xt = mix(lo, hi, position.x + 0.5), yt = position.y * H;
@@ -183,6 +196,8 @@ void main(){
   float pt = cfn(wp / 6.0 + 7.7) * 2.0 - 1.0;
   col *= vec3(1.0 + 0.05 * pt, 1.0 + 0.03 * pt, 1.0 - 0.05 * pt) * (0.9 + 0.2 * cfn(wp / 4.0 + 2.2));
   if (kind == 3.0) col *= vec3(0.75, 0.85, 0.8);
+  if (kind == 5.0) col = vec3(0.17, 0.1, 0.045) * (0.8 + 0.5 * B.y);
+  if (kind == 6.0) col = vec3(0.2, 0.19, 0.18) * (0.75 + 0.6 * B.y);
   col *= mix(0.62, 1.0, smoothstep(0.0, 0.85, hb));   // the short blades stand in the shade of the tall ones: depth in the sward from above
   if (kind == 1.0) col *= vec3(1.03, 1.0, 0.95);
   float dry = (C.x > (type == 9.0 ? 0.45 : type == 3.0 ? 0.8 : 0.93) && kind == 0.0) ? 1.0 : 0.0;
@@ -195,6 +210,7 @@ void main(){
   if (vibOn > 0.5 && d3 < 60.0) sunVis = mix(vibShadow(c0.xy / c0.w, d3), sunVis, smoothstep(48.0, 60.0, d3)) * smoothstep(0.05, 0.35, sky);
   if (cshadow > 0.0 && keyDir.y > 0.05 && ty < cy && d3 < 160.0) sunVis *= 1.0 - cshadow * cloudCover(wp + keyDir.xz / keyDir.y * (cy - ty), ccover);
   vLight = skyLight * sky * sky + keyRad * 0.6 * max(keyDir.y, 0.15) * sunVis + torchLight * vec3(1.0, 0.48, 0.15) * blkL * blkL + ambient;
+  if (heldLight.w > 0.0) { float hh = clamp(1.0 - distance(vec3(wp.x, ty + 0.2, wp.y), heldLight.xyz) / heldLight.w, 0.0, 1.0); vLight += pow(heldLightColor, vec3(2.2)) * pow(hh, 3.4) * 2.3; }   // the torch in hand (world.js heldLight), as the terrain
   // the key light through a translucent blade toward the sun: a warm rim (x t in the fragment, strongest at the tip)
   float rim = 0.12 * sunVis * pow(max(dot(normalize(vec3(wp.x, ty, wp.y) - cameraPosition), keyDir), 0.0), 4.0);
   vF = vec3(smoothstep(fogNear, fogFar, d3), 1.0 - smoothstep(gR * 0.85, gR, d), rim);
@@ -299,6 +315,7 @@ void main(){
 const PLANT_V = `
 uniform sampler2D plantTex, tintMap, tileInfo; uniform float surfS, time, windStr, plantR, cols, rows; uniform vec2 windDir;
 uniform vec4 push[8]; uniform float pushN; uniform float modelR;
+uniform vec4 heldLight; uniform vec3 heldLightColor;
 uniform vec3 skyLight, ambient, keyDir, keyRad, torchLight; uniform float fogNear, fogFar;
 varying vec2 vF2; varying vec3 vLight, vTint; varying vec4 vX;   // vF2: tile uv; vX: fog, edge fade, sway amount, stem seed
 flat varying float vTileP, vMf;
@@ -353,6 +370,7 @@ void main(){
   vTint = kind > 0.5 && kind < 2.5 ? pow(tintDef * texelFetch(tintMap, ivec2(mod(cell, 1024.0)), 0).rgb * 2.0, vec3(2.2)) : vec3(1.0);
   float A = P0.a, sky = floor(A / 16.0) / 15.0, blkL = mod(A, 16.0) / 15.0;
   vLight = (skyLight * sky * sky + keyRad * 0.6 * max(keyDir.y, 0.15) * smoothstep(0.8, 1.0, sky) + torchLight * vec3(1.0, 0.48, 0.15) * blkL * blkL + ambient) * (hang ? 1.0 : mix(0.62, 1.0, min(t * 1.6, 1.0)));
+  if (heldLight.w > 0.0) { float hh = clamp(1.0 - distance(vec3(ctr.x, y0 + 0.5, ctr.y), heldLight.xyz) / heldLight.w, 0.0, 1.0); vLight += pow(heldLightColor, vec3(2.2)) * pow(hh, 3.4) * 2.3; }   // the torch in hand
   float d3 = distance(pw, cameraPosition);
   vX = vec4(smoothstep(fogNear, fogFar, d3), smoothstep(plantR * 0.8, plantR, distance(vec3(ctr.x, y0 + 0.5, ctr.y), cameraPosition)), (n > 1.5 || hang ? 0.0 : windStr * yv * (0.6 + 0.4 * gust)), H.y * 37.0);
   gl_Position = projectionMatrix * viewMatrix * vec4(pw, 1.0);
@@ -417,6 +435,7 @@ export class GrassField {
     const wu = game.world.uniforms, gu = game.grass?.u;
     this.S = 0; this.surf = null; this.R = 0;
     this.u = {
+      bitsOn: { value: /[?&]gfbits=1(&|$)/.test(globalThis.location?.search || '') ? 1 : 0 },
       surf: { value: null }, surfS: { value: 256 }, sFine: { value: 1 / 16 }, dens0: { value: 16 }, gR: { value: 48 }, pxW: { value: 0.002 },
       ringR: { value: new THREE.Vector2(8, 20) },
       push: { value: Array.from({ length: 8 }, () => new THREE.Vector4()) }, pushN: { value: 0 },
@@ -428,6 +447,7 @@ export class GrassField {
     const share = (k, def) => { this.u[k] = wu[k] || { value: def }; };
     share('tintMap', null); share('skyLight', new THREE.Color(1, 0.97, 0.9)); share('ambient', new THREE.Color(0.05, 0.05, 0.08)); share('keyDir', new THREE.Vector3(0.3, 0.9, 0.3)); share('keyRad', new THREE.Color(1.5, 1.3, 1.0)); share('torchLight', new THREE.Color(2.2, 2.15, 2.1));
     share('fogColor', new THREE.Color(0.6, 0.8, 1)); share('fogNear', 200); share('fogFar', 400); share('exposure', 0.42); share('toneInline', 0);
+    share('heldLight', new THREE.Vector4()); share('heldLightColor', new THREE.Color(1.0, 0.61, 0.2)); this.u.cano = { value: null }; this.u.leafR = { value: 20 };
     share('vibOn', 0); share('shadowK', 0.5); share('shadowTex', null); share('shadowSize', new THREE.Vector2(1, 1));
     share('cmask', null); share('cshadow', 0); share('cdrift', 0); share('ccover', 0.6); share('cy', 330); share('stormHere', 0); share('cphase', 0); share('windOff', new THREE.Vector2()); share('stormBias', 0);
     share('wmapA', null); share('wmapB', null); share('wphase', 0); share('wspan', 3072);   // the weather field (sky.js CLOUD_FIELD, one look): every uniform the chunk declares must exist here or three throws on upload
@@ -443,7 +463,6 @@ export class GrassField {
     // falling leaves: one quad per column around the camera (see LEAF_V)
     { const g = new THREE.InstancedBufferGeometry();
       g.setAttribute('position', new THREE.Float32BufferAttribute([-0.5, -0.5, 0, 0.5, -0.5, 0, 0.5, 0.5, 0, -0.5, 0.5, 0], 3)); g.setIndex([0, 1, 2, 0, 2, 3]); g.instanceCount = 0;
-      this.u.cano = { value: null }; this.u.leafR = { value: 20 };
       this.leafMesh = new THREE.Mesh(g, new THREE.ShaderMaterial({ uniforms: this.u, vertexShader: LEAF_V, fragmentShader: LEAF_F, side: THREE.DoubleSide }));
       this.leafMesh.frustumCulled = false; this.leafMesh.renderOrder = 0.5; this.leafMesh.name = 'grassfield-leaves'; this.leafMesh.visible = false;
       game.scene.add(this.leafMesh); }
@@ -458,7 +477,7 @@ export class GrassField {
     this.byName = BY_NAME;   // the game's block table (probes / dioramas: tools and specs look plants up by name)
     this.models = new PlantModels(game, this.u); this.cover = new GroundCover(game, this.u); this._mKey = ''; this._mDirty = true;
     this.type = new Uint8Array(65536); this.alt = new Uint8Array(65536); this.leaf = new Uint8Array(65536); this.sway = new Uint8Array(65536); this.refreshIds();
-    this.owner = new Map(); this.dirty = new Set(); this.queue = []; this.qi = 0; this._key = '';
+    this.sigs = new Map(); this.owner = new Map(); this.dirty = new Set(); this.queue = []; this.qi = 0; this._key = '';
     this.sunGen = 0; this._sunDir = new THREE.Vector3(0, 1, 0); this.stamp = new Map();
     // a block edit (break, place, a block set on the grass, water flowing over) rescans that one world column at once, so
     // its blades vanish / appear the same frame (Leif 2026-11-29: "the pixel grass doesn't get destroyed")
@@ -589,7 +608,22 @@ export class GrassField {
       }
     }
     this._mDirty = true;
+    if (onlyX < 0) this.sigs.set(cx + ',' + cz, this.sigOf(c, py));
     return true;
+  }
+  // the sections of this column inside the scan's height band (the column object and each section object): a column scanned
+  // before all its sections had streamed in, or whose sections were replaced, is rescanned when this list changes (Leif
+  // 2026-12-01: "why isn't grass showing up": a column scanned half-empty stayed empty until a block changed)
+  sigOf(c, py) {
+    const yTop = Math.floor(py) + 40, yBot = Math.floor(py) - 40, a = [c];
+    for (const [cy, s] of c.secs) if (cy * 16 <= yTop && cy * 16 + 15 >= yBot) a.push(cy, s);
+    return a;
+  }
+  sigSame(c, py, o) {
+    if (!o || o[0] !== c) return false;
+    const yTop = Math.floor(py) + 40, yBot = Math.floor(py) - 40; let n = 1;
+    for (const [cy, s] of c.secs) if (cy * 16 <= yTop && cy * 16 + 15 >= yBot) { if (o[n] !== cy || o[n + 1] !== s) return false; n += 2; }
+    return n === o.length;
   }
   // JS mirror of the chunk shader's plant test (world.js plantTex): does the plant layer draw the cross plant in cell (x, y, z)?
   plantCovers(x, y, z) {
@@ -653,6 +687,15 @@ export class GrassField {
     }
     // chunks were still streaming in: walk the list again after a moment (nearest first)
     if (this.qi >= this.queue.length && this._missing) { this._retryT = (this._retryT || 0) + dt; if (this._retryT > 0.5) { this.qi = 0; this._missing = false; this._retryT = 0; } }
+    if (done < per && this.queue.length) {   // a column whose sections changed since its scan (streamed in late, replaced): rescan, a few checked per frame, nearest first
+      const nq = this.queue.length; let chk = 0;
+      for (let i = 0; i < nq && chk < 48 && done < per; i++) {
+        const [cx, cz] = this.queue[(this._sigI = ((this._sigI || 0) + 1) % nq)], k = cx + ',' + cz;
+        if (this.owner.get(this.slotKey(cx, cz)) !== k) continue;
+        const c = w.chunks?.get?.(w.key(cx, cz)); chk++;
+        if (c && c.secs && !this.sigSame(c, cam.position.y, this.sigs.get(k)) && this.scanColumn(cx, cz, cam.position.y)) { this.stamp.set(k, this.sunGen); changed = true; done++; }
+      }
+    }
     if (done < per) {   // the sun moved since this column's scan: refresh one, nearest first
       for (const [cx, cz] of this.queue) { const k = cx + ',' + cz; if (this.owner.get(this.slotKey(cx, cz)) === k && (this.stamp.get(k) ?? -1) !== this.sunGen) { if (this.scanColumn(cx, cz, cam.position.y)) { this.stamp.set(k, this.sunGen); changed = true; } break; } }
     }

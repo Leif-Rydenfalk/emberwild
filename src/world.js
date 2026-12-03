@@ -33,6 +33,10 @@ const VW_NEAR = 4, VW_FAR = 2, NEAR_R2 = 16;   // vertical window (sections each
 // streaming tier 0 (the ground under and around the player and the first columns of the path ahead) goes out past the
 // in-flight cap, at most this many at a time (round 14)
 const GROUND_OUT = 16;
+// round 15: the far column under the crosshair (beyond the ring, up to FAR_AIM blocks) streams as real blocks once the
+// crosshair has rested on it FAR_AIM_DWELL ms; at most FAR_AIM_MAX such columns are held, each for FAR_AIM_HOLD ms after
+// it was last aimed at, one job out at a time (QA 2026-12-03: at 100-400 m the castle's column was never requested)
+const FAR_AIM = 400, FAR_AIM_MAX = 12, FAR_AIM_HOLD = 30000, FAR_AIM_DWELL = 500;
 const BAND_BELOW = 6, BAND_ABOVE = 30;         // surface band around the 2D surface height (blocks)
 // cubic chunks: section geometry lives in pooled region buffers of REG_XZ x REG_Y x REG_XZ sections (src/secpool.js);
 // ?reg=XxY overrides (reg=8x4: 128-block-wide regions, fewer draw calls, coarser frustum culling)
@@ -143,12 +147,20 @@ uniform vec2 windDir; uniform float windStr;   // the shared wind (waves run wit
 // water surface detail (water builder): two octaves of the wave normal map, scrolled with the wind (or along the
 // flow of a sloped river), scaled by shore distance (open sea rough, ponds calm). Returns the xz slope.
 vec2 waveSlope(vec2 p, vec2 flow, float rough){
-  vec2 w1 = windDir * (0.35 + 0.55 * windStr) + flow, w2 = vec2(-windDir.y, windDir.x) * 0.22 + flow * 0.6;
-  vec2 n1 = texture2D(waterN, (p + time * w1 * 0.6) / 11.0).rg, n2 = texture2D(waterN, (p * vec2(1.3, 0.9) + time * (w2 - w1 * 0.5)) / 4.5).rg;
-  vec2 s = (n1 - 0.5) * 2.0 * (0.5 + 0.5 * rough) + (n2 - 0.5) * 2.0 * 0.5;
-  vec2 n3 = texture2D(waterN, (p * 2.7 + time * (w1 * 1.8 + flow * 2.0)) / 3.0).rg;   // ripples: a third, fine octave on desktop
-  s += (n3 - 0.5) * 0.7 * (0.4 + 0.6 * rough);
-  return s;
+  // r15: ONE wave field (Leif: "small waves that follow the flow", "waves coherent"): five travelling sine components that all run
+  // along the same heading (the wind, or the flow of a sloped river) with small angle offsets and incommensurate wavelengths
+  // (7 .. 1.2 blocks), phase speed ~ sqrt(wavelength) like real water waves. The slope is the analytic derivative, so crests are
+  // long, aligned and coherent (not scrolling noise); the same function in the LOD sea (lod/shaders.js) is the far view's swell.
+  vec2 hd = windDir * (0.35 + 0.55 * windStr) + flow * 1.2; float hl = length(hd); vec2 D = hl > 1e-3 ? hd / hl : vec2(1.0, 0.0);
+  float sp = 0.6 + 0.8 * min(hl, 1.5);
+  vec2 s = vec2(0.0);
+  for (int i = 0; i < 5; i++) {
+    float fi = float(i), lam = 7.0 / (1.0 + fi * 0.93 + fi * fi * 0.12), k = 6.2832 / lam, ang = (fract(fi * 0.618 + 0.13) - 0.5) * 0.9;
+    vec2 Di = vec2(D.x * cos(ang) - D.y * sin(ang), D.x * sin(ang) + D.y * cos(ang));
+    float a = (0.9 - 0.13 * fi) * (i < 3 ? 0.5 + 0.5 * rough : 0.6 + 0.4 * rough);
+    s += Di * a * cos(k * dot(Di, p) - time * sp * sqrt(k) * 1.1 + fi * 1.7);
+  }
+  return s * 0.75;
 }
 uniform float hfog, hfogH, fogSky, wet;   // wet: 0..1 ground wetness (rain builds it, it dries after; main.js)
 uniform float aoK, reflOn, leafFast, fogK, scatterK;   // Options (settings baseline v3): AO strength, water reflections, fast leaves, fog, volumetric in-scatter
@@ -742,7 +754,7 @@ void main() {
       // snow settles on leaves, roofs and every open top in cold biomes (tint-map alpha: the worker's cold-biome share):
       // whole texels, a ragged pixel edge where the cover thins, open sky only
       float cov = smoothstep(0.25, 0.8, cold) * smoothstep(0.82, 0.97, lt.x) * ((flags & 8) != 0 ? 0.9 : 1.0);
-      vec2 tq = floor(vec2(dot(vP0, vec3(T1)), dot(vP0, vec3(T2))) * 16.0);
+      vec2 tq = floor(vec2(dot(vP0, vec3(T1)), dot(vP0, vec3(T2))) * 8.0);   // 2x2 texel features (Leif 2026-12-01: "one-pixel snow features too noisy, try 2x2")
       float h = hf(ivec3(int(tq.x), int(tq.y), int(cellB.y)), 0x5a0fu);
       if (h < cov * 1.15 - 0.1) { float v = hf(ivec3(int(tq.x), int(tq.y), 7), 0x2b1du); t.rgb = mix(vec3(0.74, 0.81, 0.93), vec3(0.93, 0.95, 0.99), step(0.25, v) * (0.6 + 0.4 * v)); snowC = 1.0; }
     } else if (cold > 0.25 && N.y == 0 && (flags & 8) != 0 && lt.x > 0.8) {
@@ -868,13 +880,20 @@ void main() {
 #endif
   // evil zones (sky.js EVIL_GLSL): the ground goes dark, cold and drained; holy ground warms a little
   { vec2 ev = evilAt(vWorld.xz); if (ev.x + ev.y > 0.002) { vec3 alb = t.rgb; evilShade(ev, alb, light); t.rgb = alb; } }
+  // bark (round 15; Leif 11-30 / 12-01 "logs look grey, foreground/background colour differs too much"): leaves keep a
+  // scatter floor, trunks in the shade fell to the blue sky fill and read grey-violet next to them; a trunk shares the
+  // canopy's warm bounce (sky-visible only, so caves and night stay dark) and its texels keep a little more chroma
+#ifdef LV
+  if (barkT) { light = max(light, skyLight * vec3(1.0, 0.84, 0.62) * 0.3 * skyL * skyL * daylight);
+    float bl2 = dot(t.rgb, vec3(0.299, 0.587, 0.114)); t.rgb = max(vec3(0.0), mix(vec3(bl2), t.rgb, 1.2)); }
+#endif
   vec3 c = t.rgb * light;
   if (snowy > 0.001 && Nf.y > 0.5 && sunVis > 0.2) {   // snow sparkle: a few texels glint toward the sun, twinkling with the step
     vec3 Rv = reflect(normalize(vWorld - cameraPosition), Nf); float sp = pow(max(dot(Rv, keyDir), 0.0), 18.0);
     // stable (Leif 2026-11-29: "these white dots are so noisy, they should be stable effects ... good while you're moving
     // but not when you're stationary"; "this glimmer effect is just weird"): no time term, a glint only lights where the
     // sun's mirror direction meets it, so it moves with you and holds still when you stand; by day, near, and softer
-    vec3 tp = floor(vWorld * 16.0); float tw = fract(sin(dot(tp, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
+    vec3 tp = floor(vWorld * 8.0); float tw = fract(sin(dot(tp, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
     c += keyRad * sunVis * snowy * clamp(daylight * 2.0 - 0.6, 0.0, 1.0) * (1.0 - smoothstep(16.0, 32.0, vFog)) * (step(0.985, tw) * sp * 1.1 + sp * 0.08);
   }
   if (puddle > 0.0) {
@@ -993,7 +1012,7 @@ void main() {
       // all; fix water to have the pixel-art water look"): the floor shows through the shallows, but the water always reads
       // round 12: the floor fades out with distance (32 -> 96 blocks), so at the edge of the loaded area the chunks' sea is the
       // LOD sea's opaque body (lod/shaders.js), one look across the hand-over instead of a dark seabed against an opaque sea
-      wT = exp(-vec3(0.62, 0.26, 0.15) * thick) * 0.55 * (1.0 - smoothstep(32.0, 96.0, vFog));
+      wT = exp(-vec3(0.62, 0.26, 0.15) * thick) * mix(0.82, 0.55, smoothstep(0.4, 3.0, thick)) * (1.0 - smoothstep(32.0, 96.0, vFog));
       // body colour = the LOD sea's (lod/shaders.js colOf + its lighting) from the real vertical depth, so chunk water,
       // the surface ring's water and the far LOD sea are one colour; the tinted water tile (c) adds its pattern up close
       float dV = thick * abs(Vd.y);
@@ -1027,7 +1046,7 @@ void main() {
       // (open sea: a broad glittering path, a pond: a sharp dot); Classic keeps a flat-normal sky Fresnel only
       vec3 nR = wn;
       vec3 R = reflect(Vd, nR); R.y = abs(R.y);   // waves never mirror below the horizon
-      float fr = 0.02 + 0.98 * pow(1.0 - max(dot(-Vd, nR), 0.0), 5.0);
+      float fr = 0.05 + 0.95 * pow(1.0 - max(dot(-Vd, nR), 0.0), 2.6);   // r15 wet: a stronger reflection at mid angles (was 0.02 + Schlick^5)
       fr = min(1.0, fr + ripA);   // the crest texels catch the sky
       // grazing views (Leif: water at a low angle read as a pale white mirror): a wavy surface never mirrors fully - the
       // facets tilted toward you show the water's body between the reflecting ones, more so the rougher it is - so the
@@ -1044,7 +1063,7 @@ void main() {
 #endif
       if (reflOn > 0.5) {
         vec3 H = normalize(keyDir - Vd);
-        float spec = pow(max(dot(wn, H), 0.0), mix(900.0, 140.0, rough)) * mix(45.0, 12.0, rough);
+        float spec = pow(max(dot(wn, H), 0.0), mix(1200.0, 180.0, rough)) * mix(70.0, 18.0, rough);   // r15: a sharper, hotter sun glint
         // sparkles: single texels in the sun's path flash and die (5 a second, each texel its own phase)
         vec2 tid = floor(vWorld.xz * 16.0);
         float tw = hash1(tid * 0.731 + floor(time * 5.0 + hash1(tid) * 5.0) * 0.137);
@@ -2375,7 +2394,11 @@ export class World {
     if (c.editT && m.urgent) {
       const o = performance.timeOrigin, t = performance.now();
       this.stats.editMs = t - c.editT; this.stats.editMsMax = Math.max(this.stats.editMsMax || 0, this.stats.editMs);
-      this.stats.editTrace = { toWorker: m.rt - o - c.editT, inWorker: m.wt - m.rt, toMain: m.at - m.wt, inQueue: t + o - m.at };
+      // the worker's clock (rt, st, wt) is not main's (its own timeOrigin: toWorker came out negative in Leif's dumps), so
+      // only same-clock differences are kept: waitInWorker = received -> started (behind the section in progress and the
+      // queue), inWorker = started -> answered, inQueue = main's inbox; transit = the rest of the total (both message hops)
+      const inWorker = m.wt - (m.st || m.rt), waitW = m.st ? m.st - m.rt : 0, inQ = t + o - m.at;
+      this.stats.editTrace = { total: Math.round(this.stats.editMs), waitInWorker: Math.round(waitW), inWorker: Math.round(inWorker), inQueue: Math.round(inQ), transit: Math.round(this.stats.editMs - inWorker - waitW - inQ) };
       c.editT = 0;
     }
     // its sections join the column's queued swap (every message's sections land, in order, in one swap)
@@ -2685,7 +2708,8 @@ export class World {
     if (!cam || !this.game.gen?.col || this.dim !== 0) return null;
     const now = performance.now(); if (now - (this._aimT || 0) < 250) return this._aim;
     this._aimT = now;
-    const d = _dir.set(0, 0, -1).applyQuaternion(cam.quaternion), o = cam.position, reach = rd * CW;
+    const farOn = this.farAimOn ??= !/[?&]faraim=0(&|$)/.test(globalThis.location?.search || '');
+    const d = _dir.set(0, 0, -1).applyQuaternion(cam.quaternion), o = cam.position, reach = Math.max(rd * CW, farOn ? FAR_AIM : 0);
     let hit = null;
     try {
       for (let t = 4; t <= reach; t += 4) {
@@ -2694,8 +2718,46 @@ export class World {
         if (y <= Math.max(c.h, c.water ?? -1e9) + 1) { hit = [Math.floor(x / CW), Math.floor(z / CW)]; break; }
       }
     } catch { hit = null; }
-    if (hit && (hit[0] - pcx) * (hit[0] - pcx) + (hit[1] - pcz) * (hit[1] - pcz) > rd * rd + 1) hit = null;
+    // beyond the ring: the far aim (farAimTick) once the crosshair has rested on the same column for FAR_AIM_DWELL
+    let far = null;
+    if (hit && (hit[0] - pcx) * (hit[0] - pcx) + (hit[1] - pcz) * (hit[1] - pcz) > rd * rd + 1) { far = hit; hit = null; }
+    const fk = far ? this.key(far[0], far[1]) : null;
+    if (fk !== this._aimFarK) { this._aimFarK = fk; this._aimFarT = now; }
+    if (fk && now - this._aimFarT >= (this.farAimDwell ?? FAR_AIM_DWELL)) {
+      const F = this.farAim || (this.farAim = new Map()), e = F.get(fk);
+      if (e) e.t = now; else { F.set(fk, { cx: far[0], cz: far[1], t: now }); this.stats.farAimAsked = (this.stats.farAimAsked || 0) + 1; }
+      if (F.size > FAR_AIM_MAX) { let ok = null, ot = Infinity; for (const [k, v] of F) if (v.t < ot) { ot = v.t; ok = k; } if (ok) F.delete(ok); }
+    }
     return (this._aim = hit);
+  }
+  // the far-aim columns (aimColumn): outside the ring they are created, asked for their surface band only (one job out at a
+  // time, past the cap like the ground, bounded by GROUND_OUT), spared by the eviction and by cancelStale while held, and
+  // forgotten FAR_AIM_HOLD after the crosshair left them (the eviction then takes the column). Inside the ring the ring
+  // loop owns the column. Edits made into them persist (setMany: modified + the workers' overlay) whatever has landed.
+  farAimTick(pcx, pcz, rd) {
+    const F = this.farAim; if (!F?.size) { if (this.stats.farAimHeld) this.stats.farAimHeld = 0; return; }
+    const now = performance.now(); let out = 0;
+    for (const o of this.out.values()) if (F.has(o.k)) out++;
+    for (const [k, e] of F) {
+      if (now - e.t > FAR_AIM_HOLD) { F.delete(k); continue; }
+      const dx = e.cx - pcx, dz = e.cz - pcz; if (dx * dx + dz * dz <= rd * rd + 1) continue;   // the ring loop has it
+      let c = this.cols.get(k);
+      if (!c) { c = { cx: e.cx, cz: e.cz, fadeT: null, secs: new Map(), light: new Map(), conn: new Map(), slots: new Map(), needVol: new Set(), has: new Set(), sb: new Map(), meshes: [], sent: [], sig: '', want: new Set(), jobs: 0, ready: false, band: undefined }; this.cols.set(k, c); }
+      if (c.jobs || out >= 1) continue;
+      const b = this.band(c); if (!b) continue;
+      const list = []; for (let cy = b[0]; cy <= b[1]; cy++) list.push(cy);
+      const sig = 'far:' + list.join();
+      if (c.sig === sig) continue;
+      const want = new Set(list);
+      for (const cy of new Set([...c.has, ...c.secs.keys()])) if (!want.has(cy)) this.dropSec(c, cy);
+      c.want = want; c.sent = list; c.sig = sig; this._lc = null;
+      const data = list.filter(cy => !c.secs.has(cy)), need = list.filter(cy => !c.has.has(cy));
+      if (!data.length && !need.length) { this.checkReady(c); continue; }
+      const vp = list.map(cy => +Math.abs(cy - b[1]).toFixed(2));   // the top of the band (what the crosshair sees) first
+      if (this.job(c, -6, { data, need, list, vp, stream: true, ground: true, vol: this.lvOn ? [...need] : [] }) !== false) out++;
+      else c.sig = '';
+    }
+    this.stats.farAimHeld = F.size; this.stats.farAimOut = out;
   }
   // jobs already queued in the workers follow the view: when the camera turns, their priority is sent again
   // (not cancelled), so what you now face is meshed before what you turned away from
@@ -2856,16 +2918,19 @@ export class World {
       room--;
     }
     this.stats.held = held.length; this.stats.behindHeld = behindHeld;
+    // chunk workers with a streaming job out right now (the LOD worker budget, lod.js: at most cores - 2 busy workers in all)
+    { let bw = 0; for (const n of perW.values()) if (n > 0) bw++; this.stats.busyWorkers = bw; this.stats.workersN = this.workers.length; }
     if (held.length) this.cancelOutranked(held);
     // grow the ring once the current one is (nearly) in
     if (!cand.length && this.stats.inflight < this.workers.length * 2 && this.rdCur < this.rd) this.rdCur++;
     if (!cand.length) this.pregenTick(pcx, pcz, fx, fz);   // only with the whole ring in (it must never take CPU from it)
-    const drop = [], tDrop = performance.now();
+    this.farAimTick(pcx, pcz, rd);
+    const drop = [], tDrop = performance.now(), FA = this.farAim;
     for (const [k, c] of this.cols) {
       const dx = c.cx - pcx, dz = c.cz - pcz;
       // eviction is time-sliced (~3 ms a call, the rest next call): a fast flight or a teleport left hundreds of
       // columns at once, every section freed in one frame (world.update 0.2-0.55 s on Leif's M1)
-      if (dx * dx + dz * dz > (this.rd + 3) * (this.rd + 3) && (drop.length < 2 || performance.now() - tDrop < 3)) {
+      if (dx * dx + dz * dz > (this.rd + 3) * (this.rd + 3) && !FA?.has(k) && (drop.length < 2 || performance.now() - tDrop < 3)) {
         // every section goes on its own (its range in the region buffers, its light slot, its blocks)
         for (const cy of new Set([...(c.has || []), ...c.secs.keys()])) this.dropSec(c, cy);
         { const pre = c.cx + ',' + c.cz + ','; for (const ok of [...this.overrides.keys()]) if (ok.startsWith(pre)) this.dropOverride(ok); }   // its instant-edit meshes too
@@ -2912,7 +2977,7 @@ export class World {
       if (o.u || o.cx) continue;
       const c = o.c || this.cols.get(o.k); if (!c) continue;
       const dx = c.cx - pcx, dz = c.cz - pcz, d2 = dx * dx + dz * dz;
-      let take = d2 > (rd + 1) * (rd + 1);
+      let take = d2 > (rd + 1) * (rd + 1) && !this.farAim?.has(o.k);   // a far-aim column's job stays
       // round 14: while the ground round the player is missing, streaming jobs of columns behind them beyond 3 go back too
       // (the worker stops a started one at its next section); update() does not ask for them again until the ground is in
       if (!take && nh && o.s && d2 > 9 && dx * B[0] + dz * B[1] < -0.3 * Math.sqrt(d2)) { take = true; behind++; }
@@ -3058,8 +3123,22 @@ export class World {
       const x = Math.floor(x0), y = Math.floor(y0), z = Math.floor(z0);
       const cx = x >> 4, cy = y >> 4, cz = z >> 4;
       const sec = this.section(x, y, z);
-      if (!sec) continue;
       const i = (x & 15) + ((z & 15) << 4) + ((y & 15) << 8);
+      if (!sec) {
+        // round 15: an edit into a section not loaded here (a far-aim column still landing, a system acting far off) is
+        // kept: in modified (saved; re-applied to the data when it lands, onMsg) and in the workers' edit overlay (their
+        // generation of that section carries it). Before it was dropped silently (QA 2026-12-03 faredit: "edits to unloaded
+        // sections are silently dropped"). Generated fixes are not kept (the generator reproduces them)
+        if (!opts.generated && b >= 0) {
+          const mk = this.dim + '|' + secKey(cx, cy, cz);
+          let mm = this.modified.get(mk); if (!(mm instanceof Map)) this.modified.set(mk, mm = new Map());
+          mm.set(i, b); (this._modDirty ||= new Set()).add(mk);
+          if (b) { const ek = this.dim + '|' + cx + ',' + cz; if (!(this.editTops.get(ek) >= cy)) this.editTops.set(ek, cy); }
+          this.worker.postMessage({ t: 'set', dim: this.dim, list: [[x, y, z, b]] });
+          this.game.saveDirty = true; this.stats.unloadedEdits = (this.stats.unloadedEdits || 0) + 1;
+        }
+        continue;
+      }
       const old = sec.get(i);
       if (!(BLOCKS[old]?.liquid || BLOCKS[b]?.liquid)) fluidOnly = false;
       // an orientable base id written over a facing variant keeps the facing (kiln <-> kiln_lit, ...)

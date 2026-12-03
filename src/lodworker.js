@@ -604,7 +604,7 @@ if (IS_WORKER) {
     post({ t: 'evil', epoch: J.m.epoch, id: J.m.id, i0, n, x0, z0, E: J.E, Hh: J.Hh }, [J.E.buffer, J.Hh.buffer]);
   };
   let steps = 0, stepAt = 0, phase = '', msgs = 0, lastMsg = '', airN = 0, airMs = 0, diagI = -1, beatT = 0, work = '';   // diag: steps run, when the last began, what it awaits; messages
-  const diagOf = () => { const cs = curSurf; return { busy, gen: !!gen, pause: (pause.all ? 'A' : '') + (pause.struct ? 'S' : '') + (pause.near ? 'N' : ''), q: queue.length, qpv: queue.filter(j => j.pv).length, cur: !!cur,
+  const diagOf = () => { const cs = curSurf; return { busy, gen: !!gen, pause: (pause.all ? 'A' : '') + (pause.struct ? 'S' : '') + (pause.near ? 'N' : '') + (pause.hold ? 'H' : ''), q: queue.length, qpv: queue.filter(j => j.pv).length, cur: !!cur,
     surf: surfJobs.length, cs: cs ? cs.job.key + '/' + (cs.gen ? 'gen' : cs.it ? 'mesh' : cs.lit ? 'lit' : cs.todo ? 'shell' + cs.todo.length : '?') + '/' + Math.round(performance.now() - cs.t0) : null,
     site: !!curSite, trees: treeJobs.length, steps, ph: phase, work, since: Math.round(performance.now() - stepAt), msgs, airN, airMs: Math.round(airMs), db: db ? 1 : dbTried ? (cacheOn ? 'pending' : 'off') : 0, mem: surfMem.size, mhit: meshHits, at: Math.round(performance.now()) }; };
   // before a long synchronous piece of work: tell the main thread what it is (at most twice a second), so a worker stuck
@@ -613,7 +613,7 @@ if (IS_WORKER) {
   const step = async () => {
     busy = true; steps++; stepAt = performance.now(); phase = 'pv';
     const next = () => { busy = false; phase = ''; kick(); };
-    if (!gen) { busy = false; return; }
+    if (!gen || pause.hold) { busy = false; return; }   // held by the worker budget: the next 'pause' without hold kicks again
     let did = false;
     try { did = await runTile(true); } catch { did = false; }
     if (did) return next();
@@ -633,7 +633,7 @@ if (IS_WORKER) {
   // thread still interleave (the channel's message is a task like theirs)
   const chan = typeof MessageChannel !== 'undefined' ? new MessageChannel() : null;
   if (chan) chan.port1.onmessage = () => step();
-  const kick = () => { if (!busy && gen && (queue.some(j => !j.struct) || (!pause.all && bgLeft()))) { busy = true; if (chan) chan.port2.postMessage(0); else setTimeout(step, 0); } };
+  const kick = () => { if (!busy && gen && !pause.hold && (queue.some(j => !j.struct) || (!pause.all && bgLeft()))) { busy = true; if (chan) chan.port2.postMessage(0); else setTimeout(step, 0); } };
   self.onmessage = (e) => {
     const m = e.data; msgs++; lastMsg = m && m.t;
     if (m.t === 'init' && m.colours) { setBlockColours(m.colours); setTreeColours(m.colours); }
@@ -665,7 +665,7 @@ if (IS_WORKER) {
     else if (m.t === 'sites') { if (m.epoch === epoch) { siteWant = m.want; kick(); } }
     else if (m.t === 'sitedrop') { if (m.epoch === epoch) for (const k of m.keys) sent.delete(k); }
     else if (m.t === 'surf') { if (m.epoch === epoch) { surfJobs = curSurf ? m.jobs.filter(j => !(j.key === curSurf.job.key && j.f === curSurf.job.f)) : m.jobs; for (const j of surfJobs) j.epoch = epoch; kick(); } }
-    else if (m.t === 'pause') { pause = { all: !!m.all, struct: !!m.struct, near: !!m.near }; kick(); }
+    else if (m.t === 'pause') { pause = { all: !!m.all, struct: !!m.struct, near: !!m.near, hold: !!m.hold }; kick(); }   // hold: the worker budget (lod.js): no step at all until released
     else if (m.t === 'queue') { if (m.epoch === epoch) { queue = cur ? m.jobs.filter(j => !(j.struct && j.key === cur.job.key)) : m.jobs; kick(); } }
   };
 }

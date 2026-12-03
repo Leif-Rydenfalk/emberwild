@@ -113,13 +113,26 @@ export function profileOf(g, r) {
 }
 
 // ---------------- which road a column belongs to (deterministic, cached) ----------------
+function roadSegs(r) {
+  // per-segment constants, computed once per road (same arithmetic as the old inline loop: bit-identical)
+  const n = r.pts.length - 1, S = new Float64Array(Math.max(0, n) * 9);
+  for (let k = 0; k < n; k++) {
+    const a = r.pts[k], b = r.pts[k + 1], vx = b[0] - a[0], vz = b[1] - a[1], L2 = vx * vx + vz * vz || 1, o = k * 9;
+    S[o] = a[0]; S[o + 1] = a[1]; S[o + 2] = vx; S[o + 3] = vz; S[o + 4] = L2;
+    S[o + 5] = Math.min(a[0], b[0]) - 14; S[o + 6] = Math.max(a[0], b[0]) + 14; S[o + 7] = Math.min(a[1], b[1]) - 14; S[o + 8] = Math.max(a[1], b[1]) + 14;
+  }
+  r._segs = S; r._segsN = n;
+  return S;
+}
 function roadDist(r, x, z) {
   let bd = 1e9, bu = 0, side = 0, tx = 1, tz = 0;
-  for (let k = 0; k < r.pts.length - 1; k++) {
-    const a = r.pts[k], b = r.pts[k + 1], vx = b[0] - a[0], vz = b[1] - a[1], L2 = vx * vx + vz * vz || 1;
-    if (x < Math.min(a[0], b[0]) - 14 || x > Math.max(a[0], b[0]) + 14 || z < Math.min(a[1], b[1]) - 14 || z > Math.max(a[1], b[1]) + 14) continue;
-    let t = ((x - a[0]) * vx + (z - a[1]) * vz) / L2; t = t < 0 ? 0 : t > 1 ? 1 : t;
-    const ex = x - a[0] - vx * t, ez = z - a[1] - vz * t, d = Math.hypot(ex, ez);
+  const n = r.pts.length - 1, S = (r._segs !== undefined && r._segsN === n) ? r._segs : roadSegs(r);
+  for (let k = 0; k < n; k++) {
+    const o = k * 9;
+    if (x < S[o + 5] || x > S[o + 6] || z < S[o + 7] || z > S[o + 8]) continue;
+    const ax = S[o], az = S[o + 1], vx = S[o + 2], vz = S[o + 3], L2 = S[o + 4];
+    let t = ((x - ax) * vx + (z - az) * vz) / L2; t = t < 0 ? 0 : t > 1 ? 1 : t;
+    const ex = x - ax - vx * t, ez = z - az - vz * t, d = Math.hypot(ex, ez);
     if (d < bd) { bd = d; const L = Math.sqrt(L2); bu = r.cum[k] + t * L; tx = vx / L; tz = vz / L; side = Math.sign(ex * tz - ez * tx) || 1; }
   }
   return { d: bd, u: bu, side, tx, tz };
@@ -128,15 +141,23 @@ const roadsOf = (g, x0, z0, x1, z1) => g.plan.query('routes', x0, z0, x1, z1).fi
 // the road cover of a column: { r, u, dd (from the wandering centre), we (local half width), sd (signed),
 // zone: 'road' | 'side', P (profile height), prof, sideW } or null. Pure function of the plan.
 export function roadAt(g, x, z) {
-  const m = g._roadAt || (g._roadAt = new Map()), k = x * 1048576 + z;
-  let v = m.get(k);
+  // per-chunk record {cx, cz, cand, vals[256]}: no float-keyed Map lookups per column; the last chunk is remembered
+  const cx = x >> 4, cz = z >> 4;
+  let rec = g._roadRec;
+  if (rec === undefined || rec.cx !== cx || rec.cz !== cz) {
+    const m = g._roadAt || (g._roadAt = new Map()), ck = cx * 65536 + cz;
+    rec = m.get(ck);
+    if (rec === undefined) { if (m.size > 1200) m.clear(); rec = { cx, cz, cand: undefined, vals: new Array(256).fill(undefined) }; m.set(ck, rec); }
+    g._roadRec = rec;
+  }
+  const slot = (x & 15) | ((z & 15) << 4);
+  let v = rec.vals[slot];
   if (v !== undefined) return v;
   v = null;
-  let best = 1e9; const hits = [];
+  let best = 1e9, hits = null;
   // the roads that can reach this chunk, found once per chunk (flora asks for every column it samples)
-  const cc = g._roadCand || (g._roadCand = new Map()), ck = (x >> 4) * 65536 + (z >> 4);
-  let cand = cc.get(ck);
-  if (!cand) { const bx = x & ~15, bz = z & ~15; cand = roadsOf(g, bx - 14, bz - 14, bx + 29, bz + 29).filter(r => !(bx + 15 < r.x0 - 10 || bx > r.x1 + 10 || bz + 15 < r.z0 - 10 || bz > r.z1 + 10)); cc.set(ck, cand); if (cc.size > 20000) cc.clear(); }
+  let cand = rec.cand;
+  if (cand === undefined) { const bx = x & ~15, bz = z & ~15; cand = roadsOf(g, bx - 14, bz - 14, bx + 29, bz + 29).filter(r => !(bx + 15 < r.x0 - 10 || bx > r.x1 + 10 || bz + 15 < r.z0 - 10 || bz > r.z1 + 10)); rec.cand = cand; }
   for (const r of cand) {
     if (x < r.x0 - 10 || x > r.x1 + 10 || z < r.z0 - 10 || z > r.z1 + 10) continue;
     const q = roadDist(r, x, z); if (q.d > r.w + 12) continue;
@@ -150,13 +171,12 @@ export function roadAt(g, x, z) {
     if (dd >= we + sideW) continue;
     const score = dd - we;   // the road whose edge is nearest wins (road cells beat side cells)
     const o = { r, u, ui, q, sd, dd, we, P, prof, sideW, zone: dd < we ? 'road' : 'side' };
-    if (o.zone === 'road') hits.push(o);
+    if (o.zone === 'road') (hits || (hits = [])).push(o);
     if (score < best) { best = score; v = o; }
   }
   // roads crossing at different heights: the one nearest the ground is drawn, the others pass under it (tunnels)
-  if (hits.length > 1) { const h = g.col(x, z).h; hits.sort((a, b) => Math.abs(a.P - h) - Math.abs(b.P - h)); v = hits[0]; v.under = hits.slice(1); }
-  if (m.size > 300000) m.clear();
-  m.set(k, v);
+  if (hits !== null && hits.length > 1) { const h = g.col(x, z).h; hits.sort((a, b) => Math.abs(a.P - h) - Math.abs(b.P - h)); v = hits[0]; v.under = hits.slice(1); }
+  rec.vals[slot] = v;
   return v;
 }
 

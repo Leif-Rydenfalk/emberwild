@@ -3,6 +3,7 @@
 // structure crossing chunk borders is cut identically in every chunk. The story is in the places; the few
 // inscriptions are short, worn and never explain.
 import { hash3, mulberry } from './noise.js';
+import { TP } from './terrain/params.js';
 import { BY_NAME as B, ITEMS, BED } from './blocks.js';
 import './gameplay_blocks.js';
 import { RELIC_R, RELIC_KINDS } from './structgen/relics.js';
@@ -104,8 +105,42 @@ function isLeafy(g) {
   return LEAFY.has(g);
 }
 
+// ---- site cells and reach shared from the sites worker (generation speed, 2026-12-03) ----
+// A chunk worker's first section in a new area used to derive every site cell round it (_cell / _raw / _crowded, the
+// compose planner's clearOfSites, the road net's nodes) and plan whole towns and castles only to learn their reach: 1.5-3.3 s
+// per cold section in node (bench/genprof.mjs), paid again by each of the 4-5 chunk workers. The sites worker already
+// derives the same cells and reaches ~3 s ahead of the player (sitescan.js sitewarm); it now also broadcasts them
+// (sitesworker.js, BroadcastChannel 'ew-sites'), as pristine copies taken when each cell was first derived (before a
+// plan moved or resized its site), and every chunk / LOD worker adopts the keys it does not have yet: exactly the
+// values it would derive itself, so its sections are the same (bench/genshare.mjs checks the hashes).
+export const SITES_CHANNEL = 'ew-sites';
+let SHARE_ST = null, SHARE_BC = null;
+export const SHARE_STATS = { msgs: 0, entries: 0, reach: 0 };
+export const tpKey = () => JSON.stringify(TP);
+function shareListen(st) {
+  if (globalThis.EW_SITES_WORKER || globalThis.EW_SHARE_SITES === false || typeof BroadcastChannel === 'undefined') return;
+  if (typeof window !== 'undefined' || typeof globalThis.postMessage !== 'function') return;   // workers only (the main thread has sitescan.js)
+  SHARE_ST = st;
+  if (!SHARE_BC) { try { SHARE_BC = new BroadcastChannel(SITES_CHANNEL); SHARE_BC.onmessage = (e) => { try { SHARE_ST?.adoptShared(e.data); } catch { /* derived locally instead */ } }; SHARE_BC.unref?.(); } catch { SHARE_BC = null; } }
+}
+
 export class Structures {
-  constructor(gen) { this.gen = gen; this.seed = gen.seed; this.sites = new Map(); this._wk = null; this._wv = null; this.T = worldTerrain(gen); }
+  constructor(gen) { this.gen = gen; this.seed = gen.seed; this.sites = new Map(); this._wk = null; this._wv = null; this.T = worldTerrain(gen); shareListen(this); }
+  // m: { seed, tp, entries: [[key, site]], reach: [[key, r]] } from the sites worker (pristine site copies, see above)
+  adoptShared(m) {
+    if (!m || m.seed !== this.seed || this.gen.imp || m.tp !== tpKey()) return 0;
+    const M = this.sites, same = new Map();
+    if (M.size + (m.entries?.length || 0) > SITE_CACHE) return 0;   // never trigger the cache clear from here
+    let n = 0;
+    if (m.entries) {
+      // an object the worker keeps under two keys (a raw candidate and its cell) stays one object here, as derived locally
+      for (const [k, v] of m.entries) { const mine = M.get(k); if (v && mine) same.set(v, mine); }
+      for (const [k, v] of m.entries) if (!M.has(k)) { M.set(k, v && same.has(v) ? same.get(v) : v); n++; }
+    }
+    if (m.reach?.length) { const RC = this._reachC || (this._reachC = new Map()); for (const [k, r] of m.reach) if (!RC.has(k)) RC.set(k, r); }
+    SHARE_STATS.msgs++; SHARE_STATS.entries += n; SHARE_STATS.reach += m.reach?.length || 0;
+    return n;
+  }
   h(a, b, c, k = 0) { return hash3(a, b, c, this.seed + 1000 + k); }
 
   // ---------- site selection (cached per cell) ----------

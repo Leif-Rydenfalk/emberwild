@@ -686,8 +686,17 @@ export class Sky {
       uniforms: this.starU, vertexColors: true, ...SKYOBJ,
       // twinkle (Leif: "stars with twinkle"): a slow 0.13-0.3 Hz breath of +-6 % on the small stars (+-18 % at 1 Hz read as flicker in the frame-diff probe) from their own phase; the
       // big ones hold steady (no per-frame noise anywhere: the sky must not flicker)
-      vertexShader: `attribute float px; uniform float ratio, time; varying vec3 vC; void main(){ float ph = fract(sin(dot(position.xz, vec2(12.9898, 78.233))) * 43758.5453); float tw = px < 1.5 ? 1.0 + 0.06 * sin(time * (0.8 + 1.2 * ph) + ph * 6.2832) : 1.0; vC = color * tw; gl_PointSize = floor(px * ratio + 0.5); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); gl_Position.z = gl_Position.w * 0.9999; }`,
-      fragmentShader: `uniform float fade, volOn; uniform sampler2D volTex; uniform vec2 volRes; varying vec3 vC; ${TONE_GLSL} void main(){ float cl = volOn > 0.5 ? texture2D(volTex, gl_FragCoord.xy * volRes).a : 0.0; gl_FragColor = vec4(ewOut(vC * vC * 2.6), fade * (1.0 - cl)); }`,   // HDR stars: crisp, the brightest bloom a little; hidden by clouds
+      // r15: pixel-art stars. Each star snaps to the centre of its cell on the dome's equi-angular cube grid (same cell angle and
+      // face split as the dome shader, SKY_PX 220), so it sits on a fixed sky pixel and never drifts sub-pixel as you turn; it is a
+      // hard 1 px (2 px for the rare big ones) square, half the old size, and brighter (HDR below).
+      vertexShader: `attribute float px; uniform float ratio, time; varying vec3 vC;
+        vec3 cellCentre(vec3 d){ float ca = 2.0 / (projectionMatrix[1][1] * 220.0); vec3 a3 = abs(d); int fc; vec2 fu;
+          if (a3.y >= a3.x && a3.y >= a3.z) { fc = d.y > 0.0 ? 0 : 1; fu = d.xz / a3.y; } else if (a3.x >= a3.z) { fc = d.x > 0.0 ? 2 : 3; fu = d.zy / a3.x; } else { fc = d.z > 0.0 ? 4 : 5; fu = d.xy / a3.z; }
+          float cq = 1.5708 / (2.0 * max(floor(0.7854 / ca), 1.0)); vec2 ic = floor(atan(fu) / cq), uc = tan((ic + 0.5) * cq);
+          return normalize(fc == 0 ? vec3(uc.x, 1.0, uc.y) : fc == 1 ? vec3(uc.x, -1.0, uc.y) : fc == 2 ? vec3(1.0, uc.y, uc.x) : fc == 3 ? vec3(-1.0, uc.y, uc.x) : fc == 4 ? vec3(uc.x, uc.y, 1.0) : vec3(uc.x, uc.y, -1.0)); }
+        void main(){ float ph = fract(sin(dot(position.xz, vec2(12.9898, 78.233))) * 43758.5453); float tw = px < 1.5 ? 1.0 + 0.06 * sin(time * (0.8 + 1.2 * ph) + ph * 6.2832) : 1.0; vC = color * tw;
+          gl_PointSize = px > 2.5 ? max(2.0, floor(1.5 * ratio + 0.5)) : max(1.0, floor(0.7 * ratio + 0.5));
+          vec3 dc = cellCentre(normalize(mat3(modelMatrix) * position)); gl_Position = projectionMatrix * vec4(mat3(viewMatrix) * dc, 0.0); gl_Position.z = gl_Position.w * 0.9999; }`,      fragmentShader: `uniform float fade, volOn; uniform sampler2D volTex; uniform vec2 volRes; varying vec3 vC; ${TONE_GLSL} void main(){ float cl = volOn > 0.5 ? texture2D(volTex, gl_FragCoord.xy * volRes).a : 0.0; gl_FragColor = vec4(ewOut(vC * vC * 4.6), fade * (1.0 - cl)); }`,   // HDR stars (r15: 2.6 -> 4.6, brighter): crisp, the brightest bloom a little; hidden by clouds
     }));
     this.stars.renderOrder = -9; this.stars.frustumCulled = false; scene.add(this.stars);
   }

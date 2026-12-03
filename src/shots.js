@@ -173,7 +173,8 @@ export class Shots {
   }
   // the HTML UI on screen now (src/uishot.js; sync clone, null without a DOM or after a tainted draw)
   snapUI(exclude = []) {
-    if (this.uiOff || this.game.settings?.shotUI === false || typeof document === 'undefined' || typeof XMLSerializer === 'undefined') return null;
+    // opt-in (settings.shotUI = true) until measured in a real browser: the first headless run hung
+    if (this.uiOff || this.game.settings?.shotUI !== true || typeof document === 'undefined' || typeof XMLSerializer === 'undefined') return null;
     try { return snapshotUI({ doc: document, gameCanvas: this.game.renderer?.domElement, exclude }); } catch (e) { this.uiError = String(e?.message || e).slice(0, 200); return null; }
   }
   // snapshot now (synchronous), resize + encode later (async); then upload, or hand { blob, meta } to want.keep

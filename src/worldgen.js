@@ -28,7 +28,7 @@ import * as flora from './flora.js';
 import * as BG from './terrain/biomes.js';
 import { genCore } from './terrain/gencore.js';   // Rust/WASM kernels (core/src/gen_*.rs): _baseRaw, the cave passes
 
-export const CW = 16, WORLD_H = 384, CH = WORLD_H, SEA = 120, GEN_VERSION = 21;   // 21: the rift trap's dread sigil in rare deadly evil castles (2026-12-03); 20: wet sand at the waterline (2026-11-30)
+export const CW = 16, WORLD_H = 384, CH = WORLD_H, SEA = 120, GEN_VERSION = 22;   // 22: architecture pass: house approaches, porches, balconies, villas, cellar stairs, furnished rooms, castle rooms (2026-12-03); 21: the rift trap's dread sigil in rare deadly evil castles (2026-12-03); 20: wet sand at the waterline (2026-11-30)
 // GEN_VERSION 19 (2026-11-29, rendering owner: castles mismatch or miss pieces up close): chunks find each structure by its plan's true reach (structures.js reachOf / near(..., reach)), not its declared foot; small wayside castles had ~1,500 outer-wall and estate blocks never built
 // GEN_VERSION 11 (Leif 2026-11-29: "bump, I don't care about the saves, wipe it and let me keep the inventory"): new structure siting / composition everywhere
 // GEN_VERSION 13 (2026-11-29): tree log axes settle on the finished wood (flora/arbor.js settleAxes), no ring tiles along branches
@@ -713,10 +713,14 @@ export class WorldGen {
     };
     const get = (lx, y, lz) => (lx < 0 || lz < 0 || lx > 15 || lz > 15 || y < 0 || y >= WORLD_H) ? -1 : d[lx + (lz << 4) + (y << 8)];
     const sample = (wx, wz) => this._floraView(this.col(wx, wz));
+    // one context object per chunk, refilled per column (no per-column allocation)
+    const ctx = { seed, dim: 0, wx: 0, wz: 0, lx: 0, lz: 0, surfaceY: 0, surfaceBlock: 0, biome: '', water: 0, sea: SEA,
+      climate: null, compose: null, noTrees: false, slope: 0, set, get, rand: k => hash3(ctx.wx, k, ctx.wz, seed), sample, gen: this };
     for (let lz = 0; lz < CW; lz++) for (let lx = 0; lx < CW; lx++) {
-      const c = cols[lx + lz * 16], wx = ox + lx, wz = oz + lz, v = this._floraView(c);
-      flora.plantColumn({ seed, dim: 0, wx, wz, lx, lz, surfaceY: c.h, surfaceBlock: v.surfaceBlock, biome: v.biome, water: c.water, sea: SEA,
-        climate: v.climate, compose: v.compose, noTrees: v.noTrees, slope: c.slope, set, get, rand: k => hash3(wx, k, wz, seed), sample, gen: this });
+      const c = cols[lx + lz * 16], v = this._floraView(c);
+      ctx.wx = ox + lx; ctx.wz = oz + lz; ctx.lx = lx; ctx.lz = lz; ctx.surfaceY = c.h; ctx.surfaceBlock = v.surfaceBlock; ctx.biome = v.biome; ctx.water = c.water;
+      ctx.climate = v.climate; ctx.compose = v.compose; ctx.noTrees = v.noTrees; ctx.slope = c.slope;
+      flora.plantColumn(ctx);
     }
   }
 

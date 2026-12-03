@@ -899,6 +899,12 @@ input[type=range] { box-shadow: none; background: transparent; accent-color: var
 .death .score .orb { background: #8ae030; box-shadow: inset 0 0 0 var(--px) #2a6a08; border-radius: 0; animation: none; }
 .book-btn.pulse { animation: bookpulse 1.2s steps(2) infinite; } @keyframes bookpulse { 50% { box-shadow: inset 0 0 0 var(--px) #ffd060, 0 0 0 var(--px) #ffd060; } }
 .title-pop-back { order: 99; }
+#ui input[type=range] { -webkit-appearance: none; appearance: none; height: calc(var(--gui) * 8px); background: transparent; box-shadow: none; border: 0; }   /* pixel sliders: a flat groove, a square bevelled grip */
+#ui input[type=range]::-webkit-slider-runnable-track { height: calc(var(--gui) * 2px); background: #0b0910; box-shadow: 0 0 0 var(--px) #000, 0 0 0 calc(var(--px) * 2) #4a4458; }
+#ui input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: calc(var(--gui) * 4px); height: calc(var(--gui) * 8px); margin-top: calc(var(--gui) * -3px); border-radius: 0; border: var(--px) solid #000; background: var(--wood); box-shadow: inset var(--px) var(--px) 0 #a8743c, inset calc(var(--px) * -1) calc(var(--px) * -1) 0 #4a2c14; }
+#ui input[type=range]::-moz-range-track { height: calc(var(--gui) * 2px); background: #0b0910; box-shadow: 0 0 0 var(--px) #000, 0 0 0 calc(var(--px) * 2) #4a4458; }
+#ui input[type=range]::-moz-range-thumb { width: calc(var(--gui) * 4px); height: calc(var(--gui) * 8px); border-radius: 0; border: var(--px) solid #000; background: var(--wood); box-shadow: inset var(--px) var(--px) 0 #a8743c, inset calc(var(--px) * -1) calc(var(--px) * -1) 0 #4a2c14; }
+#ui input[type=range]:focus-visible::-webkit-slider-thumb { outline: var(--px) solid var(--gold); }
 .net-together { font-family: var(--font); font-size: calc(var(--gui) * 7px); }   /* "Play together" (src/net/client.js) at the title buttons' size */
 .panel { animation: none; }   /* no scale-in: a scaled pixel frame blurs for its 0.14 s */
 /* the title's Worlds / "Who are you?" panel takes the button column's place (never over the buttons); Back brings them back */

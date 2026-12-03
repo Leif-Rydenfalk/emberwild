@@ -107,3 +107,25 @@ test('update: scans nearest chunks first, retries the ones still streaming in, u
   // off: nothing drawn, the tufts come back (grass.js reads .active)
   gf.setTier('off'); gf.update(1 / 60); assert.equal(gf.active, false); assert.equal(gf.mesh.visible, false);
 });
+
+test('late sections: a column scanned before its ground section streamed in is rescanned when the section arrives (round 15: grass not showing)', async () => {
+  const THREE = await import('../vendor/three.module.js');
+  const { Section } = await import('../src/chunkstore.js');
+  const { GrassField } = await import('../src/grassfield.js');
+  const air = new Section(0); const chunk = { secs: new Map([[7, air]]), light: new Map() };   // only the empty section above the ground so far
+  const chunks = new Map([['0,0', chunk]]);
+  const u = {}; for (const k of 'time windStr windDir tintMap skyLight ambient keyDir keyRad torchLight fogColor fogNear fogFar exposure toneInline vibOn shadowK shadowTex shadowSize cmask cshadow cdrift ccover cy stormHere cphase windOff stormBias'.split(' ')) u[k] = { value: k === 'keyDir' ? new THREE.Vector3(0, 1, 0) : 0 };
+  const world = { chunks, uniforms: u, key: (cx, cz) => cx + ',' + cz, blockListeners: [], dim: 0, get: () => 0, _light: () => 0xF0 };
+  const game = { world, scene: { add() {} }, grass: null, mobile: false, playing: true, camera: { position: new THREE.Vector3(8, 102, 8), fov: 75 }, renderer: { domElement: { height: 1080 } }, player: { pos: new THREE.Vector3(8, 100, 8) } };
+  const gf = new GrassField(game); gf.setTier('some');
+  for (let i = 0; i < 6; i++) gf.update(1 / 60);
+  const type = () => { const S = gf.S, o = (8 * S + 8) * 4; return gf.surfData[o + 2] & 15; };
+  assert.equal(type(), 0, 'no ground yet');
+  const g = new Section(0); for (let i = 0; i < 256; i++) g.set(i + (4 << 8), BY_NAME.grass);
+  chunk.secs.set(6, g);   // the ground section arrives later (no block edit, no listener call)
+  for (let i = 0; i < 20; i++) gf.update(1 / 60);
+  assert.equal(type(), 1, 'rescanned: grass ground');
+  const n = gf.stats.cols; let scans = 0; const sc = gf.scanColumn.bind(gf); gf.scanColumn = (...a) => { scans++; return sc(...a); };
+  for (let i = 0; i < 30; i++) gf.update(1 / 60);
+  assert.equal(scans, 0, 'stable: no endless rescans');
+});

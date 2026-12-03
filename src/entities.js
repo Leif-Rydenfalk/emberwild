@@ -17,6 +17,7 @@ import { spawnXp } from './xporbs.js';
 import { canMerge, mixInto } from './magic/essence.js';   // similar ground items bundle, each keeps its essence
 import { arrowHit } from './content/alchemy.js';
 import { litAt, openLight, lightRGBAt } from './sky.js';
+import { flicker, FK, flickerSeed } from './flicker.js';   // drops in torch light breathe like the terrain's light (round 15)
 import { rollLoot, beginDeath, deathTick } from './mobs/death.js';   // death by body type, loot where the body rests (README "Horror monsters")
 import { difficulty as diffOf } from './spawns.js';
 
@@ -688,8 +689,19 @@ export class Entities {
           // below a readable floor (exposure-relative, classic items stay crisp); glowing items light themselves
           const w2 = this.game.world, A = lightRGBAt(w2, d.pos.x, d.pos.y + 0.3, d.pos.z, [0, 0, 0]), B2 = lightRGBAt(w2, d.pos.x, d.pos.y + 1.3, d.pos.z, [0, 0, 0]);
           const fl = 0.4 / Math.max(0.05, w2.uniforms.exposure?.value || 0.4), glow = BLOCKS[d.id ?? d.stack?.id]?.light ? 3 : 1;
-          d.mesh.material.color.setRGB(Math.max(A[0], B2[0], fl) * glow, Math.max(A[1], B2[1], fl) * glow, Math.max(A[2], B2[2], fl) * glow); }
+          // the readable floor keeps the HUE (round 15: a per-channel floor of ~1 under a warm 2.3 red read pink / purple):
+          // lift the luminance to the floor by scaling, never by adding grey to the weak channels
+          let cr = Math.max(A[0], B2[0]), cg = Math.max(A[1], B2[1]), cb = Math.max(A[2], B2[2]);
+          const lm = cr * 0.299 + cg * 0.587 + cb * 0.114;
+          if (lm < fl) { if (lm > 0.02) { const k = Math.min(6, fl / lm); cr *= k; cg *= k; cb *= k; } else { cr = fl; cg = fl * 0.95; cb = fl * 0.85; } }
+          d.litRGB = [cr * glow, cg * glow, cb * glow];
+          d.litWarm = Math.max(0, Math.min(1, (cr - cb) / Math.max(cr, 0.05) * 1.4)) * (d.litRGB[0] > 1.15 ? 1 : 0.4);
+          d.mesh.material.color.setRGB(d.litRGB[0], d.litRGB[1], d.litRGB[2]); }
         for (const c of d.mesh.children) c.material = d.mesh.material;
+      } else if (d.litRGB && d.litWarm > 0.05) {
+        // a warm (torch / fire lit) drop breathes with the same noise as the light grid's flames, per frame, cheap
+        const f = 1 + (flicker(FK.TORCH, flickerSeed(Math.floor(d.pos.x), Math.floor(d.pos.y), Math.floor(d.pos.z)), time) - 1) * 1.6 * d.litWarm, L = d.litRGB;
+        d.mesh.material.color.setRGB(L[0] * f, L[1] * f, L[2] * f);
       }
       // classic stacks on the ground show 1-5 models (balance.js stackModels)
       const want = stackModels(d.n);

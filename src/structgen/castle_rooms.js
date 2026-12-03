@@ -449,8 +449,8 @@ export function keepInside(plan, k) {
       flush(plan, S, { x0: bx.x0, x1: bx.x1, z0: bx.z0, z1: bx.z1, y0: fy + 1, y1: fy + fh - 1 });
       if (S.pit && S.pit.length) pitCells.push({ S, fy });
       if (S.keg) { const [kx, kz] = S.keg; plan.op(kx, fy - 2, kz, kx, fy, kz, c => { for (let q = fy - 1; q <= fy; q++) c.set(kx, q, kz, B.blastkeg ?? P.stone(kx, q, kz)); }); }
-      const spotCell = S.spot || toW(mid(rect[0], rect[1]), mid(rect[2], rect[3])).concat(fy + 1).slice(0, 2).concat(fy + 1);
-      rooms.push({ role, kind: 'keep', floor: f, box: { x0: bx.x0, y0: fy + 1, z0: bx.z0, x1: bx.x1, y1: fy + fh - 1, z1: bx.z1 }, furn: S.furn, spot: [spotCell[0], fy + 1, spotCell[1] ?? spotCell[2]], open: S.openCell(), evil });
+      const spotCell = S.spot || [...toW(mid(rect[0], rect[1]), mid(rect[2], rect[3])), 0].slice(0, 2);
+      rooms.push({ role, kind: 'keep', floor: f, box: { x0: bx.x0, y0: fy + 1, z0: bx.z0, x1: bx.x1, y1: fy + fh - 1, z1: bx.z1 }, furn: S.furn, spot: S.spot ? S.spot : [spotCell[0], fy + 1, spotCell[1]], open: S.openCell(), evil });
       for (const [kx2, kz2] of S.items.filter(it => it[1] === fy + 1).map(it => [it[0], it[2]])) void kx2, kz2;
     }
   }

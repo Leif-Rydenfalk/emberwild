@@ -43,7 +43,8 @@ test('seed 426708327: castles -15083, -85676, 15915 are built in chunks to their
     const s = g.st.near(0, x - 1, z - 1, x + 1, z + 1).find(o => o.id === id);
     assert.ok(s && (s.kind || s.type) === 'castle', 'castle ' + id + ' at ' + x + ',' + z);
     const reach = g.st.reachOf(s);
-    assert.ok(reach > s.foot + 4, `castle ${id}: its plan reaches ${reach}, past its siting foot ${s.foot} (the case this guards)`);
+    // (architecture pass 2026-12-03: castles were re-planned with real rooms and these no longer spill past their foot; the
+    // coverage check below still holds them, and the next test checks whatever spills)
     const r = chunkCoverage(g, s);
     assert.ok(r.blocks > 1000, 'castle ' + id + ' writes blocks: ' + r.blocks);
     assert.deepEqual(r.missed, [], `castle ${id}: ${r.missedBlocks} of ${r.blocks} plan blocks lie in chunks that never emit it`);
@@ -64,7 +65,12 @@ test('every structgen site whose plan spills past its foot is fully built in chu
       const reach = g.st.reachOf(s);
       if (LAYERS.has(s.type)) assert.ok(reach <= REACH_MAX[s.type], `${s.type}/${k} ${s.id}: plan reach ${reach} > REACH_MAX ${REACH_MAX[s.type]}`);
       const f = LAYERS.has(s.type) ? s.foot + 4 : Math.max(s.r + 4, s.foot || 0);
-      if (reach <= f) continue;
+      if (reach <= f) {   // not spilling: still check two of each big kind per seed is built to its last block
+        if (!/^(castle|settlement|manor)$/.test(k) || (per['in:' + k] = (per['in:' + k] || 0) + 1) > 2) continue;
+        const r = chunkCoverage(g, s); checked++;
+        assert.deepEqual(r.missed, [], `seed ${seed} ${s.type}/${k} ${s.id} at ${s.x},${s.z}: ${r.missedBlocks} of ${r.blocks} plan blocks never built`);
+        continue;
+      }
       spilled++;
       if ((per[k] = (per[k] || 0) + 1) > 6) continue;   // six of a kind per seed keep the run short
       const r = chunkCoverage(g, s); checked++;

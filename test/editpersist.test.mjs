@@ -74,3 +74,43 @@ test('breaking a block in a column whose sections are landing (not ready yet) ta
   deliver(w2, j2, j2.need, false);
   assert.equal(w2.get(5, y2, 5), 7, 'still placed after the column landed');
 });
+
+// round 15: an edit into a section that is not loaded at all (no data landed) is kept and re-applied when the data lands
+test('an edit into a section with no data yet is kept (modified, workers) and applied when its data lands', () => {
+  const { world } = mkWorld();
+  world.rdCur = world.rd; world.update(8, 8, 90);
+  const j = loads().find(m => m.cx === 2 && m.cz === 0 && m.stream);
+  assert.ok(j && j.need.length, 'a ring column was asked');
+  const cy = j.need[0], y = cy * 16 + 3;
+  assert.equal(world.get(40, y, 5), -1, 'nothing loaded there yet');
+  const before = world.stats.unloadedEdits || 0;
+  world.set(40, y, 5, 0, { player: true });
+  assert.equal(world.stats.unloadedEdits, before + 1, 'counted as an unloaded edit');
+  assert.ok(world.modified.has(world.dim + '|2,' + cy + ',0'), 'recorded in modified');
+  assert.ok(FakeWorker.all.some(w => w.posted.some(m => m.t === 'set' && m.list.some(e => e[0] === 40 && e[1] === y && e[2] === 5 && e[3] === 0))), 'the workers got it');
+  deliver(world, j, [cy], true);   // solid stone lands: the edit goes on top
+  assert.equal(world.get(40, y, 5), 0, 'the edit is in the landed data');
+  assert.equal(world.get(41, y, 5), STONE, 'the rest of the section is the landed stone');
+});
+
+// round 15: the far column under the crosshair (beyond the ring) is asked for its surface band, past the cap, one at a time
+test('aiming at ground far beyond the ring requests that column (surface band, p -6) and spares it from eviction', () => {
+  const { world, game } = mkWorld();
+  world.farAimDwell = 0;
+  const tx = 8 + 300, h = gen.col(tx, 8).h;
+  game.player.pos.set(8, Math.max(150, h + 60), 8); game.camera.position.copy(game.player.pos);
+  game.camera.lookAt(tx + 0.5, h + 0.5, 8.5); game.camera.updateMatrixWorld();
+  world.rdCur = world.rd; world.update(8, 8, game.player.pos.y);
+  const beyond = (m) => m.cx * m.cx + m.cz * m.cz > world.rd * world.rd + 1;   // ring columns reach p -6 too
+  const far = loads().filter(m => m.p === -6 && beyond(m));
+  assert.equal(far.length, 1, 'exactly one far-aim job out beyond the ring');
+  const f = far[0];
+  assert.ok(f.list.length >= 2 && f.list.length <= 6, 'the surface band only: ' + f.list.length + ' sections');
+  assert.ok(f.g, 'goes past the cap like the ground (bounded)');
+  assert.equal(world.stats.farAimHeld, 1);
+  // a second update evicts nothing of it and asks nothing more (one out at a time, the job is out)
+  world.update(8, 8, game.player.pos.y);
+  assert.ok(world.cols.getN(f.cx, f.cz), 'the far column is held');
+  assert.equal(loads().filter(m => m.p === -6 && beyond(m)).length, 1, 'still one job');
+  // ?faraim=0: off
+});

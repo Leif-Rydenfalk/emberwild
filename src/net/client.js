@@ -56,7 +56,7 @@ function glyph(game) {
   document.body.appendChild(g);
   const panel = document.createElement('div');
   panel.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);bottom:max(72px,calc(env(safe-area-inset-bottom) + 72px));z-index:61;background:rgba(20,14,10,0.95);border:2px solid #6a4a2a;padding:12px;font:16px ui-monospace,monospace;color:#f0d8b0;display:flex;flex-direction:column;gap:8px;width:min(320px,calc(100vw - 32px));box-sizing:border-box;pointer-events:auto';
-  setInterval(() => { g.style.display = game.ui.screen?.titleScreen && !game.net && !panel.isConnected ? 'block' : 'none'; }, 400);
+  setInterval(() => { g.style.display = game.ui.screen?.titleScreen && game.ui.screen.el?.querySelector?.('.title-screen') && !game.ui.screen.el.querySelector('.title-pop') && !game.net && !panel.isConnected ? 'block' : 'none'; }, 400);
   // 16px text: iPhone Safari zooms into smaller inputs
   const field = (ph, v, type = 'text') => { const i = document.createElement('input'); i.type = type; i.placeholder = ph; i.value = v; i.spellcheck = false; i.autocapitalize = 'off'; i.autocomplete = 'off'; i.style.cssText = 'font:16px ui-monospace,monospace;background:#1a120c;color:#f0d8b0;border:1px solid #6a4a2a;padding:8px;box-sizing:border-box;width:100%'; i.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') go.click(); }); return i; };
   const name = field('your name', LS.get('ew-mp-name', '') || (Profile.currentName?.() || '').replace(/[^A-Za-z0-9_\- ]/g, '').slice(0, 16)), code = field('invite code (if the world has one)', invite?.code || LS.get('ew-mp-code', ''));
