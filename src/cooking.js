@@ -93,8 +93,20 @@ export function takeXp(be, rnd = Math.random) {
   return whole + (rnd() < frac ? 1 : 0);
 }
 
-// ---- campfire: four slots, no fuel, 30 s per item, the cooked item pops out ----
-export const newCampfire = () => ({ slots: [null, null, null, null], cook: [0, 0, 0, 0] });
+// ---- campfire: four slots, fuel burns down, 30 s per item, the cooked item pops out ----
+// Fuel (Leif 2026-11-29: "you throw wood or coal or fuel on it to light it and keep it burning"): a fire burns one fuel a tick,
+// wood and coal thrown on add burn time (a share of what the same item gives a kiln), and it goes out when the fuel is spent.
+export const CAMPFIRE_FUEL_START = 2400, CAMPFIRE_FUEL_MAX = 9600, CAMPFIRE_FUEL_SHARE = 0.75;
+export const newCampfire = () => ({ slots: [null, null, null, null], cook: [0, 0, 0, 0], fuel: CAMPFIRE_FUEL_START });
+// throw one item on the fire: the ticks it adds (0 when it does not burn or the fire is full)
+export function campfireFuel(be, id) {
+  const per = TABLES.fuel[id]; if (!per || (be.fuel ?? 0) >= CAMPFIRE_FUEL_MAX) return 0;
+  const add = Math.max(1, Math.round(per * CAMPFIRE_FUEL_SHARE)), had = be.fuel ?? 0;
+  be.fuel = Math.min(CAMPFIRE_FUEL_MAX, had + add);
+  return be.fuel - had;
+}
+// one tick of a lit fire's burn; true while it still burns, false the tick it goes out
+export function campfireBurn(be) { be.fuel = Math.max(0, (be.fuel ?? CAMPFIRE_FUEL_START) - 1); return be.fuel > 0; }
 // put one raw food item into the first free slot; returns true when it was taken
 export function campfireAdd(be, id) {
   if (recipeFor('campfire', id) === null) return false;

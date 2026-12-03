@@ -176,6 +176,7 @@ BE_TICK.campfire = (game, be, x, y, z) => {
   const w = game.world, id = w.get(x, y, z);
   if (id !== B.campfire && id !== B.campfire_out) return;
   const lit = id === B.campfire;
+  if (lit && !CK.campfireBurn(be)) { w.set(x, y, z, B.campfire_out); game.audio?.play('fuse'); game.particles?.burst?.(x + 0.5, y + 0.5, z + 0.5, 0x9a9a9a, 8, 0.04); return; }   // the fuel is spent: it goes out
   for (const out of CK.campfireTick(be, lit)) game.entities?.dropItem(out, 1, x + 0.5, y + 0.6, z + 0.5);
   if (lit && Math.random() < 0.25) {
     const below = BLOCKS[Math.max(0, w.get(x, y - 1, z))]?.name, hgt = CK.smokeHeight(below);
@@ -188,7 +189,9 @@ function campfireUse({ x, y, z, game, stack }) {
   const p = game.player, d = stack && ITEMS[stack.id], w = game.world, id = w.get(x, y, z);
   const be = game.blockEntity(x, y, z, 'campfire');
   if (d?.tool === 'shovel' && id === B.campfire) { w.set(x, y, z, B.campfire_out); game.audio?.play('fuse'); p.damageHeld?.(1); return; }
+  if (d?.name === 'flint_striker' && id === B.campfire_out && !(be.fuel > 0)) { game.ui?.toast?.('Nothing to burn: throw wood or coal on it first'); return; }
   if (d?.name === 'flint_striker' && id === B.campfire_out) { w.set(x, y, z, B.campfire); game.audio?.play('ignite'); p.damageHeld?.(1); return; }
+  if (stack && CK.campfireFuel(be, stack.id)) { if (p.mode !== 'creative') p.consumeHeld(); game.audio?.place?.('wood'); if (id === B.campfire) game.particles?.burst?.(x + 0.5, y + 0.5, z + 0.5, 0xff9a40, 6, 0.05); return; }   // wood or coal thrown on keeps it burning
   if (stack && CK.campfireAdd(be, stack.id)) { if (p.mode !== 'creative') p.consumeHeld(); game.audio?.place?.('wood'); }
 }
 const placeBE = type => ({ x, y, z, game }) => game.blockEntity(x, y, z, type);

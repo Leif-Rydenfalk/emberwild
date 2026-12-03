@@ -208,6 +208,18 @@ test('campfire cooks four items in 30 s with no fuel, and only while lit', () =>
   assert.equal(CK.smokeHeight('straw_bale'), 24);
 });
 
+test('campfire fuel: wood and coal thrown on keep it burning, it goes out when spent, junk does not burn', () => {
+  const be = CK.newCampfire(); assert.equal(be.fuel, CK.CAMPFIRE_FUEL_START);
+  assert.equal(CK.campfireFuel(be, B.iron_ore), 0, 'stone does not burn');
+  const before = be.fuel, add = CK.campfireFuel(be, B.coal);
+  assert.ok(add > 0 && be.fuel === before + add, 'coal adds burn time');
+  assert.ok(CK.campfireFuel(be, B.oak_planks) > 0, 'wood burns');
+  const small = { fuel: 3 }; let burning = true, n = 0;
+  while (burning && n < 10) { burning = CK.campfireBurn(small); n++; }
+  assert.equal(n, 3); assert.equal(small.fuel, 0, 'out after exactly the fuel it had');
+  const full = { fuel: CK.CAMPFIRE_FUEL_MAX }; assert.equal(CK.campfireFuel(full, B.coal), 0, 'a full fire takes no more');
+});
+
 test('recipes: stations and ingredients are craftable', () => {
   const outs = new Set(R.RECIPES.filter(r => r.src === 'alchemy').map(r => r.out));
   for (const n of ['glass_flask', 'brewing_stand', 'ember_dust', 'soured_cap', 'gilded_slice', 'blast_kiln', 'smoke_oven', 'campfire', 'stonecutter', 'embersteel_ingot', 'upgrade_template']) assert.ok(outs.has(B[n]), n);
