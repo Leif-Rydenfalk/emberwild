@@ -2506,7 +2506,7 @@ function leafUnder(leafName) {
     p(img, r, k);
     for (let q = 0; q < 256; q++) {
       const i = q * 4; if (img[i + 3] < 8) continue;
-      const c = mix(shade([img[i], img[i + 1], img[i + 2]], 0.72), COOL, 0.1);
+      const c = mix(shade([img[i], img[i + 1], img[i + 2]], 0.86), COOL, 0.06);
       img[i] = clamp(c[0]); img[i + 1] = clamp(c[1]); img[i + 2] = clamp(c[2]);
     }
   };
@@ -2799,7 +2799,11 @@ function leafKit(base) {
   const wood = base.replace(/_leaves(_\d+)?$/, ''), style = LEAF_STYLE[wood] || 'broad';
   return (img, r) => {
     const col = leafColour(base, wood);
-    const rp = col ? ramp(col, 5, 0.58, 1.22) : (wood === 'birch' ? N_LEAF_LIGHT : wood === 'pine' || wood === 'elder' || wood === 'duskwood' ? N_LEAF_DARK : N_LEAF);
+    const base5 = col ? ramp(col, 5, 0.58, 1.22) : (wood === 'birch' ? N_LEAF_LIGHT : wood === 'pine' || wood === 'elder' || wood === 'duskwood' ? N_LEAF_DARK : N_LEAF);
+    // (R358 "why is it so black? the foliage", R317 "little contrast between the logs and the leaves") the shadow tones
+    // are lifted toward the body of the leaf and the tips are brighter: no near-black seams, leaves stand off the bark
+    const toward = (a, b, t) => [0, 1, 2].map(c => Math.round(a[c] + (b[c] - a[c]) * t)).concat(255);
+    const rp = [toward(base5[0], base5[1], 0.8), toward(base5[1], base5[2], 0.4), base5[2], base5[3], toward(base5[4], [255, 255, 215], 0.12)];
     clear(img);
     // sky gaps: 2-3 clumps (toroidal), an irregular radius each
     const gaps = []; for (let k = 0, n = 1 + (r() < 0.6 ? 1 : 0); k < n; k++) gaps.push([r() * 16, r() * 16, 1.1 + r() * 1.0, r() * 6.283]);   // fewer, smaller sky gaps: coherent leaf masses (Leif 2026-11-29: "so noisy trees")
@@ -2816,7 +2820,7 @@ function leafKit(base) {
       for (let q = 0; q < len; q++) {
         const x = x0 + q * dx, y = y0 + (q >> 1);
         put(x, y, tone[0]);
-        if (style === 'needle') { if (q % 2 === 0) { put(x, y - 1, tone[2]); put(x + dx, y + 1, tone[1]); } } else put(x + 1, y, tone[q & 1 ? 1 : 2]);
+        if (style === 'needle') { put(x, y - 1, tone[q & 1 ? 1 : 2]); if (q % 2) put(x, y + 1, tone[1]); } else put(x + 1, y, tone[q & 1 ? 1 : 2]);
       }
       if (r() < 0.4) put(x0 + len * dx, y0 + (len >> 1), rp[4]);
     };
