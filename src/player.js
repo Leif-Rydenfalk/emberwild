@@ -13,7 +13,8 @@ import { HOOKS } from './registry.js';
 import { isAquatic, isWaterlogged } from './fluids.js';   // water cells: aquatic plants and waterlogged blocks hold water too   // parity hooks: riding/gliding movement, shield blocking
 import { waterSpeedMul, protectionReduction, wearChance, brambleDamage, airBonusTicks, soulSpeedMul, sneakSpeedMul, burnTimeMul, migrateStacks } from './enchant.js';
 import { knockFrom } from './systems/parity/ai/knock.js';
-import { coldStep } from './systems/cold.js';
+import { coldStep, coldSlow, shelteredAt, frostOverlay, COLD, COLD_MSG } from './systems/cold.js';
+import { precipAt } from './weather.js';
 import { strideAdvance } from './audio/gait.js';   // the step cadence by speed (pure)
 
 // which liquid a block is: flowing levels carry def.fluid, the base water and lava blocks fall back to their name
@@ -232,7 +233,7 @@ export class Player {
       const fr = slip * 0.91;
       let acc = this.onGround ? 0.1 * (0.16277136 / (fr * fr * fr)) : 0.02;
       if (this.sprint) acc *= 1.3;
-      acc *= this.fx.speedMul();
+      acc *= this.fx.speedMul() * coldSlow(this.chill || 0);
       const under = this.onGround ? BLOCKS[Math.max(0, world.get(this.pos.x, this.pos.y - 0.2, this.pos.z))] : null;
       const soul = under && (under.name === 'ashsoil' || under.name === 'soul_silt') ? soulSpeedMul(this.armor[3]) : 1;   // Soulstride
       if (soul > 1) acc *= soul; else if (under?.slow) acc *= under.slow;
@@ -333,18 +334,14 @@ export class Player {
 
   survival() {
     this.fx.tick();
-    if (this.mode === 'creative') { this.health = 20; this.food = 20; this.air = 300; return; }
+    if (this.mode === 'creative') { this.health = 20; this.food = 20; this.air = 300; this.cold_ = null; this.chill = 0; frostOverlay(0); return; }
     if (this.exhaustion >= 4) { this.exhaustion -= 4; if (this.saturation > 0) this.saturation = Math.max(0, this.saturation - 1); else this.food = Math.max(0, this.food - 1); }
     // full and saturated: heal fast (every half second), paid out of saturation; otherwise slow regen at 18+
     if (this.food >= 20 && this.saturation > 0 && this.health < 20) {
       if (++this.regenTimer >= 10) { this.regenTimer = 0; const s = Math.min(this.saturation, 6); this.health = Math.min(20, this.health + s / 6); this.exhaustion += s; }
     } else if (this.food >= 18 && this.health < 20) { if (++this.regenTimer >= 80) { this.regenTimer = 0; this.health = Math.min(20, this.health + 1); this.exhaustion += 6; } }
     else this.regenTimer = 0;
-    // cold: open rain with no roof, armour or fire chills you (src/systems/cold.js)
-    { const wx = this.game.weather, w = this.game.world, hd = this.heldDef();
-      const r = coldStep(this.chill || 0, { raining: wx?.raining === true || wx?.state === 'rain' || wx?.state === 'thunder', sheltered: w && !w.skyExposed(this.pos.x, this.pos.y + 1.8, this.pos.z), torchHeld: hd?.name === 'torch',
-        nearFire: false, armourPieces: this.armor.filter(Boolean).length, tick: this.game.ticks });
-      this.chill = r.chill; if (r.hiss && this.game.ticks % 40 === 0) this.game.audio?.play?.('fuse'); if (r.hurt) this.hurt(1, 'freeze'); }
+    this.coldTick();
     if (this.food <= 0) { if (++this.starveTimer >= 80) { this.starveTimer = 0; if (this.health > 1) this.hurt(1, 'starve'); } }
     // Gills stretch each breath
     if (this.headInWater) { if (Math.random() < 300 / (300 + airBonusTicks(this.armor[0]))) this.air -= 1; if (this.air <= -20) { this.air = 0; this.hurt(2, 'drown'); } }
@@ -358,6 +355,21 @@ export class Player {
       if (b.name === 'cactus') { this.hurt(1, 'cactus'); break; }
     }
     if (this.game.world.dim === 2 && this.pos.y < -20) this.hurt(4, 'void');   // only the void realm has an underside; other realms have no fixed floor
+  }
+  // cold: out in rain or snow with no roof or fire chills you; it warns twice before it ever hurts (src/systems/cold.js)
+  coldTick() {
+    const g = this.game, w = g.world, tick = g.ticks | 0;
+    let st = this.chill ? this.cold_ : null;   // respawn sets chill = 0: the warnings start over
+    const rain = !(typeof w.dim === 'number' && w.dim !== 0) && precipAt(g, this.pos.x, this.pos.y, this.pos.z) !== 'none';
+    if (!rain && !st) { frostOverlay(0); return; }
+    if (rain && (tick % 10 === 0 || this.roofed_ === undefined)) this.roofed_ = shelteredAt(w, this.pos.x, this.pos.y + 1.8, this.pos.z);
+    const r = coldStep(st, { wet: rain, sheltered: rain && this.roofed_, nearFire: this.fx.level('warm') > 0 || this.fx.level('comfort') > 0, torchHeld: this.heldDef()?.name === 'torch',
+      armourPieces: this.armor.filter(Boolean).length, tick, health: this.health, peaceful: g.rules?.difficulty === 'peaceful' });
+    this.cold_ = r.state.chill ? r.state : null; this.chill = r.state.chill;
+    if (r.hiss && tick % 40 === 0) g.audio?.play?.('fuse');
+    if (r.warn) g.ui?.toast?.(COLD_MSG[r.warn], 'lore');
+    if (r.hurt) this.hurt(1, 'freeze');
+    frostOverlay(this.chill / COLD.max);
   }
   serialize() {
     return { pos: this.pos.toArray(), yaw: this.yaw, pitch: this.pitch, health: this.health, food: this.food, sat: this.saturation,
