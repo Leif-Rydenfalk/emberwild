@@ -1,5 +1,9 @@
 # Ideas from Leif
 
+**These are work to be built, not suggestions** (Leif, 2026-12-03, verbatim): "my \"ideas\" are actual things you should work
+on. while playing i get so much inspiration to drive this gfame forward. listen to every word i say and compile the
+features and thigns to add and then add everything". Every open or partly line here is an open work item.
+
 Every idea in docs/PLAYER-REPORTS.md and the last 3 rows of saves/reports/index.jsonl; plain bug reports left out.
 Total: 196 ideas (94 done, 41 partly, 61 open). Status follows the ledger; its "unclear" counts as open.
 

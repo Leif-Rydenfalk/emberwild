@@ -18,3 +18,11 @@ voxels which cw need."
 If today's worldgen grows a unique tree per position, 1:1 and <1 ms cannot both hold. Then the near world must take its
 trees from the same library (position hash picks species, variant, rotation). That changes only never-visited land
 (explored chunks and edits stay as saved); say so in the commit and regenerate golden hashes.
+
+## LOD must not be noticeable (Leif, 2026-12-03, verbatim)
+"theres way too big difference betwen the look of the lod and the look of the real things. it sohudl look very similar and
+transition a lot more smoothly. somehow. wiht smoothly i mean visually smooth i dont mean a animation which ruins the
+illusion frther. the concept of lod hould not be visal fortheplayer they shoould not notice"
+
+Applies to everything LOD (terrain, trees, structures, water): same colours, textures, lighting and shape on both sides
+of the hand-over; no fade or dissolve animations. Proof = screenshots across the boundary where it cannot be pointed out.
