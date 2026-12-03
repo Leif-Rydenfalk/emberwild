@@ -5,6 +5,7 @@
 //     cam      a preset (spawn castle forest vista night far, src/gfx.js GFX_CAMS) or x,y,z,yaw,pitch[,time] (y "_" = above
 //              the ground); default: castle
 //     --against REF   the same cams on a git ref (a commit, tag, HEAD~3, v0.53.139's commit ...), and A|B side by side
+//     --setup FILE  JS run in the page after each cam's ground is in (window.game, window.ewgfx): place blocks to look at
 //     --fresh  reload the page even when the URL is the same (default: reload, so a changed file is always live)
 //     --prof   also write <cam>.cpuprofile: the page's main thread over the fps window (node bench/cpuprof.mjs it)
 //     --keep   reuse the open page without reloading (fastest: only pose + render)
@@ -60,7 +61,7 @@ await ensure();
 t('server', t0);
 
 // 3. the shots
-const job = (tree) => JSON.stringify({ tree, seed: opt.seed || '7', cams, w: +(opt.w || 1280), h: +(opt.h || 720), reload: !opt.keep, query: opt.query || '', fpsMs: +(opt.fpsMs || 2000), prof: !!opt.prof });
+const job = (tree) => JSON.stringify({ tree, seed: opt.seed || '7', cams, w: +(opt.w || 1280), h: +(opt.h || 720), reload: !opt.keep, query: opt.query || '', setup: opt.setup ? fs.readFileSync(opt.setup, 'utf8') : undefined, fpsMs: +(opt.fpsMs || 2000), prof: !!opt.prof });
 // an empty reply means the server exited between our health check and the POST (it restarts itself 1 s after its last
 // job once server.mjs changed): wait for it to go, start the new one and send the job again (up to 3 tries)
 const run = async (tree) => {

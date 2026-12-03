@@ -15,6 +15,7 @@
 //   gate family     base + axis*2 + open   (same as the oak fence gate)
 // FAMILY[material] lists the ids of every shape of one material (existing ids are reused), and the
 // mapper (src/mcimport/blockmap.js) reads it.
+import { CAMPFIRE_BOXES } from './campfire_model.js';
 import { orientedId } from '../orient.js';
 // The packages content/index.js registers before this one, in the same order: imported.js reads their blocks
 // (oak fence gate, slabs, walls, copper...) while it registers. Importing them here keeps that order whatever
@@ -668,7 +669,7 @@ CM.trims = {};
 for (const [k, n] of Object.entries(TRIM_NAMES)) CM.trims[k] = BY_NAME[n] ?? addItem(n, { icon: 'item_upgrade_template', display: title(n.slice(5)) + ' Trim Template', trim: k });
 // --- blocks and items from the rest of the list ---
 CM.soulTorch = add('soul_torch', { shape: 'boxes', boxes: [[7, 0, 7, 9, 10, 9]], solid: false, light: 10, hardness: 0, sound: 'wood', tex: 'torch', icon: 'torch' });
-CM.soulCampfire = add('soul_campfire', { tex: { top: 'campfire_top', side: 'campfire_side', bottom: 'campfire_out_top' }, shape: 'boxes', boxes: [[0, 0, 0, 16, 7, 16]], hardness: 2, tool: 'axe', sound: 'wood', light: 10, damage: 2, ui: 'campfire', drop: 1001, dropN: [1, 1] });
+CM.soulCampfire = add('soul_campfire', { tex: { top: 'soul_campfire_top', side: 'soul_campfire_side', bottom: 'campfire_out_top' }, shape: 'boxes', boxes: CAMPFIRE_BOXES, hardness: 2, tool: 'axe', sound: 'wood', light: 10, damage: 2, ui: 'campfire', drop: 1001, dropN: [1, 1] });
 CM.trappedChest = add('trapped_chest', { tex: { top: 'chest_top', side: 'chest_side', front: 'chest_front' }, hardness: 2.5, tool: 'axe', sound: 'wood', ui: 'chest', shape: 'boxes', boxes: [[1, 0, 1, 15, 14, 15]], opaque: false, filter: 0, circuit: 'trapped' });
 CM.heavyCore = add('heavy_core', { tex: 'iron_block', shape: 'boxes', boxes: [[4, 0, 4, 12, 8, 12]], hardness: 10, tool: 'pick', opaque: false, filter: 0 });
 CM.seaPickle = add('sea_pickle', { tex: 'lime_wool', shape: 'boxes', boxes: [[6, 0, 6, 10, 6, 10]], solid: false, light: 6, hardness: 0, sound: 'wool', opaque: false, filter: 0 });

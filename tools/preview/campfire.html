@@ -1,0 +1,42 @@
+<!doctype html><html><body style="margin:0;background:#07080c"><canvas id="c" width="960" height="420"></canvas>
+<!-- A still of the campfire model and its pixel flames, with the game's own atlas and FlameField but no world: for when
+     there is no GPU to run the game on. chromium --headless --use-angle=swiftshader --enable-unsafe-swiftshader
+     --screenshot=out.png --window-size=960,420 http://127.0.0.1:PORT/tools/preview/campfire.html -->
+<script type="module">
+import * as THREE from '../../vendor/three.module.js';
+import '../../src/content/index.js';
+import { BLOCKS, BY_NAME as B } from '../../src/blocks.js';
+import { buildAtlas, COLS } from '../../src/textures.js';
+import { FlameField } from '../../src/flamefield.js';
+const atlas = buildAtlas(), rows = atlas.height / 16;
+const tex = new THREE.CanvasTexture(atlas); tex.magFilter = tex.minFilter = THREE.NearestFilter; tex.generateMipmaps = false; tex.colorSpace = THREE.SRGBColorSpace;
+const renderer = new THREE.WebGLRenderer({ canvas: c, preserveDrawingBuffer: true });
+const scene = new THREE.Scene(); scene.background = new THREE.Color(0x07080c);
+const camera = new THREE.PerspectiveCamera(42, 960 / 420, 0.1, 50); camera.position.set(0, 1.9, 4.1); camera.lookAt(0, 0.4, 0);
+const mat = new THREE.MeshBasicMaterial({ map: tex, vertexColors: true, alphaTest: 0.5 });
+function box(b, d, ox) {
+  const g = new THREE.BoxGeometry((b[3] - b[0]) / 16, (b[4] - b[1]) / 16, (b[5] - b[2]) / 16);
+  const pos = g.attributes.position, uv = g.attributes.uv, nor = g.attributes.normal, col = [];
+  g.translate((b[0] + b[3]) / 32, (b[1] + b[4]) / 32, (b[2] + b[5]) / 32);
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i), nx = nor.getX(i), ny = nor.getY(i);
+    const tile = ny > 0.5 ? d.tiles.top : ny < -0.5 ? d.tiles.bottom : d.tiles.side;
+    const u = Math.abs(nx) > 0.5 ? z : x, v = Math.abs(ny) > 0.5 ? 1 - z : y;
+    uv.setXY(i, (tile % COLS + 0.001 + u * 0.998) / COLS, 1 - (Math.floor(tile / COLS) + 1 - 0.001 - v * 0.998) / rows);
+    const s = ny > 0.5 ? 1 : Math.abs(nx) > 0.5 ? 0.6 : 0.8; col.push(s, s, s);
+  }
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  const m = new THREE.Mesh(g, mat); m.position.set(ox - 0.5, 0, -0.5); scene.add(m);
+}
+const list = [['campfire', -1.6], ['campfire_out', 0], ['soul_campfire', 1.6]];
+const cells = new Map();
+list.forEach(([n, x], i) => { for (const b of BLOCKS[B[n]].boxes) box(b, BLOCKS[B[n]], x); });
+const floor = new THREE.Mesh(new THREE.PlaneGeometry(8, 4), new THREE.MeshBasicMaterial({ color: 0x1c1a1c })); floor.rotation.x = -Math.PI / 2; floor.position.y = -0.001; scene.add(floor);
+const game = { player: { pos: { x: 0, y: 0, z: 0 } }, camera, scene, world: { get: () => 0, blockListeners: [] }, particles: { u: { exposure: { value: 0.75 }, toneInline: { value: 1 } } } };
+const f = new FlameField(game);
+// the field draws a fire at cell corner + 0.5, so shift the cells to the models above
+list.forEach(([n, x], i) => game.world.blockListeners[0](x - 0.5, 0, -0.5, 0, B[n]));
+f.u.time.value = 2.37; f.u.wind.value = 0.3;
+renderer.render(scene, camera);
+document.title = 'done';
+</script></body></html>

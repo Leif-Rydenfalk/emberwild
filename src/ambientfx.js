@@ -18,6 +18,7 @@
 // drawn into the gate, sparks off its frame) and the green glimmer of an eyed rift frame; flyEye(): the thrown void
 // eye as a visible item gliding toward the sanctum with a violet trail, hovering, then dropping or shattering.
 import { SERVICES } from './registry.js';
+import { FlameField, flameKind } from './flamefield.js';   // pixel flames on campfires and fire (R164, R299)
 import * as THREE from '../vendor/three.module.js';
 import { BLOCKS } from './blocks.js';
 import { shelfLikeId } from './shelflook.js';
@@ -77,6 +78,7 @@ export class AmbientFX {
   // butterflies: creatures.js adds fx.birds / fx.forest), fx.diving
   update(dt) {
     const B = this.game.budget, t0 = performance.now();
+    try { (this.flames ||= new FlameField(this.game)).update(dt); } catch (e) { if (!this._flameErr) { this._flameErr = true; console.error('flames', e); } }
     try { this.update0(dt, B, t0); } finally { this._live = -1; B?.rec('fx.total', performance.now() - t0, true); }
   }
   update0(dt, BU, t0) {
@@ -142,7 +144,7 @@ export class AmbientFX {
       const lid = w.get(x, y, z); if (!this.lightIds.has(lid)) continue;
       const open = /campfire|^fire|brazier|forge/.test(BLOCKS[lid]?.name || ''), r = rnd();
       if (r < 0.4) this.add(x + 0.5 + (rnd() - 0.5) * 0.2, y + 0.75, z + 0.5 + (rnd() - 0.5) * 0.2, (rnd() - 0.5) * 0.012, 0.025 + rnd() * 0.012, (rnd() - 0.5) * 0.012, col(0xff7a28, 1.9), 0.9 + rnd() * 0.6, 0.035, -0.012, 3, { spr: SPR.SPARK, drag: 0.6 });   // an ember, fluttering up and slowing
-      else if (r < 0.65 && open) this.add(x + 0.5 + (rnd() - 0.5) * 0.3, y + 0.55, z + 0.5 + (rnd() - 0.5) * 0.3, 0, 0.03, 0, col(0xffb040, 1.7), 0.35 + rnd() * 0.25, 0.1, -0.02, 1, { spr: SPR.FLAME, frames: 3, drag: 2, shrink: true });   // a flame lick
+      else if (r < 0.65 && open && !flameKind(BLOCKS[lid])) this.add(x + 0.5 + (rnd() - 0.5) * 0.3, y + 0.55, z + 0.5 + (rnd() - 0.5) * 0.3, 0, 0.03, 0, col(0xffb040, 1.7), 0.35 + rnd() * 0.25, 0.1, -0.02, 1, { spr: SPR.FLAME, frames: 3, drag: 2, shrink: true });   // a flame lick
       else if (r < 0.8 && open) { const v = 0.3 + rnd() * 0.2; this.add(x + 0.5 + (rnd() - 0.5) * 0.2, y + 1.1, z + 0.5 + (rnd() - 0.5) * 0.2, 0, 0.02 + rnd() * 0.01, 0, this._c.setRGB(v, v, v * 1.05).clone(), 2 + rnd(), 0.14, -0.03, 2, { spr: SPR.SMOKE, frames: SMOKE_FRAMES, drag: 1.2, grow: true, rot: rnd() * 6.283, spin: (rnd() - 0.5) * 0.6 }); }   // smoke
       else if (day < 0.45) this.add(x + 0.5 + (rnd() - 0.5) * 1.2, y + 0.6 + rnd(), z + 0.5 + (rnd() - 0.5) * 1.2, (rnd() - 0.5) * 0.03, 0.003, (rnd() - 0.5) * 0.03, col(0xe0d8c8), 3, 0.07, -0.001, 2, { spr: SPR.MOTH, frames: MOTH_FRAMES });   // a moth round the light
     }

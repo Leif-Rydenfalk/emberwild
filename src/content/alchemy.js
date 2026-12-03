@@ -12,6 +12,7 @@ import * as CK from '../cooking.js';
 import { smeltEntries } from '../recipebook.js';
 import * as SM from '../smithing.js';
 import { cuts } from '../stonecut.js';
+import { CAMPFIRE_BOXES } from './campfire_model.js';
 import { canMerge, mixInto, tailCopy } from '../magic/essence.js';   // similar things bundle; each item keeps its essence
 
 // ---------------------------------------------------------------- painters
@@ -22,6 +23,31 @@ const fill = (px, r, c, v = 0.12) => { for (let y = 0; y < 16; y++) for (let x =
 const art = (rows, pal) => paint((px, r) => rows.forEach((row, y) => [...row].forEach((ch, x) => { if (pal[ch]) px(x, y, shade(pal[ch], 0.92 + r() * 0.16)); })));
 const STONE = hex('#7a7a80'), DARKST = hex('#3a3a40'), OAK = hex('#a87a44'), LOG = hex('#6a4a2a'), EMBER = hex('#ff7a20');
 const STEEL = hex('#5a2a2e'), STEEL_HI = hex('#a04a40'), HANDLE = hex('#6a4a2a'), GLASS = hex('#c8e0f0');
+
+const RING = ['#55525a', '#6a666e', '#7e7a80', '#46434b'].map(hex);   // dark fieldstone
+function campfireTop(px, r, lit, fire = ['#ff7a20', '#c83c10', '#ffb030', '#5a1c0c']) {
+  const crack = hex(fire[0]);
+  for (let z = 0; z < 16; z++) for (let x = 0; x < 16; x++) {
+    const rim = x < 3 || x > 12 || z < 3 || z > 12, log = (x >= 4 && x <= 6) || (x >= 9 && x <= 11);
+    let c;
+    if (rim) c = shade(RING[(r() * 4) | 0], (x === 0 || z === 0 || x === 15 || z === 15 ? 0.8 : 1) * (0.92 + r() * 0.16));
+    else if (log) {                                   // charred bark, the grain running along the log, a few live cracks
+      c = shade(lit ? hex('#3c2618') : hex('#2c2826'), (x === 5 || x === 10 ? 1.25 : 0.85) + r() * 0.2);
+      if (lit && r() < 0.13) c = shade(crack, 0.8 + r() * 0.35);
+    } else c = lit ? shade(hex(fire[(r() * 4) | 0]), 0.9 + r() * 0.2) : shade(hex(r() < 0.25 ? '#8a8480' : '#4a4442'), 0.85 + r() * 0.3);
+    px(x, z, c);
+  }
+}
+function campfireSide(px, r, lit, ember = EMBER) {
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+    let c;
+    if (y >= 12) c = shade(RING[(x + ((y / 2) | 0) * 3) % 4], (y === 12 ? 1.2 : y === 15 ? 0.7 : 1) * (0.9 + r() * 0.2));
+    else { c = shade(lit ? hex('#4a2e1a') : hex('#332e2b'), (y === 9 ? 1.3 : y === 11 ? 0.75 : 1) * (0.85 + r() * 0.3)); if (lit && y === 11 && r() < 0.35) c = shade(ember, 0.7 + r() * 0.4); }
+    px(x, y, c);
+  }
+}
+
+const SOUL_EMBERS = ['#38b8e8', '#1868a8', '#90e8ff', '#0c2c4c'];
 
 const P = {
   brewing_top: (i, r) => MEDIEVAL.brewing_top(i, r),
@@ -35,10 +61,14 @@ const P = {
   oven_side: (i, r) => MEDIEVAL.oven_side(i, r),
   oven_front: (i, r) => MEDIEVAL.oven_front(i, r),
   oven_front_lit: (i, r) => MEDIEVAL.oven_front_lit(i, r),
-  campfire_top: paint((px, r) => { for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) if (y % 5 < 3) px(x, y, shade(LOG, 0.8 + r() * 0.3)); for (let k = 0; k < 18; k++) px(4 + (r() * 8) | 0, 4 + (r() * 8) | 0, shade(EMBER, 0.9 + r() * 0.4)); }),
-  campfire_side: paint((px, r) => { for (let y = 9; y < 16; y++) for (let x = 0; x < 16; x++) px(x, y, shade(LOG, 0.75 + r() * 0.3 + (y === 9 ? 0.3 : 0))); for (let k = 0; k < 22; k++) { const x = 3 + (r() * 10) | 0, y = 2 + (r() * 8) | 0; px(x, y, shade(y < 5 ? hex('#ffd040') : EMBER, 0.9 + r() * 0.3)); } }),
-  campfire_out_top: paint((px, r) => { for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) if (y % 5 < 3) px(x, y, shade(hex('#3a3430'), 0.8 + r() * 0.3)); }),
-  campfire_out_side: paint((px, r) => { for (let y = 9; y < 16; y++) for (let x = 0; x < 16; x++) px(x, y, shade(hex('#3a3430'), 0.75 + r() * 0.3)); }),
+  // campfire: the top is read at (x, z) by every box top (stones round the rim, bark on the two upper logs, coals between);
+  // the sides at height (rows 12-15 the stones, rows 9-11 the upper logs). No painted flames: src/flamefield.js.
+  campfire_top: paint((px, r) => campfireTop(px, r, true)),
+  campfire_side: paint((px, r) => campfireSide(px, r, true)),
+  soul_campfire_top: paint((px, r) => campfireTop(px, r, true, SOUL_EMBERS)),
+  soul_campfire_side: paint((px, r) => campfireSide(px, r, true, hex(SOUL_EMBERS[0]))),
+  campfire_out_top: paint((px, r) => campfireTop(px, r, false)),
+  campfire_out_side: paint((px, r) => campfireSide(px, r, false)),
   stonecutter_top: paint((px, r) => { fill(px, r, STONE, 0.1); for (let x = 1; x < 15; x++) px(x, 7, hex('#d0d0d8')); for (let x = 3; x < 13; x++) px(x, 8, hex('#9a9aa0')); }),
   stonecutter_side: paint((px, r) => { for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) if (y > 6) px(x, y, shade(y > 9 ? OAK : STONE, 0.85 + r() * 0.25)); for (let y = 1; y < 7; y++) for (let x = 5; x < 11; x++) if (Math.hypot(x - 7.5, y - 6.5) < 5.2) px(x, y, hex('#c8c8d0')); }),
   rime_ice: paint((px, r) => { fill(px, r, hex('#c4e4ff'), 0.06); for (let k = 0; k < 10; k++) { const x = (r() * 16) | 0, y = (r() * 16) | 0; px(x, y, [255, 255, 255, 255]); px(x + 1, y, hex('#e8f4ff')); } }),
@@ -89,8 +119,8 @@ R(826, 'blast_kiln_lit', { tex: { top: 'blast_top', side: 'blast_side', front: '
 R(827, 'smoke_oven', { tex: { top: 'oven_top', side: 'oven_side', front: 'oven_front' }, hardness: 3.5, tool: 'pick', ui: 'smoke_oven', display: 'Smoke Oven' });
 R(828, 'smoke_oven_lit', { tex: { top: 'oven_top', side: 'oven_side', front: 'oven_front_lit' }, hardness: 3.5, tool: 'pick', light: 13, drop: 827, ui: 'smoke_oven', display: 'Smoke Oven' });
 // `ui` on the campfire only keeps a held raw food from being eaten when you click the fire; onUse does the work
-R(829, 'campfire', { tex: { top: 'campfire_top', side: 'campfire_side', bottom: 'campfire_out_top' }, shape: 'boxes', boxes: [[0, 0, 0, 16, 7, 16]], hardness: 2, tool: 'axe', sound: 'wood', light: 15, damage: 1, ui: 'campfire', drop: 1001, dropN: [2, 2], display: 'Campfire' });
-R(830, 'campfire_out', { tex: { top: 'campfire_out_top', side: 'campfire_out_side', bottom: 'campfire_out_top' }, shape: 'boxes', boxes: [[0, 0, 0, 16, 7, 16]], hardness: 2, tool: 'axe', sound: 'wood', ui: 'campfire', drop: 1001, dropN: [2, 2], display: 'Campfire' });
+R(829, 'campfire', { tex: { top: 'campfire_top', side: 'campfire_side', bottom: 'campfire_out_top' }, shape: 'boxes', boxes: CAMPFIRE_BOXES, hardness: 2, tool: 'axe', sound: 'wood', light: 15, damage: 1, ui: 'campfire', drop: 1001, dropN: [2, 2], display: 'Campfire' });
+R(830, 'campfire_out', { tex: { top: 'campfire_out_top', side: 'campfire_out_side', bottom: 'campfire_out_top' }, shape: 'boxes', boxes: CAMPFIRE_BOXES, hardness: 2, tool: 'axe', sound: 'wood', ui: 'campfire', drop: 1001, dropN: [2, 2], display: 'Campfire' });
 R(831, 'stonecutter', { tex: { top: 'stonecutter_top', side: 'stonecutter_side', bottom: 'oak_planks' }, shape: 'boxes', boxes: [[0, 0, 0, 16, 9, 16]], hardness: 3.5, tool: 'pick', ui: 'stonecutter', display: 'Stonecutter' });
 R(832, 'rime_ice', { opaque: false, translucent: true, filter: 2, hardness: 0.5, sound: 'glass', drop: 0, slip: 0.98, display: 'Rime Ice' });
 R(833, 'buried_slag', { tex: { top: 'buried_slag_top', side: 'buried_slag' }, hardness: 30, tool: 'pick', tier: 3, display: 'Buried Slag' });
