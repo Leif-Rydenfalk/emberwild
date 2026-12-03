@@ -5,6 +5,8 @@
 // (situationOf, setFor, pickFrom) are tested. Modes: dynamic (this), shuffle (any song, short gaps), off.
 import { SONGS } from './aetherplant-songs.js';
 import { midiHz } from './player.js';
+import { RECORDED, RECORDED_SETS } from './recorded.js';
+const streams = () => typeof Audio !== 'undefined' && typeof document !== 'undefined';   // recorded tracks need a media element
 
 const R = Math.random, range = (a, b) => a + R() * (b - a);
 const clamp = (x, a = 0, b = 1) => x < a ? a : x > b ? b : x;
@@ -31,6 +33,8 @@ export const SETS = {
   // under water (underwater.js waterPlace): the calm shallows, the vast ocean, the deep dread
   water_shallow: ['subwooferSky', 'aether', 'glimmerwood'], water_ocean: ['voidIsles', 'aether', 'heavenlySymphony'], water_deep: ['subwooferDark', 'elegyOfDeath', 'mollAbyss'],
 };
+// the recorded Aetherplant tracks (recorded.js) join every set
+for (const [k, v] of Object.entries(RECORDED_SETS)) SETS[k] = [...(SETS[k] || []), ...v];
 // the base intensity of each situation (the player gates bass and drums by it)
 export const INTENSITY = { day: 0.45, rain: 0.4, night: 0.35, snow: 0.35, forest: 0.45, cave: 0.4, deep: 0.3, village: 0.55, home: 0.3, castle: 0.6, ruins: 0.4, holy: 0.5, evil: 0.5, combat: 0.85, boss: 1, nether: 0.65, nether_ash: 0.5, nether_glimmer: 0.45, nether_cinder: 0.7, end: 0.4, water_shallow: 0.3, water_ocean: 0.3, water_deep: 0.35 };
 // these switch the music at once (a crossfade), the rest wait for the song to end
@@ -70,7 +74,7 @@ export function situationOf(s) {
   if ((s.rain || 0) > 0.3) return 'rain';
   return 'day';
 }
-export function setFor(sit) { return (SETS[sit] || SETS.day).filter(k => SONGS[k]); }
+export function setFor(sit) { return (SETS[sit] || SETS.day).filter(k => SONGS[k] || (RECORDED[k] && streams())); }
 // a song from the set that was not just played (the last two), else any
 export function pickFrom(list, history = []) {
   if (!list.length) return null;

@@ -26,9 +26,18 @@ import { MusicDirector, situationOf, setFor, pickFrom, SETS } from '../src/audio
 import { SONGS } from '../src/audio/aetherplant-songs.js';
 import { scanSurfaces, surfaceMix, grain, patterLoop, windLoop, windModel, SURFACES } from '../src/audio/weather.js';
 import { initAetherWasm } from '../src/audio/aetherplant.js';
+import { RECORDED, RECORDED_SETS, urlOf } from '../src/audio/recorded.js';
+import { existsSync } from 'node:fs';
+
+test('every recorded Aetherplant track is in a set, its file is shipped, and node never streams', () => {
+  const inSets = new Set(Object.values(RECORDED_SETS).flat());
+  for (const k of Object.keys(RECORDED)) { assert.ok(inSets.has(k), `${k} is in a set`); if (existsSync(new URL('../assets/music', import.meta.url))) assert.ok(existsSync(new URL('../' + urlOf(k), import.meta.url)), `${urlOf(k)} is shipped`); }
+  for (const [sit, list] of Object.entries(RECORDED_SETS)) { assert.ok(SETS[sit], `${sit} is a situation`); for (const k of list) { assert.ok(RECORDED[k], `${sit}: ${k}`); assert.ok(SETS[sit].includes(k), `${sit} has ${k}`); } }
+  for (const sit of Object.keys(SETS)) assert.ok(setFor(sit).every(k => SONGS[k]), `${sit}: node plays only live songs`);
+});
 
 test('every song in every music set exists and plays all its parts', () => {
-  for (const [sit, list] of Object.entries(SETS)) { assert.ok(setFor(sit).length >= 2, `set ${sit} has songs`); for (const k of list) assert.ok(SONGS[k], `${sit}: ${k} is in the catalogue`); }
+  for (const [sit, list] of Object.entries(SETS)) { assert.ok(setFor(sit).length >= 2, `set ${sit} has songs`); for (const k of list) assert.ok(SONGS[k] || RECORDED[k], `${sit}: ${k} is in the catalogue`); }
   for (const [k, s] of Object.entries(SONGS)) {
     const ev = barEvents(s, 0, 60 / (s.bpm || 90) / 4, 1);
     assert.ok(ev.some(e => e.kind === 'chord') && ev.some(e => e.kind === 'note'), `${k}: pad and lead`);

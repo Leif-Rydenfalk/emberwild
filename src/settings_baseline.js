@@ -50,7 +50,7 @@ export function baseline(mobile = false) {
 }
 // the player's own choices that survive a refresh (controls, audio, interface, accessibility: never graphics)
 export const KEEP = ['wp7', 'vol', 'gui', 'sens', 'tsens', 'tinvert', 'taim', 'cbAids', 'cbPalette', 'iconPop', 'refill', 'sortHotbar', 'mprof',
-  'fov', 'bob', 'bobAmt', 'music', 'musicOn', 'musicMode', 'tape', 'tapeAmt', 'ambience', 'autoBundle', 'shots'];
+  'fov', 'bob', 'bobAmt', 'music', 'musicOn', 'musicMode', 'tape', 'tapeAmt', 'reverb', 'ambience', 'autoBundle', 'shots'];
 // graphics values: always the device's automatic configuration (applied on every load, see autoGraphics)
 export const GRAPHICS_KEYS = ['look', 'cloudStyle', 'volumetric', 'leaves', 'fog', 'vignette', 'farView', 'vibrantPath', 'mode', 'shadows', 'ao', 'reflections',
   'grass', 'grassField', 'leafField', 'cloudQ', 'bloom', 'particles', 'farViewRange', 'rd', 'quality', 'fpsCap', 'fcap', 'post', 'brightness', 'clouds', 'nightDark',

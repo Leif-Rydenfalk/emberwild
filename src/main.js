@@ -384,7 +384,8 @@ class Game {
     // Leif 2026-11-29: "the VHS and retro look and feel and sound need to be more clear; make it very clear, I will tell
     // you when to make it less": once per save, raise both to the clear setting (Options changes after that stick)
     if (s.retroV !== 2) { s.retroV = 2; s.tape = true; s.tapeAmt = 0.85; s.oldFilm = 0.9; try { this.saveSettings?.(); } catch {} }
-    this.audio.setTape?.(s.tape !== false, s.tapeAmt ?? 0.85);   // Options: Tape character (audio/tape.js), on by default
+    this.audio.setTape?.(s.tape !== false, s.tapeAmt ?? 0.85);
+    this.audio.setReverb?.(s.reverb !== false);   // Options: Big Reverb (audio.js setReverb), on by default   // Options: Tape character (audio/tape.js), on by default
     document.documentElement.style.setProperty('--gui', this.touch ? s.gui : this.ui.guiScale(s.gui));   // 0 = auto; never larger than fits
     this.sky.cloudsEnabled = !!s.clouds;
     this.camera.updateProjectionMatrix();

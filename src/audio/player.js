@@ -9,6 +9,8 @@ import { SONGS } from './aetherplant-songs.js';
 import { AETHER_PRESETS, renderVoiceBuffer, hasWasmSynth } from './aetherplant.js';
 import { asyncRenders, requestRender } from './render.js';
 import * as core from '../core/core.js';
+import { RECORDED, urlOf } from './recorded.js';
+const canStream = () => typeof Audio !== 'undefined';
 
 const R = Math.random, range = (a, b) => a + R() * (b - a);
 export const midiHz = (m) => 440 * Math.pow(2, (m - 69) / 12);
@@ -86,8 +88,8 @@ export class SongPlayer {
     this.intensity = 0.5; this.onChange = null; this.history = []; this.dread = null; this.played = 0;
   }
   get playing() { return !!this.track; }
-  get title() { return this.track ? SONGS[this.track.key]?.name || this.track.key : this.dread ? 'Dread Symphony (Rust mixer)' : ''; }
-  get keys() { return Object.keys(SONGS); }
+  get title() { return this.track ? SONGS[this.track.key]?.name || RECORDED[this.track.key]?.name || this.track.key : this.dread ? 'Dread Symphony (Rust mixer)' : ''; }
+  get keys() { return canStream() ? [...Object.keys(SONGS), ...Object.keys(RECORDED)] : Object.keys(SONGS); }
   // ---------- buffers: cached per render job; asked from the worker (browser) or rendered now (node)
   buf(job) {
     const c = this.cache.get(job.key);
@@ -111,6 +113,7 @@ export class SongPlayer {
   }
   // ask for every buffer of a song ahead of time; returns the share that is ready (1 = all)
   warm(key, intensity = 1) {
+    if (RECORDED[key]) return this.preload(key);
     const song = SONGS[key]; if (!song || !this.A.ctx) return 0;
     const sr = this.A.ctx.sampleRate, stepDur = 60 / (song.bpm || 90) / 4, seen = new Set(); let n = 0, ready = 0;
     for (let bar = 0; bar < (song.lead?.length || 1); bar++) for (const ev of barEvents(song, bar, stepDur, intensity)) {
@@ -122,6 +125,7 @@ export class SongPlayer {
   // ---------- tracks
   // start a song: it fades in over `fade` s while the one playing fades out (a crossfade), loops times through
   play(key, { fade = 2.5, loops = 0, intensity } = {}) {
+    if (RECORDED[key]) return this.playRecorded(key, fade);
     const A = this.A, song = SONGS[key]; if (!song || !A.ctx) return false;
     if (intensity !== undefined) this.intensity = intensity;
     this.stopDread(fade);
@@ -143,8 +147,34 @@ export class SongPlayer {
     const old = this.old; if (old) this.free(old);
     this.old = t; this.oldAt = now + fade + 0.5;
   }
-  free(t) { try { t.gain.disconnect(); } catch {} this.A.bedFree(1); if (this.old === t) this.old = null; }
+  free(t) { if (t.rec) { try { t.el.pause(); t.el.removeAttribute('src'); t.el.load(); } catch {} try { t.src.disconnect(); } catch {} } try { t.gain.disconnect(); } catch {} this.A.bedFree(1); if (this.old === t) this.old = null; }
   stop(fade = 2.5) { if (this.track) { this.fadeOut(this.track, fade); this.track = null; this.onChange?.(this); } this.stopDread(fade); }
+  // ---------- recorded tracks (recorded.js): streamed Opus files, one media source + one gain (2 nodes)
+  preload(key) {
+    if (!canStream()) return 1;                                   // node / no media: nothing to wait for (play() refuses)
+    if (this.pre?.key !== key) { const el = new Audio(); el.preload = 'auto'; el.crossOrigin = 'anonymous'; el.src = urlOf(key); this.pre = { key, el }; }
+    const el = this.pre.el; return el.error ? 1 : el.readyState >= 3 ? 1 : 0.3;   // an error: play() skips it at once
+  }
+  playRecorded(key, fade = 2.5) {
+    const A = this.A; if (!canStream() || !A.ctx?.createMediaElementSource) return false;
+    let el = this.pre?.key === key ? this.pre.el : null; this.pre = null;
+    if (!el) { el = new Audio(); el.preload = 'auto'; el.crossOrigin = 'anonymous'; el.src = urlOf(key); }
+    if (el.error) return false;
+    this.stopDread(fade);
+    if (this.track) this.fadeOut(this.track, fade);
+    if (!A.bedAlloc(1)) return false;
+    let src; try { src = A.ctx.createMediaElementSource(el); } catch { A.bedFree(1); return false; }
+    const gain = A.mk('gain'); gain.gain.value = 0.0001; src.connect(gain); gain.connect(A.musicBus);
+    const now = A.now(), t = { key, rec: true, el, src, gain, gen: ++this.gen, started: now, done: false };
+    gain.gain.setTargetAtTime(1, now, Math.max(0.05, fade / 3));
+    const end = (skipped) => { if (this.track !== t) return; this.fadeOut(t, skipped ? 0.3 : 3); this.track = null; this.onChange?.(this); this.ended?.(key, skipped); };
+    el.onended = () => end(false); el.onerror = () => end(true);
+    el.play()?.catch?.(() => end(true));
+    this.track = t; this.played++;
+    this.history.push(key); if (this.history.length > 8) this.history.shift();
+    this.onChange?.(this);
+    return true;
+  }
   // a bar of events into the scheduler, a bar ahead
   scheduleBar(t) {
     const A = this.A, song = t.song, tb = t.next, gen = t.gen, ev = barEvents(song, t.bar, t.stepDur, this.intensity);
@@ -171,7 +201,7 @@ export class SongPlayer {
     const A = this.A; if (!A.ctx) return;
     const now = A.now(), t = this.track;
     if (this.old && now > this.oldAt) this.free(this.old);
-    if (t) {
+    if (t && !t.rec) {
       while (!t.ending && t.next - now < 16 * t.stepDur + 0.5) this.scheduleBar(t);     // a bar ahead
       if (t.ending && now > t.ending + 1) { this.fadeOut(t, 4); this.track = null; this.onChange?.(this); this.ended?.(t.key); }
     }

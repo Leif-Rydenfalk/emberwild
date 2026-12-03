@@ -2323,6 +2323,9 @@ export class UI {
       const x = $('button', 'btn small tape-on tog', ''), u = () => (x.textContent = `Tape Character: ${s.tape !== false ? 'ON' : 'OFF'}`);
       x.onclick = () => { s.tape = s.tape === false; u(); g.applySettings(); g.saveSettings?.(); this.lastSfx = 0; this.clickSfx('ui_toggle', { on: s.tape }); };   // lastSfx 0: the pointerdown click just played, the toggle still sounds
       u(); box.appendChild(x);
+      const rv = $('button', 'btn small reverb-on tog', ''), ru = () => (rv.textContent = `Big Reverb: ${s.reverb !== false ? 'ON' : 'OFF (dry)'}`);
+      rv.onclick = () => { s.reverb = s.reverb === false; ru(); g.applySettings(); g.saveSettings?.(); this.lastSfx = 0; this.clickSfx('ui_toggle', { on: s.reverb }); };
+      ru(); box.appendChild(rv);
       slider('Tape Amount', 'tapeAmt', 0, 1, 0.05, v => v < 0.05 ? 'none' : v <= 0.35 ? 'faint' : v <= 0.65 ? 'subtle' : v <= 0.85 ? 'worn' : 'old tape');
     }
     { // the music player (audio/player.js under audio/director.js): on/off (settings.musicOn, off by default), the mode

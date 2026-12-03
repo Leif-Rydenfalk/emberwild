@@ -229,6 +229,13 @@ export class Audio {
   setVolume(v) { this.vol = v; if (this.master) this.master.gain.value = v * MAKEUP; }
   // Options "Tape character" (settings.tape, on by default) and its amount (settings.tapeAmt, 0..1): audio/tape.js
   setTape(on, amt) { this.tapeOn = on !== false; if (typeof amt === 'number') this.tapeAmt = amt; return this.tape?.set(this.tapeOn, this.tapeAmt, this.close); }
+  // Options "Big Reverb" (settings.reverb, on by default; Leif 11-28: "make it so that i can remove the huge reverb. i love the
+  // huge reverb and you must use it but i want to hear the dry soudns too"): off silences the room, far-field and music sends, dry stays
+  setReverb(on) {
+    this.reverbOn = on !== false; if (!this.ctx) return; const t = this.now(), k = this.reverbOn ? 1 : 0;
+    this.wet?.gain.setTargetAtTime(k, t, 0.15); this.musicSend?.gain.setTargetAtTime(0.45 * k, t, 0.15);
+    this.farOut?.gain.setTargetAtTime((this.underWater ? 0.35 : 1) * k, t, 0.15);
+  }
   setMusic(v) { this.musicVol = v; if (this.musicBus) this.musicBus.gain.value = v; }
   now() { return this.ctx ? this.ctx.currentTime : 0; }
   buf(k) { return this.bufs[k] || this.bufs.white; }
@@ -844,7 +851,7 @@ export class Audio {
     const tail = tailParams(pr, { echoes, leaf, under: !!this.underWater, hall: preset === 2 || preset === 0 || (game.world?.dim | 0) !== 0 });
     this.farState = { echoes, tail, leaf };
     const t = this.ctx.currentTime, key = farKey(echoes, tail);
-    this.farOut.gain.setTargetAtTime(this.underWater ? 0.35 : 1, t, 0.2);
+    this.farOut.gain.setTargetAtTime((this.underWater ? 0.35 : 1) * (this.reverbOn === false ? 0 : 1), t, 0.2);
     if (key === this.farKey || t - this.farAt < 0.6) return;
     // the slot that is silent now takes the new impulse (all its pieces), then the two cross over
     const slotOf = () => (this.farSlot ? 0 : 1);
