@@ -15,6 +15,7 @@
 //   gate family     base + axis*2 + open   (same as the oak fence gate)
 // FAMILY[material] lists the ids of every shape of one material (existing ids are reused), and the
 // mapper (src/mcimport/blockmap.js) reads it.
+import { WOODS } from './woods.js';
 import { CAMPFIRE_BOXES } from './campfire_model.js';
 import { orientedId } from '../orient.js';
 // The packages content/index.js registers before this one, in the same order: imported.js reads their blocks
@@ -319,7 +320,7 @@ const foreign = add('foreign_block', { tex: tile('foreign_block', P.rune(hex('#4
 
 // ================= 5. wood families =================
 // MC wood -> our family; `cane` (bamboo) is new
-export const WOODS = { oak: 'oak', spruce: 'pine', birch: 'birch', jungle: 'kapok', acacia: 'acacia', dark_oak: 'duskwood', mangrove: 'mangrove', cherry: 'cherry', pale_oak: 'frostbirch', crimson: 'emberheart', warped: 'glimmerwood', bamboo: 'cane' };
+export { WOODS };
 const caneBundle = add('cane_bundle', { tex: { top: 'bamboo_top', side: 'bamboo' }, hardness: 2, tool: 'axe', sound: 'wood' });
 const hewnCane = add('hewn_cane_bundle', { tex: { top: 'bamboo_top', side: sideTex(canePlanks) }, hardness: 2, tool: 'axe', sound: 'wood' });
 export const WOOD_IDS = {};

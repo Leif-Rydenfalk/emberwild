@@ -9,7 +9,8 @@
 //   apply()  adds what is missing, replaces exact recipes that give a different result for a classic grid
 import { BY_NAME as B, ITEMS } from '../blocks.js';
 import { mapItem } from '../mcimport/blockmap.js';
-import { WOODS } from '../content/imported.js';
+import { WOODS } from '../content/woods.js';
+import '../content/imported.js';
 import { tag, woodFamily } from '../materials.js';
 import { cuts, CUT_EXTRA, resetCuts } from '../stonecut.js';
 import { smith } from '../smithing.js';
