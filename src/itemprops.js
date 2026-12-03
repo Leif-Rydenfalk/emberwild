@@ -26,6 +26,7 @@ export const PROPS = {
   rotten: { word: 'Rotten', color: '#8a9a4a', glyph: 'ᛢ', group: 'quality', pol: 0, what: 'rotten: nausea, hunger, sickness', foodMul: 0.25, eatFx: [['nausea', 1, sec(15), 1], ['hunger', 2, sec(30), 1], ['poison', 1, sec(5), 0.6, 'sour']] },
   blessed: { word: 'Blessed', color: '#ffe08a', glyph: 'ᛝ', group: 'soul', pol: 1, what: 'holy: lifts shadow and dread', eatFx: [['mend', 1, sec(6), 1]] },
   cursed: { word: 'Cursed', color: '#c04a6a', glyph: 'ᚲ', group: 'soul', pol: -1, what: 'cursed: power, and the dark asks a price', eatFx: [] },
+  homegrown: { word: 'Home-grown', color: '#c8d07a', glyph: 'ᛃ', pol: 0, what: 'from your own field; offer it to your sworn (sneak: feast them all)', eatFx: [] },
 };
 export const PROP_ORDER = Object.keys(PROPS);
 const roman = (n) => ['', '', ' II', ' III'][n] || '';
@@ -102,6 +103,7 @@ export function propLines(st, d = ITEMS[st?.id]) {
   }
   const top = topProps(st);
   for (const k of PROP_ORDER) if (top?.[k]) L.push({ text: `${PROPS[k].glyph} ${PROPS[k].word}${roman(top[k])} — ${PROPS[k].what}`, color: PROPS[k].color });
+  if (top?.homegrown && top.field) L.push({ text: `sown and reaped by your own hand in ${top.field}${top.kitchen ? `; made at ${top.kitchen}` : ''}`, kind: 'lore', color: '#b8ae90' });
   return L;
 }
 // the soul ({ pol, tier }) properties give an item (blessed: holy, cursed: evil), or null

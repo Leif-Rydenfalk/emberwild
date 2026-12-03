@@ -21,7 +21,9 @@ import { GEAR, tierOf, guardStats } from '../villagers/realm.js';
 import { newSquad, setOrder, intent, morale, SQUAD, steer } from './squad.js';
 import { ownerOf, keyOfPlayer, ownerKey } from '../pets/index.js';
 import { shaped } from '../recipes.js';
+import { isHomeFood } from '../systems/homebread.js';
 
+export const FED = { steps: 1200, dmg: 1.2, nerve: 0.15, reach: 10 };   // a day of 20-tick steps (src/systems/homebread.js)
 export const FOL = {
   cost: 6, minFolk: 3,                      // lumen shards; a settlement needs 3 grown-ups to spare one
   base: 2, perSettlement: 2, max: 12,       // band size by realm
@@ -202,7 +204,7 @@ export function tickFollower(E, e, c) {
     const t = E.list.find(m => m.id === it.target.id);
     if (t) {
       const d = Math.hypot(t.pos.x - e.pos.x, t.pos.z - e.pos.z), reach = SQUAD.reach + (t.w || 0.6) / 2;
-      if (d < reach && ai.cd === 0 && Math.abs(t.pos.y - e.pos.y) < 2.2) { ai.cd = SQUAD.hit; e.attackAnim = 8; t.lastHitBy = e; t.lastHitAt = g.ticks | 0; E.damage?.(t, e.fol.dmg, e.pos, 0.4); }
+      if (d < reach && ai.cd === 0 && Math.abs(t.pos.y - e.pos.y) < 2.2) { ai.cd = SQUAD.hit; e.attackAnim = 8; t.lastHitBy = e; t.lastHitAt = g.ticks | 0; E.damage?.(t, e.fol.dmg * (e.fol.fed > 0 ? FED.dmg : 1), e.pos, 0.4); }
       { const r = steer(g, e, t.pos.x, t.pos.y, t.pos.z, { doors: 'open' }); if (r) { c.face(r.mx, r.mz); return r; } }   // paths through doors, up stairs, round walls (squad.js steer: SERVICES.nav)
     }
   } else if (it.kind === 'move' && Math.hypot(tx - e.pos.x, tz - e.pos.z) > 3) {
@@ -219,6 +221,7 @@ export function stepFollower(g, e) {
   let allies = 1, foes = 0;
   for (const m of E.list) { if (m.dead) continue; const d = Math.hypot(m.pos.x - e.pos.x, m.pos.z - e.pos.z); if (d > 16) continue; if (m.sworn === key || (m.tamed && m.owner === key)) allies++; else if (m.def?.hostile) foes++; }
   e.fol.morale = morale({ leaderNear: !!near, horn: (sq.hornT || 0) > 0, prosperity: e.fol.prosper ?? prosperityOf(g, e.fol.sid), allies: allies + (near ? 1 : 0), foes, lost: sq.lost || 0, health: e.health / (e.maxHealth || 20) });
+  if (e.fol.fed > 0) { e.fol.fed--; e.fol.morale = Math.min(1, e.fol.morale + FED.nerve); }
   pickUpGear(g, e);
   if (!e.fol.levy) F.roster.set(e.fol.uid, { snap: snapOne(e), follow: !e.post && sq.order !== 'hold' && sq.order !== 'guard' && !!near, owner: key, dim: e.dim ?? 0 });
 }
@@ -231,8 +234,23 @@ export function restoreFollower(g, o) {
   applyFollower(g, e); if (o.health) e.health = Math.min(e.maxHealth, o.health);
   return e;
 }
+// Home-grown food in your hand: this one eats; sneaking, every sworn within reach eats one each -> how many ate
+export function feed(g, ent, all = false) {
+  const p = g.player, key = ownerKey(g);
+  const mouths = (all ? followersOf(g.entities, key).filter(m => Math.hypot(m.pos.x - ent.pos.x, m.pos.z - ent.pos.z) <= FED.reach) : [ent]).filter(m => m.fol && !(m.fol.fed > FED.steps / 2));
+  let n = 0;
+  for (const m of mouths) {
+    if (!isHomeFood(p.held?.())) break;
+    if (p.mode !== 'creative') p.consumeHeld();
+    m.fol.fed = FED.steps; m.health = m.maxHealth || m.health; n++;
+    g.particles?.burst?.(m.pos.x, m.pos.y + 2.2, m.pos.z, 0xc8d07a, 8, 0.06);
+  }
+  if (n) { g.audio?.play?.('eat'); g.ui?.toast?.(n > 1 ? `Your own bread goes round: ${n} of your sworn will fight the harder for a day.` : 'It eats what you grew, and stands taller for a day.'); g.events?.emit?.('followers', 'fed', n); }
+  return n;
+}
 function onInteract({ game: g, ent: e }) {
   const key = ownerKey(g); if (e.sworn !== key) return;
+  if (isHomeFood(g.player?.held?.()) && feed(g, e, !!g.player.sneak)) return;
   const f = e.fol, rows = [['♥', '●'.repeat(Math.round(5 * e.health / (e.maxHealth || 20))).padEnd(5, '○'), '#e05060'], ['ᛏ', '●'.repeat(Math.round(5 * (f.morale ?? 0.6))).padEnd(5, '○'), '#e8d030'], ['ᚦ', '●'.repeat(Math.min(5, f.tier + 1)).padEnd(5, '○'), '#ff5a3a'], ['ᛒ', '●'.repeat(Math.min(5, Math.round(f.armor / 4))).padEnd(5, '○'), '#c0c0d8']];
   g.ui?.companionPanel?.(rows, e);
 }

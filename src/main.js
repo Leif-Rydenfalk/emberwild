@@ -23,6 +23,7 @@ import './mobs/forest.js';    // forest predators: gloomwolf packs, the hollowst
 import './mobs/folk.js';      // WP5 Hearthfolk, golems, wayfarer
 import './villagers/index.js'; // autonomous villagers: needs, chores, survivors settling, building (src/villagers)
 import './systems/livingshelves.js';   // shelves glow, whisper and quarrel by their books
+import './systems/homebread.js';   // food remembers its field and kitchen; your own bread feeds your army
 import './systems/rarenights.js';   // now and then a night with its own moon, warned at dusk
 import './villagers/rumor.js';      // a village that heard well of you lights a lantern
 import './villagers/livedin.js'; // lived-in traces: worn paths, woodpiles burning and restacked, untended fields
