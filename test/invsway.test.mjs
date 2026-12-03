@@ -37,3 +37,30 @@ test('through the frame loop: a blow jolts a carried thing; at rest nothing is w
   run(600); assert.equal(img.style.rotate, '', 'and settles');
   delete globalThis.requestAnimationFrame;
 });
+
+// R090: against the real Player's own velocities, not made-up numbers
+test('walking or sprinting then letting go spills once and swings visibly; sneaking does not spill', async () => {
+  const { FakeWorld, fakeGame } = await import('./fakeworld.mjs');
+  const { BY_NAME: B } = await import('../src/blocks.js');
+  await import('../src/gameplay_blocks.js');
+  const { Player } = await import('../src/player.js');
+  const { pushOf } = await import('../src/invsway.js');
+  for (const [o, spills, deg] of [[{}, 1, 4], [{ sprint: true }, 1, 6], [{ sneak: true }, 0, 0]]) {
+    const g = fakeGame(FakeWorld.flat(B.stone, 10)); g.stepSound = () => {}; g.audio = { play() {} }; g.ui = { refresh() {}, hurtFlash() {}, toast() {} };
+    const p = new Player(g); g.player = p; p.pos.set(0.5, 11, 0.5); p.prev.copy(p.pos); p.yaw = 0; p.onGround = true;
+    const stopped = stopDetector(), s = spring(); let n = 0, peak = 0, before = 0;
+    for (let i = 0; i < 80; i++) {
+      p.tick({ forward: i < 40 ? 1 : 0, strafe: 0, jump: false, sneak: false, sprint: false, ...o });
+      for (let f = 0; f < 3; f++) {   // 60 frames a second over 20 ticks
+        const fwd = -p.vel.z, push = pushOf(0, fwd - before, 0); before = fwd;
+        const a = Math.abs(swing(s, push, 1 / 60)); if (i >= 40) peak = Math.max(peak, a);
+        if (stopped(Math.hypot(p.vel.x, p.vel.z), 1 / 60)) n++;
+      }
+    }
+    assert.equal(n, spills, `spills ${JSON.stringify(o)}`); assert.ok(peak >= deg, `swing ${peak.toFixed(1)} deg ${JSON.stringify(o)}`);
+  }
+});
+test('the drops of the carried stack have a size and the slop', async () => {
+  const css = (await import('node:fs')).readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+  assert.match(css, /\.cursor-stack b\.drop \{[^}]*width:[^}]*animation: slop/);
+});

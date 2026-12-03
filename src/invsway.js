@@ -15,8 +15,12 @@ export function swing(s, push, dt) {
   if (Math.abs(s.a) < 0.25 && Math.abs(s.v) < 3) { s.a = 0; s.v = 0; }
   return s.a;
 }
-// a hard stop: moving fast a moment ago, now nearly still. speeds in blocks per tick (walk ~0.2, sprint ~0.28)
-export function stopDetector({ fast = 0.14, slow = 0.05, within = 0.35 } = {}) {
+// the push from a change of the body's speed (sideways, forward, up; blocks per tick), strong enough that plain
+// walking swings a bucket visibly (R090)
+export const pushOf = (dx, dz, dy) => -(dx * 1100 + dz * 900 + dy * 150);
+// a hard stop: moving fast a moment ago, now nearly still. speeds in blocks per tick as the player holds them after
+// ground friction (walk ~0.12, sprint ~0.16, sneak ~0.04)
+export function stopDetector({ fast = 0.1, slow = 0.05, within = 0.35 } = {}) {
   let since = Infinity;
   return (speed, dt) => {
     if (speed >= fast) { since = 0; return false; }
@@ -52,7 +56,7 @@ export function startSway(ui, root = globalThis.document) {
     // the body's speed change, sideways and forward, as the hip feels it (turning counts: the speed is seen from the view)
     const s = Math.sin(p.yaw), c = Math.cos(p.yaw), side = p.vel.x * c - p.vel.z * s, fwd = -p.vel.x * s - p.vel.z * c, up = p.vel.y;
     const dx = side - px, dz = fwd - pz, dy = up - py; px = side; pz = fwd; py = up;
-    const push = Math.abs(dx) + Math.abs(dz) + Math.abs(dy) > 2 ? 0 : -(dx * 320 + dz * 220 + dy * 80);   // a teleport pushes nothing
+    const push = Math.abs(dx) + Math.abs(dz) + Math.abs(dy) > 2 ? 0 : pushOf(dx, dz, dy);   // a teleport pushes nothing
     // a blow jolts everything carried (R367: the inventory moves as the player takes damage)
     const hurt = p.hurtTime || 0, blow = hurtBefore !== null && hurt > hurtBefore; hurtBefore = hurt;
     const a = q(swing(body, blow ? push + JOLT : push, dt));
