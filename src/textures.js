@@ -589,6 +589,76 @@ function plant(stem, flower, kind) {
     }
   };
 }
+// 2026-12-03 (Leif: "more beautiful flower variations", "what does it look like in real life"): flower species, not one
+// daisy recoloured. Each plant tile has several variants (VARIANT_PLAN, picked per block), each a real silhouette:
+// poppy cup, closed tulip, layered rose, dandelion puff, buttercup, sunflower, tall spike of bells (foxglove / lupine),
+// drooping bluebell bells, cornflower star, daisy, and a clump of tiny blooms. Stems differ in height and lean.
+function flowerP(stemHex, fHex, species) {
+  const sp = ramp(stemHex, 4, 0.5, 1.3), fp = ramp(fHex, 5, 0.5, 1.35);
+  const DARK = [36, 22, 28, 255], GOLD = [255, 214, 90, 255], BROWN = [92, 56, 30, 255];
+  return (img, r, vk = 0) => {
+    clear(img);
+    const kind = species[vk % species.length], lean = r() < 0.5 ? -1 : 1;
+    const top = kind === 'spike' ? 1 : kind === 'cluster' ? 7 : 3 + ((r() * 3) | 0), cx = 7 + (r() < 0.4 ? lean : 0);
+    // stem: from the ground up to the head, leaning a texel or two, thin and darker at the foot
+    let x = 7; const sx = [];
+    for (let y = 15; y >= top; y--) { sx[y] = x; px(img, x, y, sp[y > 12 ? 0 : y % 3 === 0 ? 2 : 1]); if (y < 12 && x !== cx && (15 - y) % 3 === 0) x += Math.sign(cx - x); }
+    // leaves: a pair of pointed blades low on the stem (a spike gets leaves up its whole length)
+    const lf = (x0, y0, dir, len) => { for (let k = 0; k < len; k++) px(img, x0 + dir * (k + 1), y0 - (k > 1 ? 1 : 0) - (k > 3 ? 1 : 0) + (k === 0 ? 0 : 0), sp[k === len - 1 ? 3 : k < 2 ? 1 : 2]); };
+    lf(7, 13, -1, 4); lf(7, 12, 1, 3 + ((r() * 2) | 0));
+    if (kind === 'spike') lf(sx[8] ?? 7, 8, lean, 3);
+    const hx = sx[top] ?? 7, L = fp[3], M = fp[2], D = fp[0], Dd = fp[1], T = fp[4];
+    const set = (dx, dy, c) => px(img, hx + dx, top + dy, c);
+    if (kind === 'poppy') {
+      for (const [dx, dy, c] of [[-2, 0, M], [-1, -1, L], [0, -1, L], [1, -1, M], [2, 0, D], [-2, 1, M], [-1, 0, T], [0, 0, DARK], [1, 0, M], [2, 1, D], [-1, 1, M], [0, 1, M], [1, 1, D], [-1, 2, Dd], [0, 2, Dd], [1, 2, D]]) set(dx, dy, c);
+    } else if (kind === 'tulip') {
+      for (const [dx, dy, c] of [[-2, -1, L], [0, -2, T], [2, -1, M], [-2, 0, L], [-1, 0, T], [0, 0, L], [1, 0, M], [2, 0, D], [-2, 1, M], [-1, 1, L], [0, 1, M], [1, 1, M], [2, 1, D], [-1, 2, M], [0, 2, M], [1, 2, D], [0, 3, Dd]]) set(dx, dy, c);
+    } else if (kind === 'rose') {
+      for (const [dx, dy, c] of [[-1, -2, M], [0, -2, L], [1, -2, M], [-2, -1, L], [-1, -1, T], [0, -1, M], [1, -1, L], [2, -1, D], [-2, 0, M], [-1, 0, D], [0, 0, L], [1, 0, Dd], [2, 0, D], [-2, 1, Dd], [-1, 1, M], [0, 1, Dd], [1, 1, M], [2, 1, D], [-1, 2, D], [0, 2, Dd], [1, 2, D]]) set(dx, dy, c);
+      px(img, hx + 1, top + 4, sp[2]); px(img, hx - 1, top + 5, sp[2]);   // sepals
+    } else if (kind === 'dandelion') {
+      for (const [dx, dy] of [[-2, -1], [-1, -2], [0, -2], [1, -2], [2, -1], [-3, 0], [3, 0], [-2, 1], [2, 1], [-1, 2], [0, 2], [1, 2]]) set(dx, dy, dx + dy < 0 ? L : M);
+      for (const [dx, dy] of [[-1, -1], [0, -1], [1, -1], [-2, 0], [-1, 0], [0, 0], [1, 0], [2, 0], [-1, 1], [0, 1], [1, 1]]) set(dx, dy, dx + dy < 0 ? T : L);
+      px(img, hx - 1, top - 1, [255, 255, 255, 255]);
+    } else if (kind === 'buttercup') {
+      for (const [dx, dy] of [[-1, -1], [0, -1], [1, -1], [-2, 0], [2, 0], [-1, 1], [0, 1], [1, 1]]) set(dx, dy, dx + dy < 0 ? T : M);
+      set(0, 0, GOLD); set(-1, 0, L); set(1, 0, L); px(img, hx, top + 2, D);
+    } else if (kind === 'sunflower') {
+      for (let a = 0; a < 12; a++) { const t = a / 12 * 6.283; set(Math.round(Math.cos(t) * 3.4), Math.round(Math.sin(t) * 3.4), a % 2 ? M : L); set(Math.round(Math.cos(t) * 2.6), Math.round(Math.sin(t) * 2.6), a % 2 ? L : T); }
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) set(dx, dy, dx + dy < 0 ? [140, 90, 44, 255] : BROWN);
+      px(img, hx - 3, top + 3, sp[2]); px(img, hx + 3, top + 3, sp[2]);
+    } else if (kind === 'spike') {
+      // a tall spike of bells: pairs of drooping bells up the top 9 rows, shrinking to buds at the tip
+      for (let y = 2, k = 0; y <= 9; y += 2, k++) {
+        const w = Math.max(0, 2 - (k >> 1)), xx = sx[y] ?? 7;
+        for (let dx = -w; dx <= w; dx++) { px(img, xx + dx + (k & 1), y, dx < 0 ? L : M); if (w > 0 && Math.abs(dx) === w) px(img, xx + dx + (k & 1), y + 1, D); }
+        if (k === 0) px(img, xx, y - 1, T);
+      }
+    } else if (kind === 'bells') {
+      // an arched stem with three nodding bells, each with a pale lip
+      for (let k = 0; k < 3; k++) {
+        const bx = hx + (k - 1) * 2 + (k > 0 ? 1 : 0), by = top + k * 2;
+        px(img, bx, by, sp[2]); px(img, bx - 1, by + 1, L); px(img, bx, by + 1, M); px(img, bx + 1, by + 1, D); px(img, bx - 1, by + 2, T); px(img, bx + 1, by + 2, Dd);
+      }
+    } else if (kind === 'star') {
+      for (const [dx, dy] of [[0, -3], [-3, 0], [3, 0], [-2, -2], [2, -2], [-2, 2], [2, 2], [0, 3]]) set(dx, dy, dx + dy < 0 ? L : M);
+      for (const [dx, dy] of [[0, -2], [-2, 0], [2, 0], [0, 2], [-1, -1], [1, -1], [-1, 1], [1, 1]]) set(dx, dy, dx + dy < 0 ? T : M);
+      set(0, 0, DARK);
+    } else if (kind === 'cluster') {
+      // a clump of tiny 2x2 blooms on short stems (forget-me-nots, pimpernel)
+      for (const [dx, h] of [[-3, 8], [0, 6], [3, 9], [-1, 10], [2, 11]]) {
+        const bx = 7 + dx; for (let y = 15; y > h; y--) px(img, bx, y, sp[y > 12 ? 0 : 1]);
+        px(img, bx, h, T); px(img, bx + 1, h, L); px(img, bx, h - 1, M); px(img, bx + 1, h - 1, D); px(img, bx - 1, h, M); px(img, bx, h + 1, M);
+        px(img, bx, h, dx === 0 ? GOLD : T);
+      }
+    } else {   // daisy: white-ish ring, gold eye
+      for (let a = 0; a < 8; a++) { const t = a / 8 * 6.283; set(Math.round(Math.cos(t) * 2.8), Math.round(Math.sin(t) * 2.8), a % 2 ? M : L); }
+      for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) set(dx, dy, dx + dy < 0 ? T : L);
+      set(0, 0, GOLD);
+    }
+    finish(img, { edge: false });
+  };
+}
 // metal storage block: bevelled frame, rivets, a diagonal sheen band
 function metalBlock(rp, o = {}) {
   return (img, r) => {
@@ -954,7 +1024,7 @@ Object.assign(painters, {
     px(i, 7, 5, F[0]); px(i, 8, 5, F[1]); px(i, 7, 4, F[1]); px(i, 8, 3, F[2]);           // tongue of flame
   },
   tall_grass: plant(N_PLANT, null, 'grass'),
-  red_flower: plant(hex('#3f9a2a'), hex('#f0303e'), 'flower'), yellow_flower: plant(hex('#3f9a2a'), hex('#ffd82a'), 'flower'),
+  red_flower: flowerP('#3f9a2a', '#e8283a', ['poppy', 'tulip', 'rose', 'spike', 'cluster']), yellow_flower: flowerP('#3f9a2a', '#ffd82a', ['dandelion', 'buttercup', 'sunflower', 'spike', 'cluster']),
   red_mushroom: plant(hex('#3f9a2a'), hex('#e0302e'), 'mushroom'), brown_mushroom: plant(hex('#3f9a2a'), hex('#a8784e'), 'mushroom'),
   reeds: (i, r) => {
     // sugar cane (Leif 2026-11-29 214312: "a lot more detail ... like actual grass at the base"): three jointed stalks
@@ -1509,7 +1579,7 @@ Object.assign(painters, {
     const c = N_PLANT;
     for (const [x0, dx] of [[7, -1], [8, 1], [7, 0]]) { let x = x0; for (let y = 15; y > 3; y--) { px(i, x, y, c[1]); if (y % 2) { px(i, x - 1, y, c[3]); px(i, x + 1, y, c[2]); } if (y % 3 === 0) x += dx; } }
   }),
-  bluebell: plant(hex('#3f9a2a'), hex('#4a62f0'), 'flower'), meadow_daisy: plant(hex('#3f9a2a'), hex('#f4f4f0'), 'flower'),
+  bluebell: flowerP('#3f9a2a', '#4a62f0', ['bells', 'star', 'spike', 'cluster']), meadow_daisy: flowerP('#3f9a2a', '#f4f4f0', ['daisy', 'star', 'cluster', 'daisy']),
   pond_lily: (i, r) => {
     clear(i); const rp = R('#14501e', '#1e6e26', '#2e8a2a', '#4aa83a', '#78c858');
     for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
@@ -1890,7 +1960,7 @@ const VARIANT_PLAN = [
   ['grass_side_overlay', 6, 0, 0], ['gravel', 6, 1, 2], ['red_sand', 6, 1, 2], ['wet_sand', 6, 0, 2], ['duskstone', 6, 1, 1], ['gloomrock', 6, 1, 1],
   ['oak_leaves', 6, 0, 1], ['deep_moss', 6, 0, 1], ['moss_block', 8, 0, 2],
   ['copper_ore', 4, 0, 1], ['dusk_copper_ore', 3, 0, 1], ['deep_copper_ore', 3, 0, 1], ['raw_copper_block', 3, 0, 1], ['raw_iron_block', 3, 0, 1], ['raw_gold_block', 3, 0, 1],
-  ['needle_carpet', 4, 0, 2],
+  ['needle_carpet', 4, 0, 2], ['red_flower', 5, 0, 0], ['yellow_flower', 5, 0, 0], ['bluebell', 4, 0, 0], ['meadow_daisy', 4, 0, 0],
   ['granite', 8, 0, 2], ['diorite', 8, 0, 1], ['andesite', 8, 0, 1], ['tuff', 8, 0, 1], ['soot_stone', 6, 0, 1], ['calcite', 4, 0, 2], ['dripstone_block', 4, 0, 0],
   ...['grass_side', 'snowy_grass_side', 'coal_ore', 'iron_ore', 'gold_ore', 'azurite_ore', 'skycrystal_ore', 'clay', 'oak_log', 'birch_log', 'pine_log',
     'birch_leaves', 'pine_leaves', 'umbral_stone', 'cinderstone', 'ashsoil', 'palestone', 'mud', 'leaf_litter', 'trodden_path', 'spore_turf',
