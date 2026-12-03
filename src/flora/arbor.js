@@ -454,23 +454,22 @@ const ARCH = {
     if (!scots) { G.M.put(Math.round(tp[0]), H + 2, Math.round(tp[2]), G.leafFor(H), P_LEAF); if (C.spike || giant) G.M.put(Math.round(tp[0]), H + 3, Math.round(tp[2]), G.leafFor(H), P_LEAF); }
   },
   // ---- fastigiate / poplar: steep short branches along the whole stem, spindle crown
+  // (2026-12-03, Leif "fix the tree shapes, make them look like fantasy trees": the birch / aspen column grew as one solid
+  // green capsule on a stick) a slender crooked bole, bare for its lower third, then separate drooping leaf pads that
+  // wind up around it, each on its own limb with sky between, small toward the point.
   columnar(G, S, r, H, base, thick, age) {
-    const ext = G.ext, W = Math.min(ext - 1.2, rnd(r, 1.6, 2.5) * Math.sqrt(Math.max(0.5, age)) * Math.sqrt(H / 12) + 0.3);
-    const Hb = Math.max(1, Math.round(H * rnd(r, 0.1, 0.22)));
-    const path = G.trunk(H, Object.assign({}, base, { lean: base.lean * 0.4, wobble: 0.12 }));
-    const cfg = limbCfg(G, { angle: 0.4, every: 1, start: 0.4, lenK: 0.45, photo: 0.12, gravi: 0, gnarl: 0.08, dead: 0 });
+    const ext = G.ext, W = Math.min(ext - 2, rnd(r, 2.6, 3.8) * Math.sqrt(Math.max(0.4, age)) * Math.sqrt(H / 14));
+    const Hb = Math.max(1, Math.round(H * rnd(r, 0.32, 0.45)));
+    const path = G.trunk(H, Object.assign({}, base, { lean: base.lean * 0.8 + 0.03, wobble: 0.35, profile: flare(base.rb, 0.5, H, false) }));
+    const cfg = limbCfg(G, { angle: 0.5, every: 2, start: 0.5, lenK: 0.45, photo: 0.02, gravi: 0.16, gnarl: 0.18, dead: 0, minLen: 0.9 });
     let phyl = r() * TAU;
-    for (let y = Hb; y <= H - 1; y++) {
-      const t = (y - Hb) / Math.max(1, H - Hb), Rt = W * Math.pow(Math.sin(Math.PI * Math.min(1, t * 0.9 + 0.08)), 0.8) + 0.3;
-      const m = r() < 0.55 ? 1 : 2;
-      for (let k = 0; k < m; k++) {
-        phyl += GOLD;
-        const el = rnd(r, 0.3, 0.6), d = polar(el, phyl);
-        G.limb(path[y], d, Math.min(4.5, Math.max(1, Rt / Math.sin(el) * 0.8)), 0.5, Rt > 1.6 ? 1 : 0, cfg);
-      }
+    for (let y = Hb; y < H - 1; y += 2) {
+      const t = (y - Hb) / Math.max(1, H - Hb);
+      phyl += GOLD + rnd(r, -0.3, 0.3);
+      G.limb(path[y], polar(rnd(r, 0.95, 1.3), phyl), Math.max(1, W * (1.1 - 0.6 * t) * rnd(r, 0.85, 1.15)), 0.5, 0, cfg);
     }
-    leafTips(G, 1.8, 2.2, 0.9, { holes: 0.08, along: 0.7, bottom: 1.2, lift: 0.4 });
-    const tp = path[H]; G.cluster([tp[0], H + 1, tp[2]], 1.6, 2.4, 0.95, { holes: 0 });
+    leafTips(G, 2.7, 1.9, 0.97, { holes: 0.04, along: 0.35, bottom: 1.8, lift: 0.3 });
+    const tp = path[H]; G.cluster([tp[0], H, tp[2]], 2.1, 2.6, 0.96, { holes: 0 });
   },
   // ---- tiered / pagoda: whorls of level limbs with flat leaf plates
   layered(G, S, r, H, base, thick, age) {
