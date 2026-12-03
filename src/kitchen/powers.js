@@ -13,6 +13,7 @@
 //            at an evil place it is tainted (sanctify, read by pot.js).
 //   feasts   a feast served at the table reaches the pets, followers and folk around it (shareFeast).
 // Pure logic with guarded touches (audio, particles, entities); node tests drive it with plain objects.
+import { sip } from '../drinks.js';
 import { EFFECTS, isUndead } from '../effects.js';
 import { EFFECT_NAMES, EFFECT_WHAT } from '../effectsview.js';
 import { HOOKS, SERVICES } from '../registry.js';
@@ -203,12 +204,19 @@ export function shareFeast(game, x, y, z, prof, f = {}) {
   return n;
 }
 
+// a drink goes to the head a little (src/drinks.js): told before it does, and never harm
+function drank(game, p) {
+  const s = sip(p, game.ticks | 0);
+  if (s === 'warn') game.ui?.toast?.('The drink is warming you. One more so soon and your head will swim.');
+  else if (s === 'tipsy') { p.fx?.add?.('nausea', 1, 240); game.ui?.toast?.('Your head swims. Wait a while before the next.'); }
+}
 // ---------------------------------------------------------------- plain foods (no profile on the stack)
 // main.js rolls their eatFx; their soul, cures and returned bottle are applied here from the 'eat' event
 // pr: the properties of the item eaten (blessed bread is bread with { blessed: 1 }: its soul and effects come from there)
 export function onEatItem(game, id, pr = null) {
   const d = ITEMS[id], p = game?.player; if (!d || !p) return null;
-  if (d.returns && p.mode !== 'creative') { const fl = B.glass_flask; if (fl !== undefined && p.give?.(fl, 1) > 0) game.entities?.dropItem?.(fl, 1, p.pos.x, p.pos.y + 1, p.pos.z); }
+  if (d.drink) drank(game, p);
+  if (d.returns && p.mode !== 'creative') { const fl = typeof d.returns === 'string' ? B[d.returns] : B.glass_flask; if (fl !== undefined && p.give?.(fl, 1) > 0) game.entities?.dropItem?.(fl, 1, p.pos.x, p.pos.y + 1, p.pos.z); }
   if (d.menuCures && p.fx?.on) for (const c of d.menuCures) if (p.fx.on[c]) p.fx.remove(c);
   if (eatsProps(pr)) return eatProps(p, pr, applySoul, game);   // a soul (blessed / cursed) or effects (rotten: nausea, hunger)
   return d.soul ? applySoul(p, d.soul, game) : null;

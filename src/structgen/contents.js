@@ -82,7 +82,12 @@ export const roleOf = t => ROLE[t] || (CORE[t] || STOCK[t] ? t : 'store');
 
 // ---- written items: a few words of the site's own lore ----
 const POINTER = { crypt: 'what we buried is under the chapel', vault: 'the key stays above. the door stays shut', cellar: 'the jars are in the cellar. do not open them', catacombs: 'there are more of them below', refuge: 'we went down. take the ladder', sally: 'if the gate falls, the tunnel' };
+export const HOWTO = {
+  brew: ['Brewer\'s note', 'Ale: water in the cauldron, six barley, a fire under it. Boil.', 'Ladle it to an empty barrel beside. Draw with a mug after a day.'],
+  vintner: ['Vintner\'s note', 'Wine: twelve grapes in a dry cauldron, tread thrice, barrel it.', 'Leave it sealed: three weeks is good, sixty days is gold. Tapped, it sours.'],
+};
 export function writing(kind, L, h, link) {
+  if (HOWTO[kind]) return HOWTO[kind].slice(1);   // the brewer's and the vintner's own instructions
   const lines = L.lines.length ? L.lines : ['· | ·'];
   const pick = k => lines[Math.floor(H(Math.floor(h * 1e6), k, 1, 9) * lines.length) % lines.length];
   const n = L.names || {};
@@ -163,7 +168,7 @@ export function composeChest(x, y, z, table, plan, ctx, r, o = {}) {
     let slot = Math.floor(r() * 27), k = 0; while (used.has(slot) && k++ < 27) slot = (slot + 1) % 27; if (used.has(slot)) return; used.add(slot);
     const s = { id, n: Math.min(n, max), slot, src };
     if (d && d.durability && op.worn !== false && (op.worn || state !== 'intact' || r() < 0.3)) s.dmg = Math.min(d.durability - 1, Math.floor(d.durability * (op.unfinished ? 0.15 + r() * 0.2 : op.worn ? 0.35 + r() * 0.5 : r() * 0.4)));
-    if (op.write) { s.text = writing(op.write, L, H(x, y, z, 17), op.link); s.title = { muster: 'Muster roll', ledger: 'Ledger page', log: 'Logbook page', shift: 'Pit tally', remedy: 'Remedy', orders: 'Torn order', epitaph: 'Epitaph', tally: 'Scratched slate' }[op.write] || 'Faded letter'; }
+    if (op.write) { s.text = writing(op.write, L, H(x, y, z, 17), op.link); s.title = HOWTO[op.write]?.[0] || { muster: 'Muster roll', ledger: 'Ledger page', log: 'Logbook page', shift: 'Pit tally', remedy: 'Remedy', orders: 'Torn order', epitaph: 'Epitaph', tally: 'Scratched slate' }[op.write] || 'Faded letter'; }
     out.push(s);
   };
   for (const c of core) place(c.name, c.n, c.op, 'core');

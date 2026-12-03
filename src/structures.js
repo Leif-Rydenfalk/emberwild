@@ -806,7 +806,11 @@ export function objectNear(x, y, z, dim = 0) {
 export function chestStoryAt(x, y, z, dim = 0) {
   let R; try { R = resolveLoot(x, y, z, dim); } catch { return null; }
   const st = (R.plan || R.pseudo)?.story || null, g = ACTIVE ? ACTIVE.T.ground(x, z) : y;
+  // the room, its wealth and what became of it (structgen/lootlogic.js; barrels of drink: drinks_game.js)
+  const plan0 = R.plan || R.pseudo, found = dwellingAt(plan0, x, y, z), house = found?.house || null;
+  const role = house?.role === 'tavern' || house?.role === 'inn' ? 'tavern' : purposeRole(found) || R.table;
   return {
+    role, level: wealthLevel(wealthAt(plan0, x, y, z, R.kind, house)), cond: conditionOf(plan0?.story, house),
     table: R.table, kind: R.kind, classic: CLASSIC_KINDS.has(R.kind) || CLASSIC_KINDS.has(R.table), group: R.ctx?.group || 'temperate', depth: Math.max(0, g - y),
     story: st ? { names: st.names || null, who: st.who || null, event: st.event || null, state: st.state || null, ruin: st.ruin || null, age: st.age || null, living: !!st.living } : null,
   };

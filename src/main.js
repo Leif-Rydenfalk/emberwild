@@ -104,6 +104,7 @@ import * as Profile from './profile.js';   // who you are: shared profile on the
 import { Shots } from './shots.js';   // player screenshots to /api/shot (src/shots.js; Options 'Send Screenshots', F8)
 import { PXG, setPxGrid } from './pxgrid.js';   // the internal pixel grid: the 3D frame at half the canvas on desktop, nearest upscale
 import { runTicks as runTicksClock, renderAlpha as renderAlphaClock } from './ticker.js';   // the 50 ms tick clock; dropped world ticks still move the player (round 6)
+import './drinks_game.js';   // brewing in cauldrons, drink in barrels
 import { runRandomTicks, advance as advanceGrowth, worldTick } from './growth.js';   // growth by world time, not frame rate (Leif 2026-11-30)
 import { HandPixels } from './handpx.js';   // the hand and held item as pixel art (a half-resolution pass)
 import { eatPrep } from './magic/freshness.js';   // food ages (per item, from its making time)   // what a station turns out carries its input's essence and the forge's power

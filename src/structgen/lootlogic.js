@@ -70,7 +70,9 @@ export const emptyChance = (cond, lvl) => (EMPTY_CHANCE[cond] ?? 0.12) + EMPTY_B
 // ---------------------------------------------------------------- what does not keep
 const SOFT = /^(bread|egg|milk_bucket|dough|cookie|pumpkin_pie|melon_slice|mushroom_stew|red_mushroom|brown_mushroom|bramble_berries|tomato|grapes|butter|raw_.*|cooked_.*|bacon|.*_pie|.*_stew|.*_soup|.*_portion|kitchen_.*feast.*|sausage|steak|minced_.*|.*berries|strawberry|lettuce|spinach|cucumber|peach|pear|plum|cherries|cake.*)$/;
 const ROOTS = /^(apple|carrot|potato|beetroot|cabbage|onion|turnip|parsnip|garlic|leek|pumpkin|squash|cheese|smoked_ham|lichen_bread)$/;   // keep a while
-const KEEPS = /^(jerky|dried_.*|raisins|prunes|pickles|sauerkraut|pickled_.*|honey_bottle|salt|blessed_salt|wheat|barley|oats|rye|.*_seeds|sugar|aged_cheese|rotten_food|kitchen_slush|golden_.*|enchanted_.*|red_wine|white_wine|mead|cider|ale|beer|vinegar)$/;
+const KEEPS = /^(jerky|dried_.*|raisins|prunes|pickles|sauerkraut|pickled_.*|honey_bottle|salt|blessed_salt|wheat|barley|oats|rye|.*_seeds|sugar|aged_cheese|rotten_food|kitchen_slush|golden_.*|enchanted_.*|red_wine|young_wine|aged_wine|vintage_wine|mead|cider|ale|flat_ale|vinegar)$/;
+// what time does to drink left standing: ale turns; wine turns, or in a few bottles ages into something better
+const TURNS = { ale: [['flat_ale', 0.3], ['vinegar', 1]], flat_ale: [['vinegar', 1]], cider: [['vinegar', 0.6]], young_wine: [['vinegar', 0.8], ['red_wine', 1]], red_wine: [['vinegar', 0.4], ['aged_wine', 0.85]], aged_wine: [['vinegar', 0.2], ['vintage_wine', 0.6]] };
 export const freshFood = name => !KEEPS.test(name || '') && (SOFT.test(name || '') || ROOTS.test(name || ''));
 const ORGANIC = /^(paper|book|faded_letter|drawn_chart|wild_chart|white_wool|string|leather|feather|straw|stick|banner|.*_dye|.*_seeds|wheat|barley|oats|rye|candle)$/;
 const IRONWARE = /^(iron_|chain_|shears|flint_striker|bucket|skillet|crossbow|mace)/;
@@ -90,6 +92,12 @@ export function settle(list, cond, r) {
     if (Array.isArray(st.items)) { settle(st.items, cond, r); if (!st.items.length && !/chest|bundle/.test(name)) list.splice(i, 1); continue; }
     if (cond === 'burned' && ORGANIC.test(name)) { if (r() < 0.6) list.splice(i, 1); else Object.assign(st, { id: B.charcoal, n: Math.min(st.n, 3) }), delete st.text, delete st.title, delete st.fr, delete st.book; continue; }
     if (cond === 'flooded' && (name === 'paper' || name === 'book')) { list.splice(i, 1); continue; }
+    if (TURNS[name] && cond !== 'recent') {
+      if (st.fr && st.fr.t < 0) continue;
+      const u = r(), to = TURNS[name].find(t => u < t[1])?.[0];
+      if (to && B[to] !== undefined) st.id = B[to];
+      st.fr = { t: OLD_T }; delete st.units; continue;
+    }
     if (freshFood(name)) {
       if (st.fr && st.fr.t < 0) continue;   // judged before
       const keepsAWhile = ROOTS.test(name), left = cond === 'recent' ? (keepsAWhile ? 0.8 : 0.3) : cond === 'abandoned' && keepsAWhile ? 0.12 : 0;
@@ -124,7 +132,7 @@ export const STOCK = {
     T(2, [2, 4], [L('bowl', 1, 4), L('wooden_spoon', 1, 1), L('flint_knife', 1, 1, 0, 1, worn), L('iron_knife', 1, 1, 2, 4, worn), L('skillet', 1, 1, 2, 4, worn), L('glass_flask', 1, 4, 2), L('crock', 1, 2, 1), L('bucket', 1, 1, 2), L('candle', 1, 3, 1)]),   // crockery
     T(2, [2, 4], [L('wheat', 2, 7), L('barley', 2, 6, 1), L('oats', 2, 6), L('salt', 1, 3, 2), L('sugar', 1, 4, 2), L('potato', 2, 6), L('onion', 1, 4), L('dried_herbs', 1, 3, 1), L('bowl', 1, 2)]),   // dry goods
     T(2, [2, 4], [L('carrot', 2, 5), L('potato', 2, 5), L('cabbage', 1, 3), L('beetroot', 1, 4), L('onion', 1, 4), L('turnip', 1, 4, 0, 2), L('tomato', 1, 3, 1), L('raw_beef', 1, 2, 2), L('raw_chicken', 1, 2, 2), L('bacon', 1, 3, 2)]),   // for the pot
-    T(1, [1, 3], [L('red_wine', 1, 3, 3), L('mead', 1, 2, 2), L('cider', 1, 3, 1), L('pickles', 1, 3, 2), L('jerky', 1, 4, 1), L('pickled_onions', 1, 2, 2), L('honey_bottle', 1, 2, 3), L('glass_flask', 1, 2, 2)], 1),
+    T(1, [1, 3], [L('red_wine', 1, 3, 3), L('ale', 1, 3, 1), L('mug', 1, 3), L('mead', 1, 2, 2), L('cider', 1, 3, 1), L('pickles', 1, 3, 2), L('jerky', 1, 4, 1), L('pickled_onions', 1, 2, 2), L('honey_bottle', 1, 2, 3), L('glass_flask', 1, 2, 2)], 1),
   ],
   pantry: [
     T(3, [2, 4], [L('wheat', 3, 10), L('barley', 2, 8, 1), L('oats', 2, 7), L('rye', 2, 7, 0, 2), L('salt', 1, 4, 2), L('sugar', 1, 5, 2), L('bowl', 1, 2)]),   // sacks
@@ -134,7 +142,8 @@ export const STOCK = {
   ],
   cellar: [
     T(2, [2, 4], [L('potato', 3, 8), L('carrot', 2, 6), L('beetroot', 1, 5), L('onion', 1, 5), L('apple', 2, 6), L('cabbage', 1, 3), L('pumpkin', 1, 2, 1)]),
-    T(2, [1, 3], [L('red_wine', 1, 3, 3), L('red_wine', 2, 6, 4), L('mead', 1, 3, 2), L('cider', 1, 4, 1), L('glass_flask', 1, 4, 1), L('bowl', 1, 2, 0, 1), L('barrel', 1, 1, 1)]),   // the drink
+    T(2, [2, 4], [L('ale', 1, 4, 1, 3), L('young_wine', 1, 3, 2, 3), L('red_wine', 1, 3, 3), L('aged_wine', 1, 3, 3), L('vintage_wine', 1, 2, 4), L('mead', 1, 3, 2), L('cider', 1, 4, 1), L('mug', 1, 4), L('glass_flask', 1, 4, 1)]),   // the drink
+    T(1, [2, 3], [L('barley', 3, 8), L('grapes', 3, 9, 2), L('barley_seeds', 1, 5), L('mug', 1, 3), L('glass_flask', 1, 4, 2), L('bucket', 1, 1, 2), L('faded_letter', 1, 1, 1, 4, { write: 'brew' }), L('faded_letter', 1, 1, 2, 4, { write: 'vintner' })]),   // the brewer's corner
     T(2, [1, 4], [L('sauerkraut', 1, 4), L('pickles', 1, 4, 1), L('salt', 1, 4, 1), L('cheese', 1, 4, 2), L('aged_cheese', 1, 3, 3), L('smoked_ham', 1, 2, 2), L('honey_bottle', 1, 3, 3), L('crock', 1, 2)]),
     T(1, [1, 3], [L('coal', 2, 8), L('stick', 2, 8), L('rope', 1, 2, 1), L('bucket', 1, 1, 2), L('string', 1, 4), L('torch', 1, 5), L('flint', 1, 3)]),
   ],
@@ -148,7 +157,7 @@ export const STOCK = {
     T(2, [2, 4], [L('bread', 1, 3), L('apple', 1, 3), L('bowl', 1, 2), L('cheese', 1, 2, 2), L('potato', 1, 4), L('carrot', 1, 4), L('jerky', 1, 3, 1), L('cider', 1, 2, 1)]),
     T(2, [2, 4], [L('$tool:hoe', 1, 1, 0, 4, worn), L('$tool:axe', 1, 1, 0, 4, worn), L('$tool:shovel', 1, 1, 0, 4, worn), L('wheat_seeds', 1, 6), L('torch', 1, 5), L('flint', 1, 3), L('rope', 1, 2, 1), L('shears', 1, 1, 2, 4, worn)]),
     T(2, [2, 4], [L('$dye', 1, 2, 1, 4, { family: true }), L('string', 1, 4), L('white_wool', 1, 3), L('leather', 1, 3, 1), L('feather', 1, 4), L('candle', 1, 3), L('paper', 1, 3, 2), L('leather_boots', 1, 1, 1, 3, worn)]),
-    T(1, [1, 3], [L('copper_coin', 1, 5), L('old_coin', 1, 4, 2), L('gold_coin', 1, 2, 3), L('book', 1, 2, 2), L('faded_letter', 1, 1, 1, 4, { write: 'private' }), L('painting', 1, 1, 3), L('red_wine', 1, 2, 3), L('gold_ingot', 1, 2, 4)]),
+    T(1, [1, 3], [L('copper_coin', 1, 5), L('mug', 1, 2), L('old_coin', 1, 4, 2), L('gold_coin', 1, 2, 3), L('book', 1, 2, 2), L('faded_letter', 1, 1, 1, 4, { write: 'private' }), L('painting', 1, 1, 3), L('red_wine', 1, 2, 3), L('gold_ingot', 1, 2, 4)]),
     T(1, [1, 2], [L('stick', 2, 6), L('straw', 1, 5, 0, 1), L('bowl', 1, 1), L('coal', 1, 4), L('charcoal', 1, 4, 0, 2), L('oak_planks', 2, 8), L('bucket', 1, 1, 2)]),
   ],
   store: [
