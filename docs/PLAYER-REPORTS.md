@@ -140,6 +140,7 @@ Built 2026-12-03. Sources: `saves/reports/index.jsonl` (290 rows), the README.md
   - open by its own note. Source: README.md Backlog
 - **R058** | 11-29 | v0.48.2-0.53 | art | **open** | P2 | "the red is just disgusting"
   - many pine, deeper greens, sharper taller oaks asked; trees rebuilt (flora/arbor.js), not confirmed by him. Source: README.md Backlog
+  - 2026-12-03 art: orange-red larch / mangrove / pine bark now brown (0556d8b); not yet confirmed by him.
 - **R059** | 11-29 | v0.48.2-0.53 | art | **done** | P2 | [backlog note, not his exact words] Add a lot of reverb and a louder creeper explosion; echo against mountains
   - src/audio/echoes.js, sfx.js blast, mix.test. Source: README.md Backlog
 - **R060** | 11-29 | v0.48.2-0.53 | art | **done** | P2 | "in real life rivers can be heard from hundreds of meters away, and water from a long distance, so it should be the same here to create the ambience"
@@ -444,6 +445,7 @@ Built 2026-12-03. Sources: `saves/reports/index.jsonl` (290 rows), the README.md
   - flora/arbor.js trees rebuilt; reported again 11-30 (rows 206, 207). Source: report row 114; 2026-11-29/214139-163-v0.53.67-mac-chrome.webp
 - **R210** | 11-29 21:42:11 | v0.53.67 | art | **open** | P1 | "Fix the tree shapes. make them look like fantasy trees. what are these shapes why is eery tree fucekd up"
   - flora/arbor.js trees rebuilt; reported again 11-30. Source: report row 115; 2026-11-29/214211-851-v0.53.67-mac-chrome.webp
+  - 2026-12-03 art: birch / aspen column capsule replaced by crooked boles with layered leaf pads (771a48b); broadleaf oaks unchanged, still open.
 - **R211** | 11-29 21:43:12 | v0.53.67 | art | **done** | P2 | "Dont think sugarcane looks clsoe to good enough. it need sa lot more detail and lok like actual grass at the bass this is a paln what does ti look liek in real life make it more realistic like our onions and carrots"
   - sugarcane clump model and tile (README backlog, plantmodels.js / textures.js). Source: report row 116; 2026-11-29/214312-409-v0.53.67-mac-chrome.webp
 - **R212** | 11-29 21:43:56 | v0.53.67 | rendering | **open** | P2 | "Pixel art version is bad i dont think its good enough.its sometiems sharp and sometiems not andnot enough pixelation and you dont see far enough away"
@@ -682,6 +684,7 @@ Built 2026-12-03. Sources: `saves/reports/index.jsonl` (290 rows), the README.md
   - process order, closed N/A (agent/GA-TRIAGE-2026-12-03.md). Source: GA-9
 - **R329** | 11-30 14:23:01 | v0.53.112 | art | **open** | P1 | "The log has no color and looks gray in contrast to the leaves. the log needs to fix its lighting"
   - bark round 15 (ac58df7); logs reported grey again 12-01 (row 236). Source: report row 202; 2026-11-30/142301-770-v0.53.112-mac-chrome.webp
+  - 2026-12-03 art: grey / orange barks recoloured (0556d8b), tile sheet + test/barkcolor; not yet confirmed by him.
 - **R330** | 11-30 14:23:54 | v0.53.112 | art | **done** | P2 | "The plant block should USE the same foliage system as the plants and grass. all plants must use the same particle systme like the leaves adn grass"
   - plants drawn by the foliage field (src/grassfield.js). Source: report row 203; 2026-11-30/142354-376-v0.53.112-mac-chrome.webp
 - **R331** | 11-30 14:27:12 | v0.53.112 | art | **done** | P3 | "moss should look better"
