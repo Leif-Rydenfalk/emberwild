@@ -187,7 +187,7 @@ export function barkKit(style, base, o = {}) {
   const raw = barkRaw(style, base, o); let edge = null;
   return (img, r) => {
     raw(img, r);
-    if (!edge) { edge = new Uint8ClampedArray(1024).fill(255); raw(edge, mulberry(0x5ea7 + style.length * 977)); }
+    if (!edge) { edge = new Uint8ClampedArray(1024).fill(255); raw(edge, mulberry(0x5ea7 + style.length * 977 + Math.round(base[0] * 31 + base[1] * 7 + base[2]))); }
     for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
       const d = Math.min(y, 15 - y);
       if (d === 0 || (d < 3 && (Math.imul(x * 31 + y * 131 + 7, 0x9e3779b1) >>> 29) >= 2 + d * 2)) { const i = (y * 16 + x) * 4; for (let c = 0; c < 4; c++) img[i + c] = edge[i + c]; }
