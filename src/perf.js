@@ -316,10 +316,14 @@ export class Perf {
     this.frameCalls = this.calls - this.fc; this.frameTris = this.tris - this.ft;
     const work = performance.now() - this.start;
     { const j = (this.fwN++ & 127) * 2; this.fw[j] = this.start; this.fw[j + 1] = this.start + work; }
-    // the heap only every 16th frame (not on every spike either: at 20 fps on the M1 half the frames are 'spikes'): Chrome's performance.memory getter was ~0.2 ms a frame (FPS builder
-    // 2026-12-03, gfxshot --prof on debian); the gc cause compares two reads, so it still sees a 16 MB drop (even
-    // 'performance.memory &&' runs the getter: the frame test goes first)
-    if (g.playing && !g.player?.frozen) this.spikes.end(frameMs, work, g.tickBy, (this.fwN & 15) === 0 && performance.memory ? performance.memory.usedJSHeapSize / 1048576 : 0, g.pacer?.budget || 16.7);
+    // the heap on every spike-sized frame (work >= 25 ms or interval >= 50 ms) and every 16th frame between: Chrome's
+    // performance.memory getter cost ~0.2 ms a frame (FPS builder 2026-12-03, gfxshot --prof on debian), so normal
+    // frames skip it; spike frames always read, so the gc cause still compares the spike's heap with a recent read (a
+    // spike is >= 25 ms, so this is at most ~40 reads/s; 'performance.memory &&' alone runs the getter: the frame test goes first)
+    if (g.playing && !g.player?.frozen) {
+      const rd = (work >= 25 || frameMs >= 50 || (this.fwN & 15) === 0) && performance.memory;
+      this.spikes.end(frameMs, work, g.tickBy, rd ? performance.memory.usedJSHeapSize / 1048576 : 0, g.pacer?.budget || 16.7);
+    }
     if (this.adaptOn && g.playing && !g.player?.frozen && !document.hidden && this.adaptive.push(frameMs, work)) { g.applyQuality?.(); try { localStorage.setItem('ew-aq', this.adaptive.level); } catch {} }
     if (!this.ext || !this.pending.length) return;
     const disjoint = this.gl.getParameter(this.ext.GPU_DISJOINT_EXT);
