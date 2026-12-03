@@ -6,6 +6,7 @@ import { H, DIRS } from './core.js';
 import { roof, levelSite, DOOR, vines, tower } from './arch.js';
 import { furnish } from './interior.js';
 import { cellar, complex, connectDown } from './below.js';
+import { SITE_RULES } from '../siterules.js';
 
 const ddxOf = d => DIRS[d][0], ddzOf = d => DIRS[d][1];
 // spec: { x0,z0,x1,z1, y, floors, fh, style, roof, axisX, door, chimney, jetty, rooms, work, P, D, story, porch, seed, ground,
@@ -93,8 +94,13 @@ export function house(plan, s) {
   });
   // stilt houses: a stair from the door down to the ground (or to the water)
   if (s.steps) {
-    const [sx, sz] = [doorX + ddx, doorZ + ddz];
-    plan.op(sx - 6 * Math.abs(ddx) - 1, y - 30, sz - 6 * Math.abs(ddz) - 1, sx + 6 * Math.abs(ddx) + 1, y + 2, sz + 6 * Math.abs(ddz) + 1, c => {
+    const [sx, sz] = [doorX + ddx, doorZ + ddz], SR = SITE_RULES.v >= 2 ? 30 : 6;   // (worlds since siteRules 2: the stair reaches the ground however far down)
+    // where the stair meets the ground (structgen/yard.js starts the farmstead's paths there)
+    for (let k = 1; k <= SR + 1; k++) {
+      const x = sx + ddx * k, z = sz + ddz * k, g = plan.T.ground(x, z), w = plan.T.water ? plan.T.water(x, z) : -1;
+      if (y - k <= Math.max(g, w) || k === SR + 1) { s.entrance = { x, z, h: g, wet: w > g, corridor: Array.from({ length: k + 1 }, (_, t) => [doorX + ddx * t, doorZ + ddz * t]) }; break; }
+    }
+    plan.op(sx - SR * Math.abs(ddx) - 1, y - 30, sz - SR * Math.abs(ddz) - 1, sx + SR * Math.abs(ddx) + 1, y + 2, sz + SR * Math.abs(ddz) + 1, c => {
       c.set(sx, y, sz, P.W.planks);
       for (let k = 1; k <= 30; k++) {
         const x = sx + ddx * k, z = sz + ddz * k, q = y - k, g = c.ground(x, z), w = c.T.water ? c.T.water(x, z) : -1;
@@ -106,7 +112,9 @@ export function house(plan, s) {
     }, 1);
   }
   // boarded door: a plank cross on the outside
-  if (boarded) plan.op(doorX + ddx, y + 1, doorZ + ddz, doorX + ddx, y + 2, doorZ + ddz, c => { c.soft(doorX + ddx, y + 2, doorZ + ddz, P.W.fence); });
+  // (worlds since siteRules 2: bars across the doorway itself, standing on the sill, not a post hung in the air outside)
+  if (boarded && SITE_RULES.v >= 2) plan.op(doorX, y + 1, doorZ, doorX, y + 2, doorZ, c => { c.set(doorX, y + 1, doorZ, P.W.fence); c.set(doorX, y + 2, doorZ, P.W.fence); }, 2);
+  else if (boarded) plan.op(doorX + ddx, y + 1, doorZ + ddz, doorX + ddx, y + 2, doorZ + ddz, c => { c.soft(doorX + ddx, y + 2, doorZ + ddz, P.W.fence); });
   // every house keeps a reachable door (Leif): late pass, after fences, wings, yards and vegetation: the door itself, and the
   // two cells outside it (and the cell inside) free and two high, so nothing built later walls it in
   if (!boarded) plan.op(doorX - 2, y, doorZ - 2, doorX + 2, y + 3, doorZ + 2, c => {
@@ -176,6 +184,7 @@ export function house(plan, s) {
       walk.push([x, z, Ln, T0, Ln > L ? doorD : Ln < L ? OPPD[doorD] : -1]); L = Ln;
       if (Ln === T0 && t > m + 1) { const [x2, z2] = at(t + 1, 0); if (Math.abs(surf(x2, z2, t + 1) - Ln) <= 1) break; }
     }
+    { const e = walk[walk.length - 1]; s.entrance = { x: e[0], z: e[1], h: e[2], stair: e[2] !== e[3], corridor: [...Array.from({ length: t0 + 1 }, (_, t) => at(t, 0)), ...walk.slice(0, -1).map(w => [w[0], w[1]])] }; }
     if (walk.some(w => w[4] >= 0)) {
       const xs = walk.map(w => w[0]), zs = walk.map(w => w[1]);
       plan.op(Math.min(...xs) - 1, y - 30, Math.min(...zs) - 1, Math.max(...xs) + 1, y + MAXA + 4, Math.max(...zs) + 1, c => {
@@ -192,6 +201,8 @@ export function house(plan, s) {
       }, 2);
     }
   }
+  // (no approach built: a boarded door, a shed) the front step is still recorded, the ground just past the porch
+  if (!s.entrance) { const t = Math.max(1, pd) + 1, [x, z] = at(t, 0), m = s.margin ?? 2, g = plan.T.ground(x, z), u = t / (m + 1); s.entrance = { x, z, h: t > m ? g : Math.round(y + (g - y) * u * u * (3 - 2 * u)), corridor: Array.from({ length: t }, (_, k) => at(k, 0)) }; }
   // rooms. Floors are joined by a working staircase (Leif 2026-11-28: "WORKING staircases, no block stopping you"): a straight run
   // of fh steps along a wall, the last step set in the upper floor's plane, two holes in that floor over the top steps for headroom;
   // a ladder only where the room is too small for a run. Stair cells and the holes are kept clear of furniture (room.keep).

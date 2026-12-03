@@ -12,6 +12,8 @@ import { well } from './castle.js';
 import { plaguePit, stationFor } from './village.js';
 import { wagon } from './economy.js';
 import { makeStyle } from './style.js';
+import { SITE_RULES } from '../siterules.js';
+import { composeYard, YARD_MIX, YARD_R } from './yard.js';
 
 export function planHomestead(site, T, seed) {
   const plan = new Plan(site, T), rng = new Rand(site.id, 7601, seed);
@@ -36,6 +38,7 @@ export function planHomestead(site, T, seed) {
   const s = placeHouse(plan, spec, cx, cz, T.ground(cx, cz), door, { P, D, story, rng: hr, seed: P.seed, ground: surf, work: living ? stationFor(role === 'farmhouse' ? 'farmhouse' : 'any', hr) : null, role: 'homestead' });
   occ.add(box(s.x0 - 3, s.y, s.z0 - 3, s.x1 + 3, s.y + 20, s.z1 + 3), 'house');
   site.r = Math.max(s.x1 - s.x0, s.z1 - s.z0) + 12;
+  if (SITE_RULES.v >= 2) return farmsteadYard(plan, site, s, { P, D, story, rng, surf, living, burned, cx, cz });   // worlds since siteRules 2: the yard as modules
   // a field beside it, a pen, a woodpile, maybe a well, a shed, haystacks
   const side = (door + rng.pick([2, 3])) & 3, [dx, dz] = DIRS[side];
   const fw = rng.int(2, 6), fd = rng.int(3, 7), hx = (s.x1 - s.x0 + 1) >> 1, hz = (s.z1 - s.z0 + 1) >> 1;
@@ -103,6 +106,42 @@ export function planHomestead(site, T, seed) {
     if (H(x, 2, z, P.seed) < 0.012) for (let q = 1; q <= 3 + (H(x, 3, z, P.seed) * 3 | 0); q++) c.set(x, g + q, z, B.charred_planks ?? P.W.log);
   }), 2);
   if (!living && rng.chance(0.3)) { plan.put(s.x0 - 2, T.ground(s.x0 - 2, s.z0 - 2) + 1, s.z0 - 2, B.lore_tablet); plan.mark(s.x0 - 2, T.ground(s.x0 - 2, s.z0 - 2) + 1, s.z0 - 2, { t: 'lore', kind: plan.kind }); }
+  if (site.vacant) { plan.home = { door: [s.x0, s.y, s.z0], x0: s.x0, z0: s.z0, x1: s.x1, z1: s.z1, y: s.y }; plan.mark(s.x0 + 1, s.y + 1, s.z0 + 1, { t: 'home' }); }
+  plan.palette = P;
+  return plan;
+}
+
+// the farmstead's yard (structgen/yard.js): field, pens, garden, shed, well, woodpile, hay and a lamp as modules on graded
+// ground round the house, every gate and door joined to the front step by paths, a lane out of the yard
+function farmsteadYard(plan, site, s, o) {
+  const { P, D, story, rng, surf, living, burned, cx, cz } = o;
+  const mix = burned ? YARD_MIX.burned : site.vacant ? YARD_MIX.vacant : site.starter ? YARD_MIX.starter : YARD_MIX.farmstead;
+  const yard = composeYard(plan, { house: s, cx, cz, R: YARD_R, P, D, story, rng: rng.sub(9), surf, living, burned, seed: P.seed }, mix);
+  site.r = Math.max(site.r, YARD_R + 2);
+  // the farmer's chest just inside the field's gate: seeds and the old hoe (the hint, not the harvest)
+  const field = yard.mods.find(m => m.name === 'field');
+  if (field && (site.starter || rng.chance(0.65))) {
+    const [kx, kz] = field.chestAt, ky = field.y + 1, cb = chestFor(story, rng.f());
+    plan.op(kx, ky, kz, kx, ky, kz, c => c.set(kx, ky, kz, cb), 2);
+    plan.mark(kx, ky, kz, { t: 'chest', table: 'scene:farm', scene: 'farm', kind: plan.kind, rotten: cb !== B.chest });
+    (plan.teach || (plan.teach = [])).push({ name: 'farm_plot', x: kx, y: ky, z: kz, story: story.event || story.fate });
+  }
+  // ash ground and burned stumps round a burned house (off the modules and the paths)
+  if (burned) {
+    const R = 12;
+    plan.op(cx - R, s.y - 12, cz - R, cx + R, s.y + 12, cz + R, c => c.cols(cx - R, cz - R, cx + R, cz + R, (x, z) => {
+      const d = Math.hypot(x - cx, z - cz) + H(x, 0, z, P.seed) * 4; if (d > R) return;
+      const k = yard.k(x, z); if (k < 0 || yard.own[k] !== -1 || yard.path[k] || yard.bank[k] >= 0 || yard.wet[k]) return;
+      const g = yard.at(x, z), t = c.get(x, g, z);
+      if (t === B.grass || t === B.snowy_grass || t === B.leaf_litter) c.set(x, g, z, H(x, 1, z, P.seed) < 0.5 ? B.gravel : B.dirt);
+      if (H(x, 2, z, P.seed) < 0.012) for (let q = 1; q <= 3 + (H(x, 3, z, P.seed) * 3 | 0); q++) c.set(x, g + q, z, B.charred_planks ?? P.W.log);
+    }), 2);
+  }
+  // a lore tablet beside the front step of an empty home
+  if (!living && rng.chance(0.3)) {
+    const e = yard.start, lx = e.x + (DIRS[s.door][0] ? 0 : 1), lz = e.z + (DIRS[s.door][1] ? 0 : 1), k = yard.k(lx, lz);
+    if (k >= 0 && yard.own[k] === -1 && !yard.path[k] && !yard.wet[k]) { const ly = yard.at(lx, lz) + 1; plan.put(lx, ly, lz, B.lore_tablet); plan.mark(lx, ly, lz, { t: 'lore', kind: plan.kind }); }
+  }
   if (site.vacant) { plan.home = { door: [s.x0, s.y, s.z0], x0: s.x0, z0: s.z0, x1: s.x1, z1: s.z1, y: s.y }; plan.mark(s.x0 + 1, s.y + 1, s.z0 + 1, { t: 'home' }); }
   plan.palette = P;
   return plan;

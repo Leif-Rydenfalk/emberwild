@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { WorldGen } from '../src/worldgen.js';
-import { SITE_RULES } from '../src/siterules.js';
+import { SITE_RULES, SITE_RULES_NOW } from '../src/siterules.js';
 
 const sites = (v, seed) => {
   SITE_RULES.v = v;
@@ -24,11 +24,11 @@ test('new worlds: both village kinds avoid ravines and cliffs, and stay common; 
 });
 
 // multiplayer: the guest generates terrain itself, so it must use the server world's rule, not a new world's
-test('a server tells guests its village rule: 1 for a world it creates, 0 for one made before', { timeout: 90000 }, async () => {
+test('a server tells guests its village rule: the current one for a world it creates, 0 for one made before', { timeout: 90000 }, async () => {
   const fs = await import('node:fs'), os = await import('node:os'), path = await import('node:path');
   const { MPServer } = await import('../server-mp/lib/server.js');
   const { Bot } = await import('../server-mp/lib/bot.js');
-  for (const [before, want] of [[false, 1], [true, 0]]) {
+  for (const [before, want] of [[false, SITE_RULES_NOW], [true, 0]]) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ew-site-'));
     if (before) fs.writeFileSync(path.join(dir, 'meta.json'), JSON.stringify({ name: 't', seed: '42', mode: 'survival', created: 1 }));
     const srv = await new MPServer({ dir, name: 't', seed: '42', port: 0, host: '127.0.0.1', log: () => {}, autosaveTicks: 1e9 }).start();

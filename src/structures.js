@@ -178,7 +178,11 @@ export class Structures {
     const m = this._clr || (this._clr = new Map()), k = cx * 65537 + cz; let v = m.get(k);
     if (v) return v;
     v = []; const x0 = cx * 16, z0 = cz * 16;
-    for (const s of this.near(0, x0, z0, x0 + 15, z0 + 15)) if (s.estate) { const r = clearRadius(s); if (Math.hypot(Math.max(0, Math.abs(s.x - (x0 + 8)) - 8), Math.max(0, Math.abs(s.z - (z0 + 8)) - 8)) < r) v.push([s.x, s.z, r]); }
+    for (const s of this.near(0, x0, z0, x0 + 15, z0 + 15)) {
+      // (worlds since siteRules 2: a homestead's yard too, structgen/yard.js)
+      const r = s.estate ? clearRadius(s) : SITE_RULES.v >= 2 && s.kind === 'homestead' ? YARD_CLEAR : 0;
+      if (r && Math.hypot(Math.max(0, Math.abs(s.x - (x0 + 8)) - 8), Math.max(0, Math.abs(s.z - (z0 + 8)) - 8)) < r) v.push([s.x, s.z, r]);
+    }
     if (m.size > 4096) m.clear(); m.set(k, v); return v;
   }
   _inImportBand(s) { const g = this.gen; return !!(g && g.importDist && g.importDist(s.x, s.z) < IMPORT_BAND); }   // importDist is Infinity without an imported world
@@ -1053,6 +1057,7 @@ export const SPAWN_CLEAR = 40;
 const TOWNS = new Map();
 export function acceptTownRecord(m) { if (m && m.town) { TOWNS.set(m.seed + ':' + m.id, m.town); if (TOWNS.size > 4000) TOWNS.delete(TOWNS.keys().next().value); } }
 export const townRecordOf = (seed, id) => TOWNS.get(seed + ':' + id) || null;
+const YARD_CLEAR = 29;   // structgen/yard.js YARD_R (26) and its graded banks
 const clearRadius = s => ({ small: 30, medium: 45, large: 62, huge: 100 }[s.size] || 45) + 16;   // the castle's reach plus its glacis (estate.js)
 // how rich the ground is in metal (a broad province field, 0..1; copper and iron country): mines cluster in it.
 // A proxy until worldgen exposes its ore density (gen.oreRich); deterministic per seed

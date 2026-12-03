@@ -45,6 +45,7 @@ export const PLAYER_ID0 = 0xF0000000;
 export const PROFILE_CARRY = ['inv', 'armor', 'offhand', 'xp', 'level', 'known', 'seen', 'tried', 'knownEnch', 'pot', 'knowledge', 'fx', 'sel'];   // snapshot ids of players (mobs/drops of region i use i * 2^26 + n)
 export { ZJSON_MIN, packJSON } from './pack.js';
 import { packJSON } from './pack.js';
+import { SITE_RULES_NOW } from '../../src/siterules.js';
 // which region server owns a block column: cells of `cell` blocks, spread over `count` servers
 export const cellOf = (x, z, cell) => [Math.floor(x / cell), Math.floor(z / cell)];
 export const ownerOf = (dim, x, z, cell, count) => { if (count <= 1) return 0; const [a, b] = cellOf(x, z, cell); const h = (Math.imul(a, 73856093) ^ Math.imul(b, 19349663) ^ Math.imul(dim + 1, 83492791)) >>> 0; return h % count; };
@@ -78,7 +79,7 @@ export class MPServer {
     let modified = fresh ? new Map() : this.store.loadEdits();
     if (meta && this.locked && (meta.genVersion ?? 0) !== GEN_VERSION) { log(`[mp] generator ${meta.genVersion} -> ${GEN_VERSION}: world is locked, everything stays (stored terrain is used, new land uses the new generator)`); meta.genVersion = GEN_VERSION; }
     if (meta && !this.locked && (meta.genVersion ?? 0) !== GEN_VERSION) { log(`[mp] generator changed (${meta.genVersion} -> ${GEN_VERSION}): terrain edits dropped, players kept`); modified = new Map(); meta.be = {}; meta.schedByDim = {}; meta.worldSpawn = null; }
-    this.game = new HeadlessGame({ meta: meta || { name, seed: String(seed), mode, created: Date.now(), siteRules: 1 }, modified, log });
+    this.game = new HeadlessGame({ meta: meta || { name, seed: String(seed), mode, created: Date.now(), siteRules: SITE_RULES_NOW }, modified, log });
     this.game.server = this;
     this.backupDir = backupDir || path.join(path.dirname(this.dir), '.backups', path.basename(this.dir)); this.backupEveryMs = backupEveryMs; this.lastBackup = Date.now();
     if (terrain && !region) { this.genFP = genFP || generatorFingerprint(path.resolve(path.dirname(new URL(import.meta.url).pathname), '../../src'), GEN_VERSION); this.game.terrain = new TerrainStore(path.join(this.dir, 'terrain'), this.genFP); log(`[mp] terrain register: ${this.game.terrain.size} stored sections (generator ${this.genFP})`); }

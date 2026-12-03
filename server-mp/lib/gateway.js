@@ -21,6 +21,7 @@ import { attachWebSocket } from './ws.js';
 import { WorldStore } from './persist.js';
 import { GEN_VERSION } from '../../src/worldgen.js';
 import { PROTO, KIND, SnapBuilder, encodeEdits, enc, dec } from '../../src/net/protocol.js';
+import { SITE_RULES_NOW } from '../../src/siterules.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const NAME_RE = /^[A-Za-z0-9_\- ]{1,16}$/;
@@ -36,7 +37,7 @@ export class Gateway {
     Object.assign(this, { name, seed, mode, host, port, password, log, W: workers, cell, simR, vr, autosaveTicks, genThreads });
     this.opsAll = ops.includes('*'); this.ops = new Set(ops.map(s => s.toLowerCase()));
     this.store = new WorldStore(this.dir);
-    if (!this.store.exists()) this.store.saveMeta({ name, seed: String(seed), mode, created: Date.now(), genVersion: GEN_VERSION, siteRules: 1 });
+    if (!this.store.exists()) this.store.saveMeta({ name, seed: String(seed), mode, created: Date.now(), genVersion: GEN_VERSION, siteRules: SITE_RULES_NOW });
     this.meta = this.store.loadMeta();
     this.players = this.store.loadPlayers();
     this.sessions = new Map(); this.nextId = 1;
