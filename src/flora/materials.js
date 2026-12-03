@@ -101,12 +101,16 @@ function barkSide(f) {
       }
       for (let k = 0; k < 4; k++) px(img, (r() * 16) | 0, (r() * 16) | 0, [255, 245, 255, 255]);
     } else if (p === 'veins' || p === 'runes') {
-      for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) px(img, x, y, shade(base, 0.85 + r() * 0.3));
-      const G = f.bark.glow, glow = hsl(...G), halo = mix(base, glow, 0.35);
+      // R209: a trunk reads as bark first: furrows running up the grain, then (veins) one or two short broken cracks of
+      // light deep in a furrow, not stripes of lamps from end to end
+      const ridge = []; for (let x = 0; x < 16; x++) ridge[x] = r();
+      const ph = r() * 6.28;   // the furrows wander (a whole wave per tile, so stacked logs still join)
+      for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) { const v = ridge[(x + Math.round(1.4 * Math.sin(y * Math.PI / 8 + ph + (x >> 2))) + 16) % 16]; px(img, x, y, shade(base, (v < 0.3 ? 0.66 : 0.9 + v * 0.28) * (0.85 + r() * 0.3))); }
+      const G = f.bark.glow, glow = hsl(...G), halo = mix(base, glow, 0.22), ember = mix(base, glow, 0.65);
       if (p === 'veins') {
-        for (let v = 0; v < 3; v++) {
-          let x = (r() * 16) | 0;
-          for (let y = 0; y < 16; y++) { px(img, x - 1, y, halo); px(img, x + 1, y, halo); px(img, x, y, y % 5 === 2 ? hs(G, 0, 0, 0.2) : glow); if (r() < 0.4) x += r() < 0.5 ? -1 : 1; }
+        for (let v = 0, n = 1 + (r() < 0.45 ? 1 : 0); v < n; v++) {
+          let x = 2 + ((r() * 12) | 0), y = (r() * 12) | 0;
+          for (let k = 0, len = 3 + ((r() * 5) | 0); k < len; k++, y++) { px(img, x - 1, y, halo); px(img, x, y, k === 0 || k === len - 1 ? ember : glow); if (r() < 0.4) x += r() < 0.5 ? -1 : 1; }
         }
       } else {
         for (let k = 0; k < 5; k++) {
@@ -179,7 +183,7 @@ function logTop(f) {
   return (img, r) => {
     wr = wr || woodRings(hsl(...H), hsl(...B), { light: H[2] > 0.66 ? 150 : 110 });
     wr(img, r);
-    if (f.bark.glow) { const g = hsl(...f.bark.glow); for (const [x, y] of [[7, 7], [8, 7], [7, 8], [8, 8]]) px(img, x, y, g); }
+    if (f.bark.glow) px(img, 7, 7, mix(hsl(...H), hsl(...f.bark.glow), 0.6));   // a faint pith, not a lamp in every cut end (R209)
   };
 }
 function planks(f) {
