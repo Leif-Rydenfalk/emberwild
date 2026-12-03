@@ -45,5 +45,5 @@ export const RECORDED_SETS = {
   end: ["starlightVoid", "voidHorizon"],
   water_ocean: ["voidHorizon", "astrumMoll"], water_deep: ["bohrenAbyss"],
 };
-export const MUSIC_DIR = "assets/music/";
+export const MUSIC_DIR = "/assets/music/";   // from the root, like SAMPLE_BASE: the live page is /emberwild/, where a relative path is 404
 export const urlOf = (key) => RECORDED[key] ? MUSIC_DIR + RECORDED[key].file + ".opus" : null;
