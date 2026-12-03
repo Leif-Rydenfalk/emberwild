@@ -743,14 +743,21 @@ function pillarTop(col, edge) {
     }
   };
 }
+// banded clay / mesa rock (R366 "unnatural looking texture ... natural and have a procedural element"): soft, wavy beds
+// that run on unbroken from block to block (the same on every variant of a colour), with each variant's own fine grain,
+// short bedding cracks and a pebble or two. No blobs, no ruled lines that stop at the block edge.
 function clayBand(col) {
-  const rp = ramp(col, 5, 0.72, 1.18);
+  const rp = ramp(col, 7, 0.8, 1.14);
+  const B = mulberry(seedFromString('strata ' + col)), tone = [], p1 = B() * 6.283, p2 = B() * 6.283;
+  for (let y = 0; y < 16;) { const h = 2 + (B() * 4 | 0), t = (B() - 0.5) * 0.26; for (let k = 0; k < h && y < 16; k++, y++) tone.push(t + (k === 0 ? -0.07 : 0)); }
   return (i, r) => {
-    const H = fbm(r, [[2, 2, 0.6], [4, 4, 0.4]]), lines = [(r() * 16) | 0, (r() * 16) | 0];
+    const G = vnoise(r, 8);
     for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
-      const band = lines.includes(y) ? -0.2 : lines.includes((y - 1) & 15) ? 0.15 : 0;
-      px(i, x, y, pick(rp, 0.35 + H[at(x, y)] * 0.3 + band));
+      const w = Math.round(Math.sin(x / 16 * 6.283 + p1) * 1.1 + Math.sin(x / 16 * 12.566 + p2) * 0.6);
+      px(i, x, y, pick(rp, 0.5 + tone[(y + w) & 15] + (G[at(x, y)] - 0.5) * 0.22 + (r() - 0.5) * 0.14));
     }
+    for (let k = 0, n = 1 + (r() * 3 | 0); k < n; k++) { const x = r() * 16 | 0, y = r() * 16 | 0, l = 2 + (r() * 4 | 0); for (let q = 0; q < l; q++) px(i, (x + q) & 15, (y + (q > l / 2 ? 1 : 0)) & 15, pick(rp, 0.14)); }
+    for (let k = 0, n = r() * 3 | 0; k < n; k++) { const x = r() * 15 | 0, y = r() * 15 | 0; px(i, x, y, pick(rp, 0.95)); px(i, x + 1, y, pick(rp, 0.75)); px(i, x, y + 1, pick(rp, 0.25)); px(i, x + 1, y + 1, pick(rp, 0.12)); }
   };
 }
 function smallPlant(fn) { return (i, r) => { clear(i); fn(i, r); }; }
