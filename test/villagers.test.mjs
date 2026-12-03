@@ -14,6 +14,7 @@ const roll = () => () => ({ sharpness: 3 });
 
 test('thirteen trades, each with a station block that can be crafted', async () => {
   await (await import('../src/content/alchemy.js')).loadAlchemyRecipes();     // the kilns, stand and cutter (WP4)
+  (await import('../src/recipes.js')).finalizeRecipes(true);                  // the classic table, as the game does at start
   assert.equal(PROFESSIONS.length, 13);
   for (const p of PROFESSIONS) {
     const st = Object.keys(WORKSTATIONS).filter(n => WORKSTATIONS[n] === p);
