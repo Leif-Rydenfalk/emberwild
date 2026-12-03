@@ -15,7 +15,7 @@ export const GFX_ON = typeof location !== 'undefined' && /[?&]gfx(=|&|$)/.test(l
 export const GFX_CAMS = {
   spawn:  [0, 0, 18, 0.6, -0.18, 6000],
   castle: [400, -300, 40, 0.6, -0.15, 6000],
-  forest: [-260, 180, 14, 2.2, -0.1, 5000],
+  forest: [1531, 23, 14, 0.5, -0.1, 5000],   // the forest of scenes.json forest-close (biome 5); -260,180 was 9 blocks under the sea
   vista:  [0, 0, 90, 0.4, -0.12, 11500],
   night:  [0, 0, 30, 1.2, -0.05, 18500],
   far:    [600, 600, 160, 3.9, -0.25, 7000],
@@ -36,9 +36,9 @@ export function parseCam(s) {
 export function installGfx(game) {
   const t0 = performance.now(), marks = {};
   const groundAt = (x, z) => {
-    let h = NaN; try { h = game.gen.lodSample(game.world.dim | 0, Math.floor(x), Math.floor(z)).h; } catch {}
+    let h = NaN, s = null; try { s = game.gen.lodSample(game.world.dim | 0, Math.floor(x), Math.floor(z)); h = s.h; } catch {}
     if (!(h > 0)) { const t = game.world.top?.(Math.floor(x), Math.floor(z)); h = t > 0 ? t : 64; }
-    return h;
+    return Math.max(h, s?.water > 0 ? s.water : 0);   // over the sea or a lake: above the water surface, never underwater
   };
   const api = {
     marks,
