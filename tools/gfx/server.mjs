@@ -85,14 +85,23 @@ async function shot(job) {
   return out;
 }
 
+// Idle: close Chrome after IDLE_MS. It was launched through the hooked puppeteer-core, so while it lives it holds one of
+// debian's two Chrome permits (chrome-sem.cjs): kept open for ever it starved the publisher's boot check (2026-12-03,
+// v0.53.142 waited 14 min). The profile stays on disk, so the generation cache survives.
+const IDLE_MS = +(process.env.EWGFX_IDLE_MS || 90000);
+let idleT = 0, jobs = 0;
+const idleLater = () => { clearTimeout(idleT); idleT = setTimeout(async () => { if (jobs) return; const b = browser; browser = null; pages.clear(); try { await b?.close(); log('idle: Chrome closed, permit released'); } catch {} process.exit(0); }, IDLE_MS); };
+idleLater();
 let busy = Promise.resolve();
 http.createServer(async (rq, res) => {
   if (rq.url === '/health') { res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ ok: true, pages: [...pages.keys()] })); return; }
   if (rq.method === 'GET' && serveFile(res, rq.url)) return;
   if (rq.method === 'POST' && rq.url === '/shot') {
     let body = ''; for await (const c of rq) body += c;
+    jobs++; clearTimeout(idleT);
     const run = busy.then(() => shot(JSON.parse(body || '{}')));   // one job at a time (one GPU)
     busy = run.catch(() => {});
+    run.finally(() => { if (--jobs === 0) idleLater(); }).catch(() => {});
     try { const r = await run; res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(r)); }
     catch (e) { res.writeHead(500, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: String(e.message || e) })); }
     return;

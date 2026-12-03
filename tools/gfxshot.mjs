@@ -7,6 +7,8 @@
 //     --against REF   the same cams on a git ref (a commit, tag, HEAD~3, v0.53.139's commit ...), and A|B side by side
 //     --fresh  reload the page even when the URL is the same (default: reload, so a changed file is always live)
 //     --keep   reuse the open page without reloading (fastest: only pose + render)
+//     --tree REF   the A side is a git ref instead of the working tree (four lanes edit the tree at once: a lane builds a
+//              commit of HEAD + its own files, `git commit-tree` with a temporary GIT_INDEX_FILE, and shoots that)
 // Writes <out>/<label>/<cam>.png (+ <cam>-ab.png with --against) and prints per shot: ready, fps, p95, render ms,
 // GPU ms by pass, triangles, plus the sync, load and playable times. Default out: _iter/gfx (git-ignored).
 import fs from 'fs'; import path from 'path'; import { execFileSync, spawnSync } from 'child_process';
@@ -26,18 +28,19 @@ ssh(`mkdir -p ~/${REMOTE}/trees/a ~/${REMOTE}/tools`);
 execFileSync('rsync', ['-a', '--delete', '-e', 'ssh -o BatchMode=yes', ...PARTS, `${HOST}:${REMOTE}/trees/a/`], { cwd: ROOT, stdio: ['ignore', 'ignore', 'inherit'] });
 execFileSync('rsync', ['-a', '-e', 'ssh -o BatchMode=yes', 'tools/gfx/server.mjs', `${HOST}:${REMOTE}/server.mjs`], { cwd: ROOT });
 t('sync', t0);
-let ref = null;
-if (opt.against) {
-  t0 = Date.now();
-  const sha = execFileSync('git', ['rev-parse', '--short=12', opt.against], { cwd: ROOT, encoding: 'utf8' }).trim(); ref = 'r-' + sha;
-  if (ssh(`test -f ~/${REMOTE}/trees/${ref}/index.html && echo y || echo n`).trim() !== 'y') {
+const exportRef = (r) => {
+  const sha = execFileSync('git', ['rev-parse', '--short=12', r], { cwd: ROOT, encoding: 'utf8' }).trim(), name = 'r-' + sha;
+  if (ssh(`test -f ~/${REMOTE}/trees/${name}/index.html && echo y || echo n`).trim() !== 'y') {
     const parts = PARTS.filter((p) => spawnSync('git', ['cat-file', '-e', `${sha}:${p}`], { cwd: ROOT }).status === 0);
     const tar = execFileSync('git', ['archive', '--format=tar', sha, ...parts], { cwd: ROOT, maxBuffer: 1 << 30 });
-    const r = spawnSync('ssh', ['-o', 'BatchMode=yes', HOST, `mkdir -p ~/${REMOTE}/trees/${ref} && tar x -C ~/${REMOTE}/trees/${ref}`], { input: tar, maxBuffer: 1 << 30 });
-    if (r.status !== 0) throw new Error('export ' + sha + ': ' + r.stderr);
+    const x = spawnSync('ssh', ['-o', 'BatchMode=yes', HOST, `mkdir -p ~/${REMOTE}/trees/${name} && tar x -C ~/${REMOTE}/trees/${name}`], { input: tar, maxBuffer: 1 << 30 });
+    if (x.status !== 0) throw new Error('export ' + sha + ': ' + x.stderr);
   }
-  t('exportRef', t0);
-}
+  return name;
+};
+let ref = null, treeA = 'a';
+if (opt.against) { t0 = Date.now(); ref = exportRef(opt.against); t('exportRef', t0); }
+if (opt.tree) treeA = exportRef(opt.tree);
 
 // 2. the server (started once, kept running)
 t0 = Date.now();
@@ -52,7 +55,7 @@ t('server', t0);
 // 3. the shots
 const job = (tree) => JSON.stringify({ tree, seed: opt.seed || '7', cams, w: +(opt.w || 1280), h: +(opt.h || 720), reload: !opt.keep, query: opt.query || '', fpsMs: +(opt.fpsMs || 2000) });
 const run = (tree) => { const s0 = Date.now(); const r = JSON.parse(ssh(`curl -s --max-time 600 -X POST --data-binary @- http://127.0.0.1:${PORT}/shot`, job(tree))); T['req:' + tree] = Date.now() - s0; if (r.error) throw new Error(tree + ': ' + r.error); return r; };
-const A = run('a'), B = ref ? run(ref) : null;
+const A = run(treeA), B = ref ? run(ref) : null;
 
 // 4. files and the report
 const label = opt.label || new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
@@ -62,14 +65,14 @@ const line = (tag, s) => s.error ? `  ${tag} ${s.cam}: ERROR ${s.error}` : `  ${
 const save = (r, suf) => { for (const s of r.shots) if (s.png) fs.writeFileSync(path.join(out, `${s.cam.replace(/[^A-Za-z0-9_-]/g, '_')}${suf}.png`), Buffer.from(s.png, 'base64')); };
 save(A, ''); if (B) save(B, '-ref');
 console.log(`gfxshot ${label}  (${A.gpu})`);
-console.log(`  sync ${T.sync} ms${T.exportRef != null ? `, export ${opt.against} ${T.exportRef} ms` : ''}, server ${T.server} ms, page load ${A.ms.load ?? 'kept'} ms, playable ${A.ms.playable ?? 'kept'} ms, request ${T['req:a']} ms`);
+console.log(`  sync ${T.sync} ms${T.exportRef != null ? `, export ${opt.against} ${T.exportRef} ms` : ''}, server ${T.server} ms, page load ${A.ms.load ?? 'kept'} ms, playable ${A.ms.playable ?? 'kept'} ms, request ${T['req:' + treeA]} ms${opt.tree ? ' (A = ' + opt.tree + ')' : ''}`);
 for (const s of A.shots) console.log(line('A', s));
 if (A.shots[0]?.timings?.boot) console.log('  boot marks (ms since navigation): ' + Object.entries(A.shots[0].timings.boot).sort((x, y) => x[1] - y[1]).map(([k, v]) => k + ' ' + v).join(', ') + '; gfx ' + JSON.stringify(A.shots[0].timings.marks) + '; gen ' + JSON.stringify(A.shots[0].timings.gen) + ', workers ' + A.shots[0].timings.workers + ', startup ' + JSON.stringify(A.shots[0].timings.startup));
 if (B) { console.log(`  B = ${opt.against} (${ref}): load ${B.ms.load ?? 'kept'} ms, playable ${B.ms.playable ?? 'kept'} ms`); for (const s of B.shots) console.log(line('B', s)); }
 for (const l of [...A.log, ...(B?.log || [])].slice(0, 12)) console.log('  page:', l);
 if (B) for (const s of A.shots) {
   const n = s.cam.replace(/[^A-Za-z0-9_-]/g, '_'), a = path.join(out, n + '.png'), b = path.join(out, n + '-ref.png');
-  if (fs.existsSync(a) && fs.existsSync(b)) spawnSync('montage', ['-label', 'working tree', a, '-label', String(opt.against), b, '-tile', '2x1', '-geometry', '+4+4', '-pointsize', '18', path.join(out, n + '-ab.png')]);
+  if (fs.existsSync(a) && fs.existsSync(b)) spawnSync('montage', ['-label', opt.tree ? String(opt.tree) : 'working tree', a, '-label', String(opt.against), b, '-tile', '2x1', '-geometry', '+4+4', '-pointsize', '18', path.join(out, n + '-ab.png')]);
 }
 console.log(`  files: ${out}`);
 console.log(`  total ${Math.round(performance.now())} ms (command to files)`);
