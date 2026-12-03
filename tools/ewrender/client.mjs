@@ -31,12 +31,16 @@ function req(base, method, p, body, timeoutMs) {
 }
 // POST /shot as an NDJSON stream: onLine(obj) for every line as it arrives (each shot the moment it is captured).
 // Resolves { status, body } where body is the final 'done' line, or the plain JSON body of a refusal (busy, bad spec).
+const NOKA = new http.Agent({ keepAlive: false });
 function shotStream(base, body, timeoutMs, onLine) {
   return new Promise((res, rej) => {
     let done = false, got = 0, responded = false; const fin = (f, v) => { if (done) return; done = true; clearTimeout(t); f(v); };
     const t = setTimeout(() => { fin(rej, Object.assign(new Error('timeout after ' + timeoutMs + ' ms'), { got })); try { r.destroy(); } catch {} }, timeoutMs);
     const data = Buffer.from(JSON.stringify(body));
-    const r = http.request(new URL('/shot', base), { method: 'POST', headers: { Accept: 'application/x-ndjson', 'Accept-Encoding': 'gzip', 'Content-Type': 'application/json', 'Content-Length': data.length } }, (rs) => {
+    // agent without keep-alive: Node 24's global agent turns TCP keep-alive probes on, and on the loaded tailnet a few
+    // lost probes killed the idle stream (the service writes nothing between 'queued' and the first shot) with
+    // "read ETIMEDOUT" (soak 2026-11-30, QA flight 2026-12-03); without probes an idle socket just waits for the data
+    const r = http.request(new URL('/shot', base), { agent: NOKA, method: 'POST', headers: { Accept: 'application/x-ndjson', 'Accept-Encoding': 'gzip', 'Content-Type': 'application/json', 'Content-Length': data.length } }, (rs) => {
       responded = true;
       // the request's own 'close' fires while a streamed response is still arriving: only the response decides from here
       rs.on('close', () => setTimeout(() => fin(rej, Object.assign(new Error('response closed before done'), { got })), 5000));
