@@ -57,3 +57,10 @@ test('trees as tall as cliffs shade nothing, stone as tall does', () => {
   assert.equal(deepShade(ring(LEAVES), 0, 101, 0), false);
   assert.equal(deepShade(ring(STONE), 0, 101, 0), true);
 });
+
+test('an unloaded column below y = 0 answers and ends (it looped for ever and froze the game)', () => {
+  const w = { ...world(() => -40), top: () => -1, get: () => -1 };
+  assert.equal(deepShade(w, 0, -39, 0), false);
+  const near = { ...world(() => -40), top: (x, z, from) => (x === 0 && z === 0 ? -40 : -1), get: (x, y, z) => (x === 0 && z === 0 && y <= -40 ? STONE : -1) };
+  assert.equal(deepShade(near, 0, -39, 0), false);
+});

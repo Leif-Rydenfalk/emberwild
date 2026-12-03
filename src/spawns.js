@@ -44,7 +44,11 @@ export function isTerrain(id) {
 // the highest natural ground block of the column in [low, from]; below low when there is none
 function topTerrain(w, x, z, from, low) {
   let y = topWithin(w, x, z, from, low);
-  while (y >= low && !isTerrain(w.get(x, y, z))) y = topWithin(w, x, z, y - 1, low);
+  while (y >= low && !isTerrain(w.get(x, y, z))) {
+    const next = topWithin(w, x, z, y - 1, low);
+    if (next >= y) return low - 1;   // an unloaded column answers -1 for ever: below y = -1 this looped and froze the game
+    y = next;
+  }
   return y;
 }
 export const MOON_FULL = [1, 0.75, 0.5, 0.25, 0, 0.25, 0.5, 0.75];   // phase 0 = full moon, 4 = new moon
