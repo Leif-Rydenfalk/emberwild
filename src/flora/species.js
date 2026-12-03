@@ -151,7 +151,7 @@ function params(shape, r, size, mt, prof) {
       break;
     }
     case 'columnar':
-      T.h = H(rint(r, 12, 15), rint(r, 16, 21)); B.start = rnd(r, 0.12, 0.32);
+      T.h = H(rint(r, 15, 18), rint(r, 20, 25)); B.start = rnd(r, 0.12, 0.32);
       Object.assign(C, { rx: rnd(r, 1.8, 2.8), density: rnd(r, 0.75, 0.95) });
       break;
     case 'layered':

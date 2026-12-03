@@ -311,7 +311,7 @@ const ARCH = {
     const gk = S.gnarled ?? 0.2, gnarled = !!F.gnarled || (age >= 1.2 && r() < gk) || (giant && r() < gk * 0.8);
     if (gnarled) H = Math.max(6, Math.round(H * rnd(r, 0.72, 0.86)));
     const order = age < 0.45 ? 0 : age < 0.8 ? 1 : giant || gnarled || r() < 0.45 ? 2 : 1;
-    const cR = (giant ? rnd(r, 3.0, 3.6) : rnd(r, 2.5, 3.0)) * (gnarled ? 0.88 : 1);
+    const cR = (giant ? rnd(r, 3.2, 3.8) : rnd(r, 2.8, 3.35)) * (gnarled ? 0.88 : 1);
     const bole = clamp(F.bole * rnd(r, 0.85, 1.2) * (giant ? 1.1 : 1) * (gnarled ? 0.8 : 1), 0.18, 0.7);
     const Hb = Math.max(2, Math.round(H * bole));
     const flatC = !!(F.emergent || F.flat) || gnarled;
@@ -458,8 +458,8 @@ const ARCH = {
   // green capsule on a stick) a slender crooked bole, bare for its lower third, then separate drooping leaf pads that
   // wind up around it, each on its own limb with sky between, small toward the point.
   columnar(G, S, r, H, base, thick, age) {
-    const ext = G.ext, W = Math.min(ext - 2, rnd(r, 2.6, 3.8) * Math.sqrt(Math.max(0.4, age)) * Math.sqrt(H / 14));
-    const Hb = Math.max(1, Math.round(H * rnd(r, 0.32, 0.45)));
+    const ext = G.ext, W = Math.min(ext - 2, rnd(r, 3.4, 4.8) * Math.sqrt(Math.max(0.4, age)) * Math.sqrt(H / 14));
+    const Hb = Math.max(1, Math.round(H * rnd(r, 0.24, 0.34)));
     const path = G.trunk(H, Object.assign({}, base, { lean: base.lean * 0.8 + 0.03, wobble: 0.35, profile: flare(base.rb, 0.5, H, false) }));
     const cfg = limbCfg(G, { angle: 0.5, every: 2, start: 0.5, lenK: 0.45, photo: 0.02, gravi: 0.16, gnarl: 0.18, dead: 0, minLen: 0.9 });
     let phyl = r() * TAU;
@@ -468,8 +468,10 @@ const ARCH = {
       phyl += GOLD + rnd(r, -0.3, 0.3);
       G.limb(path[y], polar(rnd(r, 0.95, 1.3), phyl), Math.max(1, W * (1.1 - 0.6 * t) * rnd(r, 0.85, 1.15)), 0.5, 0, cfg);
     }
-    leafTips(G, 2.7, 1.9, 0.97, { holes: 0.04, along: 0.35, bottom: 1.8, lift: 0.3 });
-    const tp = path[H]; G.cluster([tp[0], H, tp[2]], 2.1, 2.6, 0.96, { holes: 0 });
+    leafTips(G, 3.2, 2.4, 0.97, { holes: 0.03, along: 0.7, bottom: 1.8, lift: 0.3 });
+    // (R333/R334, Leif: "more leaves and bigger trees", "the top ... bigger and more leaves") a full head under the point
+    const hp = path[Math.max(Hb, H - 3)]; G.cluster([hp[0], H - 3, hp[2]], 3.3, 2.8, 0.92, { holes: 0.06 });
+    const tp = path[H]; G.cluster([tp[0], H, tp[2]], 2.9, 3.6, 0.97, { holes: 0 });
   },
   // ---- tiered / pagoda: whorls of level limbs with flat leaf plates
   layered(G, S, r, H, base, thick, age) {
