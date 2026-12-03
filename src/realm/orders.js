@@ -298,7 +298,7 @@ function strengthAt(g, x, y, z) {
 // the plan of an ordered house part at the block asked: the builder's job and what it needs from the chests
 function planBuild(g, part, hit) {
   const w = g.world, get = (x, y, z) => w.get(x, y, z), p = g.player?.pos;
-  const r = planAddition(part, { get, at: [hit.x, hit.y, hit.z], face: hit.n || [0, 1, 0], from: p ? [p.x, p.y, p.z] : null });
+  const r = planAddition(part, { get, theirs: theirs(g), at: [hit.x, hit.y, hit.z], face: hit.n || [0, 1, 0], from: p ? [p.x, p.y, p.z] : null });
   if (r.why) return r;
   const job = { id: `order:${part}:${hit.x},${hit.y},${hit.z}`, kind: 'order', box: r.box, y: r.box.y, steps: stepsFromCells(r.cells, get), i: 0, ap: 0, placed: 0, skipped: 0, scaffold: [], done: false, door: null, beds: 0 };
   return { part, need: r.need, job, stock: { wood: 0, stone: 0, craft: 0 } };
@@ -314,7 +314,12 @@ function supply(o, chests, mat) {
 }
 // the builder replaces only air, plants, leaves and plain ground: never anything built
 const bare = (w, x, y, z) => { const id = w.get(x, y, z); return isSoft(id) || isNatural(id); };
-const BUILD_CLAIMS = { player: (w, x, y, z) => !bare(w, x, y, z), free: bare, mark() {} };
+// (checked again as it builds: what you put in the way after ordering is left out, not broken)
+const theirs = (g) => { const c = g.villagers?.claims; return c ? (x, y, z) => c.player(g.world, x, y, z) : null; };
+const buildClaims = (g) => {
+  const put = theirs(g);
+  return { player: (w, x, y, z) => !bare(w, x, y, z) || (!!put && w.get(x, y, z) !== 0 && put(x, y, z)), free: bare, mark() {} };
+};
 function inTheWay(g, x, y, z) {
   const p = g.player?.pos;
   return !!p && Math.abs(p.x - (x + 0.5)) < 0.8 && Math.abs(p.z - (z + 0.5)) < 0.8 && y + 1 > p.y && y < p.y + 1.8;
@@ -329,7 +334,7 @@ export function buildStep(g, o, e, chests) {
     const mat = nextMat(job);
     if (mat && job.ap >= job.i && !canPay(o.stock, mat) && !supply(o, chests, mat)) { if (!o.told) { o.told = true; g.ui?.toast?.(`The builder of your ${o.part} needs ${mat === 'stone' ? 'stone' : 'wood'} in a chest by the order`); } refresh(g, o); return want(g, o, e, mat); }
     const before = job.ap;
-    advance(job, w, BUILD_CLAIMS, o.stock, 1);
+    advance(job, w, buildClaims(g), o.stock, 1);
     if (job.ap === before && !job.done) break;
   }
   o.told = false; mote(g, o, e, true); e.attackAnim = 4;

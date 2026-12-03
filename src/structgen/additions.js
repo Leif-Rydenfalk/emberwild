@@ -9,7 +9,11 @@ import { BLOCKS, ITEMS, BY_NAME as B, BED, BED_DIRS } from '../blocks.js';
 
 const NATURAL = /^(grass|dirt|coarse_dirt|snowy_grass|podzol|sand|red_sand|gravel|stone|trodden_path|mud)$/;
 export const isNatural = (id) => NATURAL.test(BLOCKS[id]?.name || '');
-export const isSoft = (id) => { const d = BLOCKS[id]; return id === 0 || (!!d && !d.liquid && (!d.solid || !!d.leaves)); };
+// what a builder may clear: air, leaves and wild growth. Everything else that is not solid (torches, crops, saplings,
+// lanterns, rails, wires, empty store piles) is somebody's and stays.
+const WILD = /^(tall_grass|red_flower|yellow_flower|red_mushroom|brown_mushroom|withered_shrub|wood_fern|bluebell|meadow_daisy|wildflowers|fallen_petals|faint_moss|hanging_vines|hanging_roots|glow_lichen|sunflower|sunflower_top|snow_layer_\d)$/;
+const LITTER = /^(tall_grass|snow_layer_\d)$/;   // grows or falls by itself: never counted as put there by someone
+export const isSoft = (id) => { const d = BLOCKS[id]; return id === 0 || (!!d && !d.liquid && (!!d.leaves || WILD.test(d.name))); };
 
 // a frame in front of the anchor: u across, v away from it
 function frame(o) {
@@ -28,7 +32,7 @@ function groundAt(get, x, z, y) {
   for (let q = y + 4; q >= y - 10; q--) {
     const id = get(x, q, z), d = BLOCKS[id];
     if (id < 0 || d?.liquid) return null;
-    if (id > 0 && d.solid && !d.leaves) return q;
+    if (id > 0 && d.solid && !isSoft(id)) return q;   // (leaves and a snow layer are not the ground)
   }
   return null;
 }
@@ -116,6 +120,7 @@ export const ADDITION_NAMES = Object.keys(ADDITIONS);
 const PAL = () => ({ planks: B.oak_planks, log: B.oak_log, fence: B.oak_fence, slab: B.oak_slab ?? B.oak_planks, stone: B.stone_bricks });
 
 // -> { kind, cells: [x, y, z, id, ...], box: { x0, z0, x1, z1, y }, need: { wood, stone } } or { why }
+// o.theirs(x, y, z): somebody (not the folk) put what is there; such a voxel is never built over
 export function planAddition(kind, o) {
   const M = ADDITIONS[kind]; if (!M) return { why: 'nobody knows how to build that' };
   const F = frame(o), P = { ...PAL(), ...(o.pal || {}) }, get = o.get, ay = o.at[1], cells = new Map();
@@ -172,6 +177,12 @@ export function planAddition(kind, o) {
       if (!(M.step && i === 1)) put(x, g, z, B.trodden_path);
       if (i === 1 && M.step) for (let y = g + 1; y <= floor + 1; y++) put(x, y, z, P.planks);
     }
+  }
+  for (const [x, y, z, id] of cells.values()) {   // nothing of anybody's is built over: the whole part is refused
+    const now = get(x, y, z);
+    if (now === 0 || now === id) continue;
+    if (!isSoft(now) && !isNatural(now)) return { why: 'something is built or placed there already' };
+    if (o.theirs?.(x, y, z) && !LITTER.test(BLOCKS[now]?.name || '')) return { why: 'something you put there is in the way' };
   }
   let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
   const need = { wood: 0, stone: 0 }, flat = [];

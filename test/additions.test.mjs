@@ -83,3 +83,20 @@ test('asked on the ground it faces whoever asked; water, a building or a cliff a
   assert.match(A.planAddition('balcony', { get: w.get, at: [0, 10, 0], face: [0, 1, 0] }).why, /wall/);
   assert.ok(A.planAddition('castle', { get: w.get, at: [0, 10, 0] }).why);
 });
+
+test('nothing of anybody is built over: torches, crops, saplings, rails, empty piles, and ground somebody laid', () => {
+  const o = { at: [0, 11, 0], face: [0, 0, 1] };
+  const plain = A.planAddition('barn', { get: world().get, ...o });
+  assert.ok(!plain.why);
+  for (const name of ['torch', 'wheat_2', 'oak_sapling', 'old_lantern', 'mine_track', 'glimmer_trace', 'woodpile']) {
+    const w = world(); w.set(0, 11, 6, B[name]);
+    assert.match(A.planAddition('barn', { get: w.get, ...o }).why || '', /placed|built|in the way/, name);
+  }
+  const wild = world(); wild.set(0, 11, 6, B.tall_grass); wild.set(1, 11, 6, B.red_flower); wild.set(2, 11, 6, B.snow_layer_2);
+  assert.ok(!A.planAddition('barn', { get: wild.get, ...o }).why, 'wild growth is cleared');
+  for (const name of ['stone', 'dirt', 'sand', 'gravel']) {
+    const w = world(); w.set(0, 11, 6, B[name]);
+    const r = A.planAddition('barn', { get: w.get, theirs: (x, y, z) => x === 0 && y === 11 && z === 6, ...o });
+    assert.match(r.why || '', /you put/, name);
+  }
+});
