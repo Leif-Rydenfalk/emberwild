@@ -122,7 +122,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(im
   const want = new Set(), got = { mesh: 0, tris: 0 }, list = [scy - 2, scy - 1, scy, scy + 1, scy + 2].filter(y => y >= -4);
   let wfp = null;
   const done = new Promise((resolve) => {
-    const timer = setTimeout(() => { fail(`worker: first ring not meshed after 15 s (${got.mesh}/${want.size} columns)`); resolve(); }, 15000);
+    const timer = setTimeout(() => { fail(`worker: first ring not meshed after ${(+process.env.SMOKE_WORKER_MS || 15000) / 1000} s (${got.mesh}/${want.size} columns)`); resolve(); }, (+process.env.SMOKE_WORKER_MS || 15000));
     w.on('error', (e) => { fail('worker crashed: ' + (e?.stack || e)); clearTimeout(timer); resolve(); });
     w.on('message', (m) => {
       if (m.t === 'ready') {
