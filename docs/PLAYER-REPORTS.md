@@ -206,6 +206,7 @@ Built 2026-12-03. Sources: `saves/reports/index.jsonl` (290 rows), the README.md
   - classic hand done (src/fphand.js, fphand.test 5/5); the pixel effect on hand and items is not verified. Source: report row 21; 2026-11-29/173613-973-v0.53.59-mac-chrome.webp
 - **R090** | 11-29 17:36:50 | v0.53.59 | ui | **open** | P2 | "make the bucket in the inventory and animate and spill some water when you move and stop rapidly nnciely make the inventory fel alive and movng with you."
   - no bucket slosh or moving inventory in src. Source: report row 22; 2026-11-29/173650-480-v0.53.59-mac-chrome.webp
+  - 12-03 fix: walking and sprinting stops spill (tested on the real Player), walk sway stronger, carried-stack drops have a size (734a8da); not seen in a browser
 - **R091** | 11-29 17:37:11 | v0.53.59 | rendering | **done** | P2 | "make distant terrain pxielated like the sky. i love this sky dont change it"
   - praise plus request: far terrain on the pixel grid (src/pxgrid.js); sky kept. Source: report row 23; 2026-11-29/173711-716-v0.53.59-mac-chrome.webp
 - **R092** | 11-29 17:38:19 | v0.53.59 | rendering | **open** | P2 | "theres so much aliasing and noise because of heavy details. isntead of having antialiasing once nosie becomes hevy we can start pixelating and turing it itno averaged pxielart"
@@ -553,6 +554,7 @@ Built 2026-12-03. Sources: `saves/reports/index.jsonl` (290 rows), the README.md
   - src/menukit.js / ui.js pixel menus, menu.test 14/14. Source: GA-45
 - **R260** | 11-30 00:05:48 | - | ui | **open** | P2 | "We need pixel interfces. pxielated like miencraft. pixels and pixel art not this whatver this si"
   - open-ended: pixel interfaces (agent/GA-TRIAGE-2026-12-03.md Still open). Source: GA-44
+  - 12-03: join panel, subtitles, banner, hints, version, nameplates, signs in the pixel font (d8df02c, test/pixelfont); dev tools and audio studio left; not screenshot-checked
 - **R261** | 11-30 00:06:36 | - | ui | **done** | P2 | "the inventory takes a while to open it should beinstant."
   - inventory UI cached (src/ui.js). Source: GA-43
 - **R262** | 11-30 00:07:27 | v0.53.74 | rendering | **open** | P2 | "wtf thats naively doen. every object individually you cannto jsut render it once and expect it to be perfect and slap it ont o the sky..."
@@ -729,6 +731,7 @@ Built 2026-12-03. Sources: `saves/reports/index.jsonl` (290 rows), the README.md
   - src/uishot.js, uishot.test 7/7. Source: report row 219; 2026-11-30/144508-069-v0.53.112-mac-chrome.webp
 - **R347** | 11-30 14:46:42 | v0.53.112 | ui | **open** | P2 | "i should be able to open bookshelves and look inside like a chest and isnert and take out books. but with a nicer custom bookshelf ui for it. with the bookshelf chanign llook when it gets upgraded and i should be able to build golden bookshelves adn out of other materials then just wood. its the same item jsut differnet proerppties and looks based on the properties. differnet books and teh texture changes with the books and enchanted books must llook enchanted and the more power teh more pwoerful and special it shoudl look."
   - shelves open and hold books (src/content/pile.js, plain chest screen); custom shelf UI, golden/other-material shelves, power looks not built. Source: report row 220; 2026-11-30/144642-888-v0.53.112-mac-chrome.webp
+  - 12-03: shelf blocks glow with enchanted books, brighter with deeper magic (a240c51); a world-generated shelf shows it only after it was opened
 - **R348** | 11-30 14:47:12 | v0.53.112 | art | **done** | P2 | "it need sto make sounds and be more horryfying"
   - ghost voices and dread (src/audio/ghost.js). Source: report row 221; 2026-11-30/144712-864-v0.53.112-mac-chrome.webp
 - **R349** | 11-30 14:48:42 | v0.53.112 | gameplay | **open** | P2 | "Whe ndamaging bookshelves and stealing the books in a haunted place like this ghosts and the books should protect theselves especially magic ones and they are bound to this place so they should spawn monsters and try to kill you and lots of effects must show up and soudns when breaking them. the more you take and the more pwoerful the book and books in the shelfs the worse it gets"
