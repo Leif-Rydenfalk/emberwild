@@ -1,6 +1,6 @@
 // Store pile blocks (rules: src/storepile.js), ids 37600-37689: five kinds, each 0..8 full, lying along x or z.
 // Only the empty x block is an item; the fuller ones are what a placed pile turns into (hidden, drop the base).
-import { registerBlock as R, tex, BY_NAME as B } from '../blocks.js';
+import { BLOCKS, registerBlock as R, tex, BY_NAME as B } from '../blocks.js';
 import { addPainter } from '../textures.js';
 import { BE_TYPES, BE_TICK, HOOKS } from '../registry.js';
 import { KINDS, KIND_NAMES, LEVELS, STORE_SLOTS, storeIdFor, syncStore, useStore } from '../storepile.js';
@@ -73,7 +73,11 @@ for (const kind of KIND_NAMES) {
       onPlace: ({ x, y, z, game }) => {
         const k = game.beKey?.(x, y, z), old = game.blockEntities?.get(k);   // left by something that took a block away
         if (old && old.type !== kind) { for (const st of old.items || old.slots || []) if (st) game.dropStack?.(st, x + 0.5, y + 1, z + 0.5); game.blockEntities.delete(k); }
-        const f = game.facing?.(), cur = game.world.get(x, y, z);
+        // what is placed from the hand starts empty: a full shape got as an item must never make goods
+        let cur = game.world.get(x, y, z);
+        const at = BLOCKS[cur]?.store;
+        if (at?.level) game.world.set(x, y, z, (cur = storeIdFor(kind, 0, at.axis)), { player: true });
+        const f = game.facing?.();
         if (f && !f.xMajor && cur === base) game.world.set(x, y, z, storeIdFor(kind, 0, 1), { player: true });   // logs point the way you face
       },
     });
@@ -91,5 +95,6 @@ for (const kind of KIND_NAMES) {
 
 HOOKS.recipes.push(({ shapeless }) => {
   const of = { woodpile: 'oak_log', stone_stack: 'cobblestone', coal_heap: 'coal', sack_stack: 'wheat', earth_heap: 'dirt' };
-  for (const kind of KIND_NAMES) if (B[of[kind]] !== undefined && B.stick !== undefined) shapeless([B.stick, B.stick, B.stick, B[of[kind]]], B[kind], 1);
+  const also = { woodpile: ['birch_log', 'pine_log', 'amberwood_log', 'duskwood_log', 'canopy_log', 'gloam_log', 'elder_log', 'veil_log'], coal_heap: ['charcoal'] };
+  for (const kind of KIND_NAMES) for (const n of [of[kind], ...(also[kind] || [])]) if (B[n] !== undefined && B.stick !== undefined) shapeless([B.stick, B.stick, B.stick, B[n]], B[kind], 1);
 });

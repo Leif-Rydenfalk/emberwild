@@ -27,7 +27,8 @@ export function explode(E, x, y, z, r, byMob) {
     }
     list.push([bx, by, bz, 0]);
     if (d.drop && Math.random() < BAL.explosionDropChance(r)) got.set(d.drop, (got.get(d.drop) || 0) + 1);
-    const be = g.blockEntities?.get?.(g.beKey?.(bx, by, bz));   // containers spill what they held (never lost)
+    // a woodpile the world made has no entity until asked: ask, so what it shows is what falls out
+    const be = d.store && g.blockEntity ? g.blockEntity(bx, by, bz, d.store.kind) : g.blockEntities?.get?.(g.beKey?.(bx, by, bz));   // containers spill what they held (never lost)
     if (be) { for (const s of be.items || be.slots || []) if (s) g.dropStack?.(s, bx + 0.5, by + 0.5, bz + 0.5); g.blockEntities.delete(g.beKey(bx, by, bz)); }
   }
   w.setMany(list);

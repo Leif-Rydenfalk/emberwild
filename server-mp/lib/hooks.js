@@ -63,7 +63,7 @@ export function install() {
         let src = String(r.source);
         if (!/window\.game\s*=\s*new Game\(\)/.test(src)) throw new Error('hooks.js: main.js no longer ends with window.game = new Game()');
         // everything from the bootstrap line on is browser start-up (the game, title glyphs): dropped
-        src = src.replace(/window\.game\s*=\s*new Game\(\);?[\s\S]*$/, 'export { Game };\n');
+        src = src.replace(/^[^\n]*window\.game\s*=\s*new Game\(\)[\s\S]*$/m, 'export { Game };\n');   // the whole line: it may sit behind an if/else
         return { ...r, source: src };
       }
       return r;

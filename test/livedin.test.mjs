@@ -25,14 +25,14 @@ test('grass under many steps wears into a path; the player\'s own voxels never d
   assert.equal(g.world.get(1, 10, 0), B.grass);
 });
 
-test('a village woodpile burns down at night and is restacked by day, never below one log layer or above five', () => {
+test('a village woodpile burns down at night and is restacked by day, never below one log layer or higher than it was', () => {
   const { g, claims, player } = game(), at = [0, 11, 0];
   const tick = () => L.woodTick(g, claims, ...at, g.world.get(...at), () => 0);
   g.world.set(...at, storeIdFor('woodpile', 4, 1));
   g.time = 18000; for (let i = 0; i < 9; i++) tick();
   assert.equal(g.world.get(...at), storeIdFor('woodpile', 1, 1));
   g.time = 3000; for (let i = 0; i < 9; i++) tick();
-  assert.equal(g.world.get(...at), storeIdFor('woodpile', L.LIVED.stackMax, 1));
+  assert.equal(g.world.get(...at), storeIdFor('woodpile', 4, 1), 'no wood from nothing');
   g.time = 18000; g.blockEntities.set('0,11,0', {}); assert.equal(tick(), null, 'the player opened it');
   g.blockEntities.clear(); player.add('0,11,0'); assert.equal(tick(), null, 'the player placed it');
   const e = game(false); e.g.world.set(...at, storeIdFor('woodpile', 4, 0)); e.g.time = 18000;

@@ -1257,7 +1257,7 @@ class Game {
           drop = 0;
         } else if (def.name.includes('leaves')) { if (Math.random() < 0.06) drop = def.saplingDrop ?? B.oak_sapling; else if (def.name === 'oak_leaves' && Math.random() < 0.02) drop = B.apple; }
         // Gentlehand: a block that drops something else (ore, glass, leaves, stone) drops itself, and gives no XP
-        const gentle = (def.drop !== id || (ore && B[ore.name] !== undefined)) && !def.door && def.crop === undefined && id !== B.kiln_lit ? gentleDrop(this.player.held(), def) : null;
+        const gentle = (def.drop !== id || (ore && B[ore.name] !== undefined)) && !def.door && def.crop === undefined && !def.store && id !== B.kiln_lit ? gentleDrop(this.player.held(), def) : null;
         if (gentle) { drop = gentle; n = 1; }
         if (drop) this.popDrops(drop, n, x, y, z, dropExtra);
         if (!gentle) {   // classic ore XP as real orbs at the block (iron, gold and copper pay in the kiln instead)

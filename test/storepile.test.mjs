@@ -103,3 +103,8 @@ test('a pile the world made holds what it shows', () => {
   S.seedStore(be, S.storeIdFor('woodpile', 4, 1));
   assert.equal(S.storeCount(be), 32); assert.equal(S.levelOf(S.storeCount(be)), 4);
 });
+
+test('other logs and charcoal make their pile too', () => {
+  finalizeRecipes(true);
+  for (const [kind, of] of [['woodpile', 'pine_log'], ['woodpile', 'birch_log'], ['coal_heap', 'charcoal']]) assert.equal(craftResult([{ id: B.stick, n: 1 }, { id: B.stick, n: 1 }, { id: B.stick, n: 1 }, { id: B[of], n: 1 }], 2)?.id, B[kind], of);
+});

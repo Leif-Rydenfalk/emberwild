@@ -19,6 +19,7 @@ export const LIVED = {
 };
 const worn = new Map();                  // 'x,y,z' -> steps
 const last = new WeakMap();              // folk -> the cell it last stood on
+const fullAt = new Map();                // 'x,y,z' -> how high a burning woodpile stood: restacked no higher (no wood from nothing)
 
 const folkOf = (g) => (g.entities?.list || []).filter((e) => !e.dead && (e.folk || e.def?.folk));
 const folkNear = (g, x, z, r) => (g.entities?.list || []).some((e) => !e.dead && (e.folk || e.def?.folk) && Math.abs(e.pos.x - x) <= r && Math.abs(e.pos.z - z) <= r);
@@ -48,9 +49,11 @@ export function woodTick(g, claims, x, y, z, id, rnd = Math.random) {
   const snow = precipAt(g, x, y + 1, z) === 'snow', cold = snow || climateAt(g, x, z).temp < -0.15;
   const night = ((g.time ?? 0) % 24000 + 24000) % 24000 >= 12000;
   let level = at.level;
+  const k = x + ',' + y + ',' + z, full = Math.max(at.level, fullAt.get(k) || 0);
   if (night || snow) { if (level > 1 && rnd() < (cold ? LIVED.burnCold : LIVED.burn)) level--; }
-  else if (level < LIVED.stackMax && rnd() < LIVED.stack) level++;
+  else if (level < Math.min(full, LIVED.stackMax) && rnd() < LIVED.stack) level++;
   if (level === at.level) return null;
+  fullAt.set(k, full);
   g.world.set(x, y, z, storeIdFor('woodpile', level, at.axis)); claims.mark(x, y, z);
   return level;
 }
@@ -82,6 +85,6 @@ export const livedIn = system({
     else if (id === B.farmland || id === B.farmland_wet) weedTick(g, VS.claims, x, y, z);
     return false;   // never takes the tick from the others
   },
-  save: () => ({ worn: [...worn].slice(-1000) }),
-  load(o) { worn.clear(); for (const [k, n] of o?.worn || []) worn.set(k, n); },
+  save: () => ({ worn: [...worn].slice(-1000), full: [...fullAt].slice(-1000) }),
+  load(o) { worn.clear(); for (const [k, n] of o?.worn || []) worn.set(k, n); fullAt.clear(); for (const [k, n] of o?.full || []) fullAt.set(k, n); },
 });
