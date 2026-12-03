@@ -7,6 +7,8 @@
 import { BY_NAME as B, ITEMS } from '../blocks.js';
 import { H } from './core.js';
 import { tableFor, TABLES } from './loot.js';
+// rooms with a purpose, wealth and condition (structgen/lootlogic.js): what a house's rooms keep is drawn per container
+import { STOCK, SCALE, stockLines, settle, conditionOf, wealthAt, wealthLevel, dwellingAt, purposeRole, workRole, emptyChance, affordable, AMOUNT } from './lootlogic.js';
 
 // ---- categories (for consistency checks and state rules) ----
 const CAT = {};
@@ -16,7 +18,9 @@ cat('tool', ['wooden_pickaxe', 'wooden_axe', 'wooden_shovel', 'wooden_hoe', 'sto
 cat('weapon', ['wooden_sword', 'stone_sword', 'iron_sword', 'golden_sword', 'skycrystal_sword', 'bow', 'arrow', 'tipped_arrow', 'mace', 'shield', 'tide_fork']);
 cat('armour', ['leather_helmet', 'leather_chestplate', 'leather_leggings', 'leather_boots', 'chain_helmet', 'chain_chestplate', 'chain_leggings', 'chain_boots', 'iron_helmet', 'iron_chestplate', 'iron_leggings', 'iron_boots', 'golden_helmet', 'golden_chestplate', 'golden_boots', 'skycrystal_helmet']);
 cat('food', ['bread', 'apple', 'wheat', 'potato', 'carrot', 'beetroot', 'onion', 'tomato', 'cabbage', 'egg', 'sugar', 'raw_beef', 'raw_meat', 'cooked_meat', 'raw_chicken', 'bacon', 'smoked_ham', 'dough', 'cookie', 'pumpkin_pie', 'melon_slice', 'dried_kelp', 'bramble_berries', 'honey_bottle', 'cooked_rabbit', 'kitchen_slush', 'golden_apple', 'golden_carrot', 'baked_potato', 'red_mushroom', 'brown_mushroom', 'mushroom_stew', 'milk_bucket']);
-cat('container', ['bowl', 'glass_flask', 'potion', 'barrel', 'flower_pot']);
+cat('food', ['cheese', 'aged_cheese', 'butter', 'barley', 'oats', 'rye', 'salt', 'jerky', 'dried_fish', 'dried_apple', 'dried_herbs', 'dried_mushrooms', 'pickles', 'sauerkraut', 'pickled_beets', 'pickled_onions', 'smoked_sausage', 'turnip', 'red_wine', 'mead', 'cider', 'rotten_food']);
+cat('container', ['bowl', 'glass_flask', 'potion', 'barrel', 'flower_pot', 'crock', 'bucket', 'water_bucket', 'wooden_spoon']);
+cat('metal', ['iron_nugget', 'copper_nugget']);
 cat('written', ['book', 'paper', 'faded_letter', 'drawn_chart', 'wild_chart', 'tide_chart', 'enchanted_book', 'name_tag']);
 cat('burial', ['bone', 'bone_meal', 'candle', 'old_coin', 'potsherd', 'keeper_token', 'lens_shard', 'tarnished_key', 'white_wool']);
 cat('cloth', ['string', 'leather', 'white_wool', 'banner', 'rabbit_hide', 'feather']);
@@ -44,16 +48,7 @@ export function siteIdentity(plan, ctx) {
   if (plan) plan._lid = lid;
   return lid;
 }
-export function stateOf(st) {
-  if (!st) return 'abandoned';
-  if (st.living) return 'intact';
-  const f = st.flags || {}, s = st.severity ?? 0.5;
-  if (f.burn && s > 0.45) return 'burned';
-  if (f.flood) return 'flooded';
-  if (st.state === 'haunted') return 'haunted';
-  if (f.breach || f.boarded || (st.state === 'ruined' && s > 0.6)) return 'looted';
-  return 'abandoned';
-}
+export const stateOf = st => conditionOf(st);
 
 // ---- role cores: what a room of this purpose holds, in this site's terms ----
 // each returns lines [name, count, opts]; counts are before the state's scaling
@@ -79,11 +74,11 @@ const CORE = {
   gate: (L, r) => [['obsidian', 1 + r(2)], ['flint', 1 + r(3)], ['flint_striker', 1, { worn: true }], ['gold_ingot', r(3)], ['ember_quartz', 1 + r(4)]],
 };
 // rooms and kinds -> core role
-const ROLE = { cottage: 'house', house: 'house', shop: 'house', homestead: 'house', village_ruin: 'house', settlement: 'house', bedroom: 'bedroom', kitchen: 'kitchen', store: 'store', cellar: 'cellar', smithy: 'smithy', armoury: 'armoury', barracks: 'barracks',
+const ROLE = { pantry: 'pantry', workshop: 'workshop', shrine: 'shrine', wash: 'wash', study: 'library', hearth: 'kitchen', cottage: 'house', house: 'house', shop: 'house', homestead: 'house', village_ruin: 'house', settlement: 'house', bedroom: 'bedroom', kitchen: 'kitchen', store: 'store', cellar: 'cellar', smithy: 'smithy', armoury: 'armoury', barracks: 'barracks',
   library: 'library', crypt: 'crypt', cell: 'cell', treasury: 'treasury', mine: 'mine', dungeon: 'store', siege_camp: 'camp', battlefield: 'camp', ruin: 'crypt', castle: 'barracks', manor: 'bedroom', burned_farmstead: 'house', plague_pit: 'crypt',
   tomb: 'crypt', vault: 'treasury', watchtower: 'barracks', hermit_hut: 'herbalist', snow_dome: 'store', shipwreck: 'ship', sunken: 'ship', raider_camp: 'camp', sanctum: 'library', deep_city: 'crypt', citadel: 'treasury',
   ruined_gate: 'gate', bastion: 'treasury', ember_hall: 'armoury', void_city: 'treasury', void_ship: 'treasury', waystone: 'traveller', trail_ruin: 'crypt', desert_ruin: 'crypt', jungle_ruin: 'crypt', ritual: 'crypt', guard: 'barracks' };
-export const roleOf = t => ROLE[t] || (CORE[t] ? t : 'store');
+export const roleOf = t => ROLE[t] || (CORE[t] || STOCK[t] ? t : 'store');
 
 // ---- written items: a few words of the site's own lore ----
 const POINTER = { crypt: 'what we buried is under the chapel', vault: 'the key stays above. the door stays shut', cellar: 'the jars are in the cellar. do not open them', catacombs: 'there are more of them below', refuge: 'we went down. take the ladder', sally: 'if the gate falls, the tunnel' };
@@ -117,16 +112,29 @@ function links(plan) {
 // x,y,z: chest; role: room/kind table name; plan: structgen plan or null; ctx {group, dist, y, seed};
 // r: rng; returns { stacks, core, rand } (core/rand: counts of stacks from each share)
 export function composeChest(x, y, z, table, plan, ctx, r, o = {}) {
-  const role = roleOf(table), L = siteIdentity(plan, ctx), state = o.state || L.state;
+  const found = dwellingAt(plan, x, y, z), house = found?.house || null, hh = house?.household || null;
+  // where it stands decides the role: the room's own purpose first (houses with rooms), else the table it was marked with
+  let role = purposeRole(found) || roleOf(table);
+  if (role === 'workshop' && hh) role = workRole(hh.trade);
+  // a plan-less scene chest still has its own identity (not one shared by all of them)
+  const L = siteIdentity(plan, plan ? ctx : { ...ctx, seed: (H(x >> 4, 3, z >> 4, 41) * 1e6) | 0 });
+  const state = o.state || (house ? conditionOf(plan?.story, house) : L.state);
+  const wealth = o.wealth ?? wealthAt(plan, x, y, z, plan?.kind || ctx.kind, house), lvl = wealthLevel(wealth);
   const ri = n => Math.floor(r() * n);
-  const lines = (CORE[role] || CORE.store)(L, ri);
+  let lines;
+  if (STOCK[role]) lines = stockLines(role, lvl, r, { metal: L.metal, wood: WOOD_LOG[L.wood], colour: L.colour, trade: hh?.trade, items: hh?.items });
+  else {   // the other places keep their role's things, but never all of them and never the same amounts
+    const all = (CORE[role] || CORE.store)(L, ri);
+    lines = all.filter(([, , op]) => op?.write || r() < 0.72).map(([name, n, op]) => [name, n > 1 ? Math.max(1, Math.round(n * AMOUNT[lvl] * (0.6 + r() * 0.8))) : n, op]);
+    if (!lines.some(l => l[1] > 0)) lines = all.slice(0, 2);
+  }
   const key = x + ',' + y + ',' + z, lk = links(plan);
-  if (lk.key === key) lines.push(['tarnished_key', 1, { link: 'vault' }]);
-  if (lk.letter === key) lines.push(['faded_letter', 1, { write: 'private', link: lk.letterTo }]);
-  const mult = { intact: 1, abandoned: 0.75, haunted: 0.7, looted: 0.4, burned: 0.5, flooded: 0.6 }[state] ?? 0.7;
+  const linked = [];
+  if (lk.key === key) linked.push(['tarnished_key', 1, { link: 'vault' }]);
+  if (lk.letter === key) linked.push(['faded_letter', 1, { write: 'private', link: lk.letterTo }]);
+  const mult = SCALE[state] ?? 0.7;
   const core = [];
-  let slushed = false;   // one rotten stack at most
-  for (const [name, n0, op = {}] of lines) {
+  for (const [name, n0, op = {}] of [...lines, ...linked]) {
     let name2 = name, n = n0;
     if (!n || B[name] === undefined) continue;
     if (op.write && !op.link && r() > (role === 'library' ? 0.6 : 0.3)) continue;   // written things are few
@@ -134,19 +142,19 @@ export function composeChest(x, y, z, table, plan, ctx, r, o = {}) {
     if (state === 'looted' && VALUABLE.has(name) && !op.link && r() < 0.8) continue;           // looters took what was worth taking
     if (state === 'burned' && (c === 'written' || c === 'cloth' || c === 'food' || name.startsWith('wooden'))) { if (op.write) continue; name2 = r() < 0.5 ? 'charcoal' : null; if (!name2) continue; }
     if (state === 'flooded' && c === 'written' && !op.link) continue;
-    if ((state === 'flooded' || state === 'abandoned' || state === 'looted' || state === 'haunted') && PERISH.has(name) && r() < 0.5) { if (slushed || true) continue; }   // food never spoils (Leif): a long-left larder simply holds less
     if (name2 === name) n = Math.max(1, Math.round(n * mult * (0.8 + r() * 0.4)));
-    const st = { name: name2, n, op };
-    core.push(st);
+    core.push({ name: name2, n, op });
   }
-  // what looters leave and what the dead keep; some chests they emptied (or someone did, long ago)
-  const stripped = (state === 'looted' && r() < 0.3) || (state !== 'intact' && r() < 0.05);
-  if (stripped) core.length = 0;
+  // what looters leave and what the dead keep; some containers were emptied (or never filled)
+  const stripped = r() < emptyChance(state, lvl);
+  if (stripped) core.splice(0, core.length, ...core.filter(c => c.op.link));
   if (state === 'looted') core.push({ name: r() < 0.5 ? 'potsherd' : 'paper', n: 1 + ri(2), op: {} });
   if (state === 'haunted') core.push({ name: r() < 0.5 ? 'bone' : 'candle', n: 1 + ri(3), op: {} });
+  // the dust of years: webs and scraps in places long left
+  if ((state === 'ruined' && r() < 0.35) || (state === 'abandoned' && r() < 0.18)) core.push({ name: r() < 0.5 ? 'silk_web' : r() < 0.5 ? 'string' : 'bone', n: 1 + ri(2), op: {} });
   // the classic luck: 20-30% of the chest's stacks from the classic table of this room/kind
-  const share = 0.2 + r() * 0.1, want = stripped ? 0 : core.length ? Math.max(1, Math.round(core.length * share / (1 - share))) : 0;
-  const rand = rollFlat(tableFor(table) || tableFor('cache'), r, ctx, want);
+  const share = 0.2 + r() * 0.1, want = stripped || !core.length ? 0 : Math.max(0, Math.floor(core.length * share / (1 - share) + r()));
+  const rand = rollFlat(tableFor(table) || tableFor('cache'), r, ctx, want).filter(s => affordable(s.name, lvl) && !(state !== 'intact' && /_sapling$/.test(s.name)));
   // assemble
   const out = [], used = new Set();
   const place = (name, n, op = {}, src) => {
@@ -160,7 +168,8 @@ export function composeChest(x, y, z, table, plan, ctx, r, o = {}) {
   };
   for (const c of core) place(c.name, c.n, c.op, 'core');
   for (const s of rand) place(s.name, s.n, { worn: s.worn }, 'rand');
-  return { stacks: out, core: out.filter(s => s.src === 'core').length, rand: out.filter(s => s.src === 'rand').length, role, state };
+  settle(out, state, r);   // time has passed: no fresh bread where nobody lives
+  return { stacks: out, core: out.filter(s => s.src === 'core').length, rand: out.filter(s => s.src === 'rand').length, role, state, wealth, level: lvl };
 }
 // k picks from a table's live entries (classic weights, empties skipped)
 function rollFlat(table, r, ctx, k) {

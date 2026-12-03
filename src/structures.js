@@ -14,6 +14,7 @@ import { planFor, isStructgenKind, sceneRenderer, placeFromScene, SCENE_KIND } f
 import { realmSeatsNear } from './structgen/empire.js';
 import { tableFor, rollTable, weather, rngAt, CLASSIC_KINDS } from './structgen/loot.js';
 import { composeChest } from './structgen/contents.js';
+import { settle, conditionOf, dwellingAt, wealthAt, wealthLevel, purposeRole, freshFood, OLD_T } from './structgen/lootlogic.js';
 import { storyFor } from './structgen/story.js';
 import { Rand } from './structgen/core.js';
 import { biomeGroup, parentBiome } from './structgen/palette.js';
@@ -842,27 +843,32 @@ export function luckLayer(out, luck, r) {
 function lootBase(x, y, z, dim = 0) {
   const R = resolveLoot(x, y, z, dim), seed = ACTIVE ? ACTIVE.seed : 0;
   LOOT_STATS[R.source]++;
-  if (R.scene) return sceneLoot(x, y, z, R.scene, R.rotten, seed);
+  if (R.scene) { const out = sceneLoot(x, y, z, R.scene, R.rotten, seed); return R.rotten ? settle(out, 'abandoned', rngAt(x, y, z, seed + 4416)) : out; }
   const r = rngAt(x, y, z, seed + 4412);
   if (CLASSIC_KINDS.has(R.kind) || CLASSIC_KINDS.has(R.table)) {   // classic analogue: the classic table, exactly
     const out = rollTable(tableFor(R.table), r, R.ctx, [], true);
     if (R.table === 'evil_hoard') darken(out, R.ctx, r);
+    if (!(R.plan || R.pseudo)?.story?.living) for (const q of out) if (freshFood(ITEMS[q.id]?.name)) q.fr = { t: OLD_T };   // classic counts, but nothing in a dead place is fresh
     // charts lead to the nearest buried treasure (classic treasure maps)
     for (const st of out) if (st.id === B.tide_chart && ACTIVE) { const t = ACTIVE.treasureNear(x, z); if (t) { const tp = ACTIVE.planOf(t)?.treasure; st.target = tp ? [tp[0], tp[2]] : [t.x, t.z]; st.title = 'Tide chart'; } }
     return out;
   }
   // a pantry shelf: the house's provisions in baskets (and a crate in a big house)
-  if (R.table === 'pantry') return aged(pantryLoot(R, r), (R.plan || R.pseudo)?.story, r);
+  // where it stands: the house, its wealth and what became of it (structgen/lootlogic.js)
+  const plan0 = R.plan || R.pseudo, found = dwellingAt(plan0, x, y, z), cond = conditionOf(plan0?.story, found?.house || null);
+  const lvl = wealthLevel(wealthAt(plan0, x, y, z, R.kind, found?.house || null));
+  // a lived-in house keeps its larder in baskets; any other pantry is composed like a room
+  if ((purposeRole(found) || R.table) === 'pantry' && cond === 'intact' && lvl >= 2 && r() < 0.45) return pantryLoot(R, r);
   // story first (room role x site identity x story state), a 20-30% share of classic luck
   const out = composeChest(x, y, z, R.table, R.plan || R.pseudo, R.ctx, r).stacks;
-  provision(out, R, r);
+  if (cond === 'intact' && lvl >= 1) provision(out, R, r);
   if (R.hints.length && r() < 0.35) { const [n] = R.hints[Math.floor(r() * R.hints.length)]; out.push({ id: B[n], n: 1, slot: (out.length * 7 + 3) % 27 }); }
   // a looted ruin (story fate 'looted'): the plunderers left little, and that little worn
   const fate = (R.plan || R.pseudo)?.story?.ruin, story0 = (R.plan || R.pseudo)?.story;
   aged(out, story0, r);
-  if (story0?.living) { for (let i = out.length - 1; i >= 0; i--) if (JUNK.has(ITEMS[out[i].id]?.name)) out.splice(i, 1); grand(out, R, r); }   // a lived-in room holds no junk; a great one holds the best
+  if (story0?.living && cond === 'intact') { for (let i = out.length - 1; i >= 0; i--) if (JUNK.has(ITEMS[out[i].id]?.name) && lvl >= 2) out.splice(i, 1); grand(out, R, r); }   // a lived-in room holds no junk; a great one holds the best
   const kept = fate === 'looted' ? out.filter(() => r() < 0.3).map(st => { const d = ITEMS[st.id]; if (d && d.durability) st.dmg = Math.floor(d.durability * (0.6 + r() * 0.35)); return st; }) : out;
-  return (R.rotten || fate === 'looted' ? weather(kept, r) : kept).map(({ src, ...s }) => s);
+  return settle(R.rotten || fate === 'looted' ? weather(kept, r) : kept, cond, r).map(({ src, ...s }) => s);
 }
 // food as people keep it (src/stacking.js food family, content/pile.js 32408-32409): loose food in a kitchen, a market
 // stall or a farm goes into baskets; cellars, stores, granaries and castle stores keep provision crates of baskets

@@ -13,6 +13,7 @@
 //              rare trait, a line of story naming the chest and the place; baskets and crates inside too
 // Deterministic per world seed, position and story; nothing here reads Math.random. Pure (no DOM).
 import { ITEMS, BY_NAME as B } from '../blocks.js';
+import { freshFood } from '../structgen/lootlogic.js';
 import { stampIdentity, identSeed, roll, makerName } from './identity.js';
 import { SERVICES } from '../registry.js';
 
@@ -110,7 +111,8 @@ export function furnishChest(items, c = {}) {
   const origin = originFor({ ...c, fate }), strong = (c.evil || 0) >= 0.35 || (c.holy || 0) >= 0.35;
   const ctx = { place: C.place, site, after, origin, fate, owner, strong };
   // keepsakes: one or two of the owner's own things (never in a full chest)
-  const free = freeSlots(items), keep = C.keep.filter(([n]) => B[n] !== undefined);
+  // nobody's keepsake is fresh food where nobody lives (structgen/lootlogic.js)
+  const free = freeSlots(items), keep = C.keep.filter(([n]) => B[n] !== undefined && (fate === 'living' || c.classic || !freshFood(n)));
   const nk = keep.length ? 1 + (roll(s, 62) < 0.45 ? 1 : 0) : 0;
   for (let k = 0; k < nk && free.length > 2; k++) {
     const [n, lo, hi] = keep[Math.floor(roll(s, 63 + k) * keep.length)], id = B[n];
