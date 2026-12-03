@@ -596,6 +596,11 @@ function plant(stem, flower, kind) {
 // daisy recoloured. Each plant tile has several variants (VARIANT_PLAN, picked per block), each a real silhouette:
 // poppy cup, closed tulip, layered rose, dandelion puff, buttercup, sunflower, tall spike of bells (foxglove / lupine),
 // drooping bluebell bells, cornflower star, daisy, and a clump of tiny blooms. Stems differ in height and lean.
+// species per variant index (variant k of the tile is species k); src/plantmodels.js gives the near 3D flower the same set
+export const FLOWER_KINDS = {
+  red_flower: ['poppy', 'tulip', 'rose', 'spike', 'cluster'], yellow_flower: ['dandelion', 'buttercup', 'sunflower', 'spike', 'cluster'],
+  bluebell: ['bells', 'star', 'spike', 'cluster'], meadow_daisy: ['daisy', 'star', 'cluster', 'buttercup'],
+};
 function flowerP(stemHex, fHex, species) {
   const sp = ramp(stemHex, 4, 0.5, 1.3), fp = ramp(fHex, 5, 0.5, 1.35);
   const DARK = [36, 22, 28, 255], GOLD = [255, 214, 90, 255], BROWN = [92, 56, 30, 255];
@@ -1027,7 +1032,7 @@ Object.assign(painters, {
     px(i, 7, 5, F[0]); px(i, 8, 5, F[1]); px(i, 7, 4, F[1]); px(i, 8, 3, F[2]);           // tongue of flame
   },
   tall_grass: plant(N_PLANT, null, 'grass'),
-  red_flower: flowerP('#3f9a2a', '#e8283a', ['poppy', 'tulip', 'rose', 'spike', 'cluster']), yellow_flower: flowerP('#3f9a2a', '#ffd82a', ['dandelion', 'buttercup', 'sunflower', 'spike', 'cluster']),
+  red_flower: flowerP('#3f9a2a', '#e8283a', FLOWER_KINDS.red_flower), yellow_flower: flowerP('#3f9a2a', '#ffd82a', FLOWER_KINDS.yellow_flower),
   red_mushroom: plant(hex('#3f9a2a'), hex('#e0302e'), 'mushroom'), brown_mushroom: plant(hex('#3f9a2a'), hex('#a8784e'), 'mushroom'),
   reeds: (i, r) => {
     // sugar cane (Leif 2026-11-29 214312: "a lot more detail ... like actual grass at the base"): three jointed stalks
@@ -1582,7 +1587,7 @@ Object.assign(painters, {
     const c = N_PLANT;
     for (const [x0, dx] of [[7, -1], [8, 1], [7, 0]]) { let x = x0; for (let y = 15; y > 3; y--) { px(i, x, y, c[1]); if (y % 2) { px(i, x - 1, y, c[3]); px(i, x + 1, y, c[2]); } if (y % 3 === 0) x += dx; } }
   }),
-  bluebell: flowerP('#3f9a2a', '#4a62f0', ['bells', 'star', 'spike', 'cluster']), meadow_daisy: flowerP('#3f9a2a', '#f4f4f0', ['daisy', 'star', 'cluster', 'daisy']),
+  bluebell: flowerP('#3f9a2a', '#4a62f0', FLOWER_KINDS.bluebell), meadow_daisy: flowerP('#3f9a2a', '#f4f4f0', FLOWER_KINDS.meadow_daisy),
   pond_lily: (i, r) => {
     clear(i); const rp = R('#14501e', '#1e6e26', '#2e8a2a', '#4aa83a', '#78c858');
     for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {

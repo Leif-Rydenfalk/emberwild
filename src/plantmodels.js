@@ -20,9 +20,18 @@
 // the camera moved a block; ~0.1 ms), so the draw is (number of plants) x PARTS x 12 vertices; parts are ranked and the
 // detail ones drop with distance (projected-size LOD), and at modelR the plant layer's crosses take over by the same dither.
 import * as THREE from '../vendor/three.module.js';
-import { BLOCKS } from './blocks.js';
+import { BLOCKS, TEX } from './blocks.js';
 import { TONE_GLSL } from './sky.js';
+import { FLOWER_KINDS, variantsOf } from './textures.js';
 
+// the near flower takes the same species set as its tile's variants (textures.js FLOWER_KINDS): head shape (the shader's hv
+// 0 disc, 1 cup, 2 ball, 3 spike, 4 star; +8 clump) and the colours of that variant tile, picked per cell
+const HEAD = { poppy: 0, tulip: 1, rose: 4, spike: 3, cluster: 8, dandelion: 2, buttercup: 0, sunflower: 0, daisy: 0, star: 4, bells: 1 };
+export function flowerPick(tile, seed) {
+  const kinds = FLOWER_KINDS[TEX.names[tile]]; if (!kinds) return null;
+  const vs = variantsOf(tile), k = (seed >>> 7) % vs.length;
+  return { tile: vs[k], shape: HEAD[kinds[k % kinds.length]] };
+}
 export const PARTS = 24;
 export const FAM = { mushroom: 1, flower: 2, fern: 3, bush: 4, crop: 5, reed: 6, dead: 7, tuft: 8 };
 
@@ -493,9 +502,11 @@ export class PlantModels {
       if (n >= this.cap) { if (this.cap >= 16384) break; const o = [this.a0, this.a1, this.a2]; this.grow(this.cap * 2); this.a0.set(o[0]); this.a1.set(o[1]); this.a2.set(o[2]); }
       const by = (P[q + 6] << 8 | P[q + 7]) - 32768, cnt = P[q + 2] & 15, top = MT[col] || id;
       const fam = this.fam[id]; let v = this.var[id];
-      const tile = BLOCKS[cnt > 1 && fam === FAM.flower ? top : id]?.tiles?.side ?? 0;
-      const pal = this.palette(tile, fam);
+      let tile = BLOCKS[cnt > 1 && fam === FAM.flower ? top : id]?.tiles?.side ?? 0;
       const k = n * 4, seed = ((x * 73856093) ^ (z * 19349663) ^ (by * 83492791)) >>> 0;
+      const sp = fam === FAM.flower ? flowerPick(tile, seed) : null;
+      if (sp) { tile = sp.tile; v = (sp.shape << 1) | (v & 1); }
+      const pal = this.palette(tile, fam);
       this.a0[k] = x; this.a0[k + 1] = by; this.a0[k + 2] = z; this.a0[k + 3] = cnt;
       this.a1[k] = fam; this.a1[k + 1] = v; this.a1[k + 2] = (seed % 8191) / 8191 * 97 + 0.5; this.a1[k + 3] = P[q + 3];
       this.a2[k] = pal[0]; this.a2[k + 1] = pal[1]; this.a2[k + 2] = pal[2]; this.a2[k + 3] = tile;
