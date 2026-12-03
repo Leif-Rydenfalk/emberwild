@@ -1556,7 +1556,7 @@ Object.assign(painters, {
   },
   mossy_stone_bricks: (i, r) => mossy(painters.stone_bricks)(i, r),
   cracked_stone_bricks: (i, r) => { painters.stone_bricks(i, r); crack(i, r, hex('#2a2c36'), PAL.stone[4], 3, 7); },
-  amberwood_log: logSide(ramp('#7a6a5a', 5, 0.8, 1.14)), amberwood_log_top: logTop(hex('#d0803a'), hex('#7a6a5a')),
+  amberwood_log: logSide(ramp('#87552a', 5, 0.8, 1.14)), amberwood_log_top: logTop(hex('#d0803a'), hex('#87552a')),
   amberwood_planks: planks(hex('#c8703a')), amberwood_leaves: leaves(hex('#c09030'), { dots: hex('#ffd060') }),
   duskwood_log: logSide(ramp('#3e2c1e', 5, 0.8, 1.14)), duskwood_log_top: logTop(hex('#5a4028'), hex('#3e2c1e')),
   duskwood_planks: planks(hex('#4e3520')), duskwood_leaves: leaves(null, { ramp: N_LEAF_DARK }),
