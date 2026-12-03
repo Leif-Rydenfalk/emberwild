@@ -1,142 +1,203 @@
-// Far forest: every tree of the far tiles (cells of 8 and 16 blocks, ~770 to ~1540 blocks out) as a small pixel-art
-// voxel tree (main thread; the trees are placed in the LOD worker, src/lod/forestgen.js, by the real flora decisions).
-// The Chlorophyll way (Toni Macaroni's renderer; Leif 2026-12-03 "millions and millions of trees", "every tree too ...
-// but this time the lod is pixelart", "voxelizing them properly"): no per-tree objects, a tile's trees are one flat
-// array, and all far trees are ONE instanced draw of one 15-quad voxel tree (a 1-block trunk, a wide lower crown tier
-// and a narrower top tier, sized from the tree's real model height and reach; conifers taper higher). Each box draws
-// only the 3 faces that face the camera (top or bottom, the x side, the z side), so a tree is 18 triangles, opaque,
-// no discard and no texture (cheap on a tile-based GPU: early depth stays on). Flat face shades like the chunk's
-// blocks, lit like the LOD terrain, fogged with the LOD fog (COMMON finish), drawn in the half-resolution far pass.
-// Nearer tiles (cells
-// of 2-4) show the real models as sprites (lod/fartrees.js), and these voxel trees until their sprites arrive; coarser
-// tiles keep the canopy layer (lodworker.js). A forest tile keeps its canopy layer too until its trees arrive.
+// Far forest (main thread): every tree of the far tiles as an instance of its REAL voxel model (Leif 2026-12-03,
+// docs/FOREST-DIRECTION.md: "it should be the 1:1 real tree ... rendered as the real voxels"; "since we are making a
+// voxel game why not take this all the way"). The LOD worker places the trees by the chunk's own flora decisions and
+// names each tree's pooled model (lod/forestgen.js, flora/place.js treesFar); the models are a library (lod/treelib.js):
+// the chunk's trunk + crown voxels, meshed once by the chunk mesher at 2 or 4 blocks per voxel. Here the library lives
+// in one integer texture (array layers of 512 x 512 texels, one 16-byte texel a vertex) and every far tree is a few numbers
+// (x, y, z, turn + mirror, model's first vertex, quads): vertex pulling, so ALL far trees are one instanced draw per
+// size bucket (models grouped by quad count, ~8 draws), no per-tree objects, no per-tree geometry.
+// Drawn with the chunk material itself (lod/farvert.js patch, as the far structures and the surface ring: the real
+// atlas tiles, face shading, the LOD projection and fog), crowns solid (the opaque material: no discard, so a tile GPU
+// keeps early depth; leaf texture holes take the dark inner-leaf tone the far pass uses elsewhere). Per instance the
+// vertex shader drops trees outside the view (one clip test before any fetch) and trees whose chunk is shown (the LOD
+// chunk mask: the real tree is there). Hidden where the real-block surface ring shows the same ground.
+// Tiles with cells of 8 blocks draw the 2-block voxel model, cells of 16 the 4-block one (a voxel ~1-2 far pixels).
 import * as THREE from '../../vendor/three.module.js';
-import { COMMON_GLSL } from './shaders.js';
-import { TONE_GLSL } from '../sky.js';
+import { farVertex } from './farvert.js';
 import { FOREST_STRIDE } from './forestgen.js';
+import { VSTRIDE } from './treelib.js';
 
-const MAX = 200000;   // instances (36 B each: 7.2 MB)
-export const FOREST_VERT = `
-attribute vec4 fa;                          // x, base y, z, height (blocks)
-attribute vec4 fb;                          // reach (negative: conifer), leaves rgb, log rgb (packed 8:8:8), spare
-attribute vec4 vp;                          // the base tree: face (0 top / bottom, 1 x side, 2 z side), u, v, box (0 trunk, 1 lower crown, 2 top)
-varying vec3 vAlb; varying vec3 vN;
-${COMMON_GLSL}
-vec3 unpackRGB(float p) { float r = floor(p / 65536.0), g = floor((p - r * 65536.0) / 256.0); return vec3(r, g, p - r * 65536.0 - g * 256.0) / 255.0; }
-float h1(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
-void main() {
-  vec3 b = fa.xyz; float H = max(fa.w, 3.0), R = max(abs(fb.x), 1.0); bool con = fb.x < 0.0;
-  int face = int(vp.x + 0.5), box = int(vp.w + 0.5);
-  float y0, y1, hw;
-  if (box == 0) { y0 = -2.0; y1 = H * (con ? 0.25 : 0.45); hw = max(0.5, R * 0.09); }
-  else if (box == 1) { y0 = H * (con ? 0.18 : 0.38); y1 = H * (con ? 0.62 : 0.84); hw = R * (con ? 0.85 : 0.88); }
-  else { y0 = H * (con ? 0.6 : 0.8); y1 = H; hw = R * (con ? 0.42 : 0.58); }
-  hw = max(hw, 0.5);
-  vec2 s = sign(cameraPosition.xz - b.xz + vec2(1e-3));
-  bool above = cameraPosition.y > b.y + y1;
-  vec3 p; float u = vp.y * 2.0 - 1.0, v = vp.z;
-  if (face == 0) { p = vec3(b.x + u * hw, b.y + (above ? y1 : y0), b.z + (v * 2.0 - 1.0) * hw); vN = vec3(0.0, above ? 1.0 : -1.0, 0.0); }
-  else if (face == 1) { p = vec3(b.x + s.x * hw, b.y + mix(y0, y1, v), b.z + u * hw); vN = vec3(s.x, 0.0, 0.0); }
-  else { p = vec3(b.x + u * hw, b.y + mix(y0, y1, v), b.z + s.y * hw); vN = vec3(0.0, 0.0, s.y); }
-  float tone = 0.88 + 0.24 * h1(b.xz);                                // tree-to-tree tone, like the leaves' per-tree tint
-  vec3 c = box == 0 ? unpackRGB(fb.z) : unpackRGB(fb.y) * tone * (box == 1 ? 0.86 : 1.0);   // the lower crown in its own shade
-  vAlb = pow(c, vec3(2.2)) * 0.75;
-  bool hide = maskAt(b.xz) > 0.999 || surfAt(b.xz) > 0.999;
-  finish(p, hide, 0.0);
-  vEmi = 0.0;
-}`;
-export const FOREST_FRAG = `
-uniform float daylight, vibrance;
-uniform vec3 skyLight, ambient, keyDir, keyRad;
-varying vec3 vWorld; varying float vFog; varying vec3 vSky;
-varying vec3 vAlb; varying vec3 vN;
-${TONE_GLSL}
-void main() {
-  vec3 n = normalize(vN);
-  float shade = n.y > 0.5 ? 1.0 : n.y < -0.5 ? 0.5 : abs(n.x) > 0.5 ? 0.8 : 0.66;   // the chunk's face shades
-  float nightK = clamp(1.0 - daylight * 1.6, 0.0, 1.0);
-  vec3 c = vAlb * shade * ((skyLight + ambient) * 0.9 + keyRad * max(dot(n, keyDir), 0.0) * 0.9 + vec3(0.035, 0.04, 0.09) * 0.8 * nightK);
-  float l = dot(c, vec3(0.299, 0.587, 0.114));
-  c = mix(vec3(l), c, vibrance);
-  c = mix(c, vSky, vFog);
-  gl_FragColor = vec4(ewOut(c), 1.0);
-}`;
+const TW = 512, VPL = TW * TW, L0 = 2, LMAX = 8;   // library texture: layers of 262144 vertices (4 MB), 2 at first, doubled when full, up to 8
+const B0 = 3, B1 = 12;                           // size buckets: models of up to 2^b quads, b = 3 .. 12
+const MAXI = 400000;                             // instances over all buckets
 
-// the base tree: 3 boxes x 3 faces x 1 quad (face, u, v, box)
-function baseTree() {
-  const vp = [], idx = [];
-  for (let box = 0; box < 3; box++) for (let face = 0; face < 3; face++) {
-    const o = vp.length / 4;
-    for (const [u, v] of [[0, 0], [1, 0], [1, 1], [0, 1]]) vp.push(face, u, v, box);
-    idx.push(o, o + 1, o + 2, o, o + 2, o + 3);
-  }
-  return { vp: new Float32Array(vp), idx };
+export const TREE_DECL = `
+uniform highp usampler2DArray treeVox;
+attribute vec4 ti;   // instance: x, y (base), z (the anchor column's centre), turn + 4 * mirror
+attribute vec2 tm;   // instance: the model mesh's first vertex in treeVox, its quads
+bool tDead;
+`;
+export const TREE_PULL = `
+  int tq = gl_VertexID / 6, tc = gl_VertexID - tq * 6;
+  bool tMir = ti.w > 3.5; int tRot = int(ti.w - (tMir ? 4.0 : 0.0) + 0.5);
+  int tk = tMir ? (tc == 1 ? 2 : tc == 2 ? 1 : tc == 4 ? 3 : tc == 5 ? 2 : 0) : (tc == 3 ? 0 : tc == 4 ? 2 : tc == 5 ? 3 : tc);   // mirrored: reversed winding
+  vec4 tcp = lodProj * (viewMatrix * vec4(ti.xyz + vec3(0.0, 8.0, 0.0), 1.0));
+  float tmg = 22.0 * max(abs(lodProj[0][0]), abs(lodProj[1][1]));
+  tDead = float(tq) >= tm.y || tcp.w < -22.0 || abs(tcp.x) > tcp.w + tmg || abs(tcp.y) > tcp.w + tmg;
+  uvec4 td = uvec4(512u << 22 | 1024u << 10 | 512u, 0u, 0u, 0u);
+  if (!tDead) { int tv = int(tm.x + 0.5) + tq * 4 + tk; td = texelFetch(treeVox, ivec3(tv & 511, (tv >> 9) & 511, tv >> 18), 0); }
+  vec3 tp = vec3(float(td.r & 1023u) - 512.0, float((td.r >> 10) & 4095u) - 1024.0, float(td.r >> 22) - 512.0) * 0.5 - vec3(0.5, 0.0, 0.5);
+  if (tMir) tp.z = -tp.z;
+  vec2 tr = tRot == 0 ? tp.xz : tRot == 1 ? vec2(-tp.z, tp.x) : tRot == 2 ? -tp.xz : vec2(tp.z, -tp.x);
+  vec3 position = vec3(ti.x + tr.x, ti.y + tp.y, ti.z + tr.y);
+  vec2 uv = unpackHalf2x16(td.g);
+  vec4 lt = vec4(float(td.b & 255u), float((td.b >> 8) & 255u), float((td.b >> 16) & 255u), float(td.b >> 24)) / 255.0;
+  vec2 fx = vec2(float(td.a & 255u), float((td.a >> 8) & 255u));
+  float tile = float(td.a >> 16);
+  fc = floor(ti.xz / 16.0);
+`;
+const GP = 'gl_Position = farHidden() ? vec4(2.0, 2.0, 2.0, 1.0) : lodProj * mv;';
+const HOLE = '#ifndef EW_SOLID\n  // The opaque material';
+// the chunk vertex shader as the far tree shader -> source or null (the chunk shader lost a line this relies on)
+export function treeVertex(vs) {
+  const v = farVertex(vs);
+  if (!v || !v.includes('attribute vec2 fc;') || !v.includes(GP) || !v.includes('vec3 p = position;')) return null;
+  return v.replace('attribute vec2 fc;', 'vec2 fc;').replace('void main() {', TREE_DECL + 'void main() {' + TREE_PULL)
+    .replace(GP, 'gl_Position = (tDead || farHidden()) ? vec4(2.0, 2.0, 2.0, 1.0) : lodProj * mv;');
+}
+// the opaque chunk fragment shader with leaf holes filled (a solid crown, no discard)
+export function treeFragment(fs) {
+  if (!fs.includes(HOLE)) return null;
+  return fs.replace(HOLE, '  if (t.a < 0.5) t = vec4(0.16, 0.2, 0.1, 1.0);   // far trees: a leaf hole takes the dark inner-leaf tone (no discard)\n' + HOLE);
 }
 
 export class FarForest {
   constructor(lod) {
     this.lod = lod;
     this.on = !lod.game.mobile && !/[?&](fartrees|forest)=0(&|$)/.test(globalThis.location?.search || '');
-    this.dirty = false; this.stats = { trees: 0, tiles: 0, borrowed: 0, tris: 0 };
+    this.dirty = false; this.stats = { trees: 0, tiles: 0, borrowed: 0, tris: 0, models: 0, libQuads: 0, draws: 0, full: 0, err: null };
+    this.slots = new Map(); this.slotList = []; this.libV = 0; this.mat = undefined; this.meshes = [];
     if (!this.on) return;
-    const g = new THREE.InstancedBufferGeometry(), bt = baseTree();
-    g.setAttribute('vp', new THREE.BufferAttribute(bt.vp, 4));
-    g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(bt.vp.length / 4 * 3), 3));   // three wants a position attribute (unused)
-    g.setIndex(bt.idx);
-    g.setAttribute('fa', new THREE.InstancedBufferAttribute(new Float32Array(MAX * 4), 4).setUsage(THREE.DynamicDrawUsage));
-    g.setAttribute('fb', new THREE.InstancedBufferAttribute(new Float32Array(MAX * 4), 4).setUsage(THREE.DynamicDrawUsage));
-    g.instanceCount = 0;
-    lod.bindDeclared?.(FOREST_VERT); lod.bindDeclared?.(FOREST_FRAG);
-    const mat = new THREE.ShaderMaterial({ uniforms: lod.uniforms, vertexShader: FOREST_VERT, fragmentShader: FOREST_FRAG, side: THREE.DoubleSide });
-    this.mesh = new THREE.Mesh(g, mat); this.mesh.frustumCulled = false; this.mesh.renderOrder = -8; this.mesh.visible = false; this.mesh.name = 'farforest';
-    lod.group.add(this.mesh);
+    this.tex = this.makeTex(L0);
   }
-  reset() { if (this.mesh) { this.mesh.geometry.instanceCount = 0; this.mesh.visible = false; } this.stats.trees = 0; }
-  // a far tile's trees arrived (lodworker.js runForest): kept on the tile record, drawn from the next fill
+  makeTex(layers, old) {
+    const d = new Uint32Array(TW * TW * 4 * layers); if (old) d.set(old.image.data);
+    const t = new THREE.DataArrayTexture(d, TW, TW, layers);
+    t.format = THREE.RGBAIntegerFormat; t.type = THREE.UnsignedIntType; t.internalFormat = 'RGBA32UI';
+    t.minFilter = t.magFilter = THREE.NearestFilter; t.generateMipmaps = false; t.needsUpdate = true;
+    if (old) { old.dispose(); if (this.mat) this.mat.uniforms.treeVox.value = t; }
+    this.layers = layers;
+    return t;
+  }
+  material() {
+    if (this.mat !== undefined) return this.mat;
+    const W = this.lod.game.world, L = this.lod.uniforms;
+    try {
+      const src = W.mats.opaque, vs = treeVertex(src.vertexShader), fs = treeFragment(src.fragmentShader);
+      if (!vs || !fs) throw new Error('chunk shader changed');
+      const defines = Object.assign({}, src.defines); if (!this.lod.farTiles) delete defines.LV; delete defines.DEPTHONLY; delete defines.FADE;
+      defines.FAR_UNDER_SURF = '';
+      this.mat = new THREE.ShaderMaterial({ uniforms: Object.assign({}, src.uniforms, { lodProj: L.lodProj, farMask: L.mask, farMaskInfo: L.maskInfo, farFade: { value: 0 }, pxNear: { value: 1e9 }, treeVox: { value: this.tex } }),
+        vertexShader: vs, fragmentShader: fs, defines, side: src.side });
+    } catch (e) { this.mat = null; this.stats.err = String(e.message || e); }
+    return this.mat;
+  }
+  reset() {
+    for (const m of this.meshes) if (m) { m.geometry.instanceCount = 0; m.visible = false; }
+    this.slots.clear(); this.slotList = []; this.libV = 0; this.stats.trees = 0; this.stats.models = 0; this.stats.libQuads = 0; this.stats.full = 0;
+  }
+  // a library mesh (worker: lod/treelib.js packMesh) into the texture -> { off (first vertex), quads } or null when full
+  upload(m) {
+    const nv = m.quads * 4;
+    if (this.libV + nv > VPL * this.layers) {
+      if (this.layers >= LMAX) { this.stats.full++; return null; }
+      this.tex = this.makeTex(Math.min(LMAX, this.layers * 2), this.tex);   // grown: one full upload
+    }
+    const off = this.libV;
+    this.tex.image.data.set(m.v.subarray(0, nv * VSTRIDE), off * 4);
+    for (let l = Math.floor(off / VPL); l <= Math.floor((off + nv - 1) / VPL); l++) this.tex.addLayerUpdate(l);
+    this.tex.needsUpdate = true;
+    this.libV += nv; this.stats.libQuads += m.quads;
+    return { off, quads: m.quads };
+  }
+  // a far tile's trees arrived (lodworker.js runForest): the new library meshes go to the texture, the tile keeps its
+  // trees as (slot, orientation) records; drawn from the next fill
   receive(m, t) {
-    if (!this.on || !t) return;
-    t.forest = m.inst; t.forestT = -1e6; this.dirty = true;   // the trees replace the canopy layer in the same frame (no gap, no regrow)
-    // take the canopy layer off the tile's heights (the worker baked it in so the forest never went missing before now)
+    if (!this.on) return;
+    this.stats.msgs = (this.stats.msgs || 0) + 1; this.stats.got = (this.stats.got || 0) + (m.inst?.length || 0) / FOREST_STRIDE;
+    const slotOf = (key) => { let s = this.slots.get(key); if (!s) { s = { i: this.slotList.length, key, f: {} }; this.slots.set(key, s); this.slotList.push(s); this.stats.models = this.slotList.length; } return s; };
+    for (const me of m.meshes || []) { const s = slotOf(m.keys[me.id]); if (!s.f[me.f]) { const r = this.upload(me); if (r) s.f[me.f] = r; } }
+    if (!t) return;
+    const inst = m.inst, map = {};
+    for (const id in m.keys) map[id] = slotOf(m.keys[id]).i;
+    for (let i = 3; i < inst.length; i += FOREST_STRIDE) inst[i] = map[inst[i]] ?? -1;
+    t.forest = inst; t.forestF = m.f; this.dirty = true;
+    // take the canopy layer off the tile's heights (the worker baked it in so the forest never went missing before
+    // now), once per uploaded layer: a duplicate message never sinks the ground
     const L = m.lift, lod = this.lod;
-    if (L && t.ready && !t.preview && t.layer >= 0 && t.layer !== lod.PH) {
+    if (L && t.ready && !t.preview && t.layer >= 0 && t.layer !== lod.PH && t.liftLayer !== t.layer) {
       const D = lod.hmap.image.data, o = t.layer * L.length * 4;
       for (let k = 0; k < L.length; k++) if (L[k] > 0) D[o + k * 4] -= L[k];
       lod.hmap.addLayerUpdate(t.layer); lod.hmap.needsUpdate = true;
+      t.liftLayer = t.layer;
     }
   }
-  // the instance buffer from the shown tiles (lod.js update, when the picked set changes or trees arrive). A shown
+  bucketMesh(b) {
+    let me = this.meshes[b];
+    if (me) return me;
+    const mat = this.material(); if (!mat) return null;
+    const q = 1 << b, g = new THREE.InstancedBufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(q * 6 * 3), 3));   // count only (vertex pulling)
+    g.setAttribute('ti', new THREE.InstancedBufferAttribute(new Float32Array(1024 * 4), 4).setUsage(THREE.DynamicDrawUsage));
+    g.setAttribute('tm', new THREE.InstancedBufferAttribute(new Float32Array(1024 * 2), 2).setUsage(THREE.DynamicDrawUsage));
+    g.instanceCount = 0;
+    me = this.meshes[b] = new THREE.Mesh(g, mat);
+    me.frustumCulled = false; me.renderOrder = -8; me.visible = false; me.name = 'farforest' + b; me.matrixAutoUpdate = false;
+    this.lod.group.add(me);
+    return me;
+  }
+  // the instance buffers from the shown tiles (lod.js update, when the picked set changes or trees arrive). A shown far
   // tile whose trees are not in yet borrows the trees inside it from a coarser or finer tile that has them (the same
-  // trees: placement does not depend on the tile), so a level switch never takes the forest away
+  // trees: placement does not depend on the tile), so a level switch never takes the forest away. Near tiles (cells of
+  // 2-4: their sprite trees, lod/fartrees.js) never borrow: a far tile's trees stand on its coarse ground.
   fill(picked) {
     if (!this.on || !this.dirty) return;
+    if (!this.material()) { this.dirty = false; return; }
     this.dirty = false;
-    const g = this.mesh.geometry, A = g.attributes.fa.array, Bf = g.attributes.fb.array, tiles = this.lod.tiles, key = (x, z, s) => s + ':' + x + ':' + z;
-    let n = 0, nt = 0, borrowed = 0;
-    const put = (L, T0, x0, z0, x1, z1) => {
-      for (let i = 0; i < L.length && n < MAX; i += FOREST_STRIDE) {
-        const x = L[i], z = L[i + 2];
-        if (x < x0 || x >= x1 || z < z0 || z >= z1) continue;
-        const o = n * 4;
-        A[o] = x; A[o + 1] = L[i + 1]; A[o + 2] = z; A[o + 3] = L[i + 3];
-        Bf[o] = L[i + 4]; Bf[o + 1] = L[i + 5]; Bf[o + 2] = L[i + 6]; Bf[o + 3] = T0;
-        n++;
+    const tiles = this.lod.tiles, key = (x, z, s) => s + ':' + x + ':' + z, SL = this.slotList;
+    const n = new Int32Array(B1 + 1), TI = this._ti || (this._ti = []), TM = this._tm || (this._tm = []);
+    let total = 0, nt = 0, borrowed = 0, quads = 0;
+    const put = (L, f, x0, z0, x1, z1) => {
+      for (let i = 0; i < L.length && total < MAXI; i += FOREST_STRIDE) {
+        const x = L[i], z = L[i + 2]; if (x < x0 || x >= x1 || z < z0 || z >= z1) continue;
+        const s = SL[L[i + 3]]; if (!s) continue;
+        const r = s.f[f] || s.f[f === 2 ? 4 : 2]; if (!r) continue;
+        let b = B0; while ((1 << b) < r.quads && b < B1) b++;
+        if (r.quads > 1 << B1) continue;
+        let A = TI[b], M = TM[b], k = n[b];
+        if (!A || A.length < (k + 1) * 4) { const a2 = new Float32Array(Math.max(1024, (k + 1) * 2) * 4), m2 = new Float32Array(a2.length / 2); if (A) { a2.set(A); m2.set(M); } TI[b] = A = a2; TM[b] = M = m2; }
+        A[k * 4] = x; A[k * 4 + 1] = L[i + 1]; A[k * 4 + 2] = z; A[k * 4 + 3] = L[i + 4];
+        M[k * 2] = r.off; M[k * 2 + 1] = r.quads;
+        n[b] = k + 1; total++; quads += r.quads;
       }
     };
     for (const t of picked) {
       if (!t.ready || t.ph) continue;
-      const S = t.size, x1 = t.x + S, z1 = t.z + S;
-      if (t.forest) { put(t.forest, t.forestT, t.x, t.z, x1, z1); nt++; continue; }
-      const cell = S / 64; if (cell > 16 || (cell <= 4 && t.trees)) continue;   // cells of 2-4 with their sprite trees in: those draw them
-      // a coarser tile that has them (zooming in; also near tiles until their sprite trees arrive), else the 4 finer ones (zooming out)
+      const S = t.size, x1 = t.x + S, z1 = t.z + S, cell = S / 64, f = cell >= 16 ? 4 : 2;
+      if (t.forest) { put(t.forest, t.forestF || f, t.x, t.z, x1, z1); nt++; continue; }
+      if (cell > 16 || cell <= 4) continue;
       let done = false;
       for (let P = S * 2; P <= S * 8 && !done; P *= 2) {
         const p = tiles.get(key(Math.floor(t.x / P) * P, Math.floor(t.z / P) * P, P));
-        if (p?.forest) { put(p.forest, -1e6, t.x, t.z, x1, z1); done = true; borrowed++; t.borrowed = true; }
+        if (p?.forest) { put(p.forest, f, t.x, t.z, x1, z1); done = true; borrowed++; }
       }
-      if (!done && cell > 4) { const h = S / 2; for (const [a, b] of [[0, 0], [h, 0], [0, h], [h, h]]) { const c = tiles.get(key(t.x + a, t.z + b, h)); if (c?.forest) { put(c.forest, -1e6, c.x, c.z, c.x + h, c.z + h); borrowed++; t.borrowed = true; } } }
+      if (!done) { const h = S / 2; for (const [a, b] of [[0, 0], [h, 0], [0, h], [h, h]]) { const c = tiles.get(key(t.x + a, t.z + b, h)); if (c?.forest) { put(c.forest, f, c.x, c.z, c.x + h, c.z + h); borrowed++; } } }
     }
-    g.instanceCount = n; this.mesh.visible = n > 0;
-    for (const k of ['fa', 'fb']) { const at = g.attributes[k]; at.clearUpdateRanges(); at.addUpdateRange(0, n * 4); at.needsUpdate = true; }
-    this.stats.trees = n; this.stats.tiles = nt; this.stats.borrowed = borrowed; this.stats.tris = n * 18;
+    let draws = 0;
+    for (let b = B0; b <= B1; b++) {
+      const k = n[b], me = k ? this.bucketMesh(b) : this.meshes[b];
+      if (!me) continue;
+      const g = me.geometry;
+      if (k) {
+        for (const [nm, src, w] of [['ti', TI[b], 4], ['tm', TM[b], 2]]) {
+          let at = g.attributes[nm];
+          if (at.array.length < k * w) { at = new THREE.InstancedBufferAttribute(new Float32Array(Math.ceil(k * 1.5) * w), w).setUsage(THREE.DynamicDrawUsage); g.setAttribute(nm, at); }
+          at.array.set(src.subarray(0, k * w)); at.clearUpdateRanges(); at.addUpdateRange(0, k * w); at.needsUpdate = true;
+        }
+        draws++;
+      }
+      g.instanceCount = k; me.visible = k > 0;
+    }
+    Object.assign(this.stats, { trees: total, tiles: nt, borrowed, tris: quads * 2, draws });
   }
 }

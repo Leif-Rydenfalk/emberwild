@@ -157,7 +157,7 @@ function poolGet(S, age, v, wk, sb, EXT, giant, wet = 0) {
   const r0 = mulberry(seedFromString(pk)), inst = instance(S, r0, age);
   if (S.orchard) inst.blossom = v === 0;   // one in four wild fruit trees is in flower
   const model = buildModel(inst, r0, { wind: wk ? { x: 1, z: 0, k: wk } : null, lean: sb ? { x: 1, z: 0, k: 0.6 } : null, roots: false, ext: EXT, wet });
-  base = { inst, cols: compileModel(model), roots: null, reach: 1, n: model.m.size };
+  base = { inst, cols: compileModel(model), roots: null, reach: 1, n: model.m.size, pk };   // pk: the library key (lod/treelib.js)
   { const K0 = model.m.k, V0 = model.m.v; let r2 = 1, top = 1; for (let i = 0; i < K0.length; i++) { const kk = K0[i], y = (kk >> 12) - 32; if (y > top) top = y; if ((V0[i] & 7) === 2 && y >= 2) { const dx = ((kk >> 6) & 63) - 32, dz = (kk & 63) - 32, q = dx * dx + dz * dz; if (q > r2) r2 = q; } } base.reach = Math.sqrt(r2); base.top = top + 1; }   // top: crown height above the base (LOD treesIn)
   if (!wet && inst.shape !== 'mushroom' && inst.shape !== 'shrub' && (inst.age ?? 1) >= 0.5) { base.roots = compileModel(buildRoots(Object.assign({ giant }, inst), r0, { ground: () => 0, ext: EXT })); base.n += colsSize(base.roots); }
   poolPut(pk, base);
@@ -317,7 +317,10 @@ export function treesIn(gen, x0, z0, x1, z1, models = false) {
 // opt.ground(x, z) -> the base y the far terrain draws there, or NaN for no tree (water, rock, road): then the column
 // is not computed at all; biome, climate, roads and settlements come from a lattice of opt.lat blocks (nearest point),
 // opt.view(x, z) -> a flora view ({ biome, climate, noTrees }) there (default: the column's full flora view).
-// -> Float32Array [x, y (base), z, top (crown top above the base), reach, leaves, log, conifer]*
+// opt.lib(key, cols) -> the tree library's id of a pooled model (lod/treelib.js; key: the pool key, cols: its roots and
+// trunk + crown as the chunk stamps them); without it the model field is -1.
+// -> Float32Array [x, y (base), z, top (crown top above the base), reach, leaves, log, conifer, model, rot + 4 * mirror]*
+export const FAR_STRIDE = 10;
 const FAR_LOOK = new Map();
 export function treesFar(gen, x0, z0, x1, z1, opt = {}) {
   if (!gen?._floraView || !gen.col) return new Float32Array(0);
@@ -362,17 +365,24 @@ export function treesFar(gen, x0, z0, x1, z1, opt = {}) {
     let k = kind === 'beach' ? 0.85 : kind === 'peaks' ? 0.7 : kind === 'tundra' ? 0.35 : 0;
     if (smp.surfaceY <= sea + 3 && kind !== 'swamp' && kind !== 'rainforest') k = Math.max(k, 0.45);
     if (smp.surfaceY > 200) k = Math.max(k, Math.min(1, (smp.surfaceY - 200) / 80));
-    // size and look of the first shape variant (the 4 variants differ by about a block at this range: a quarter of the
-    // model builds), remembered past pool eviction
-    const wk = Math.round(k * 2) / 2, fk = `${S.key}|${age}|${wk}|${EXT}|${giant ? 1 : 0}|${depth}`;
+    // the chunk's own pooled model (treeAnchor): shape variant, wind, slope lean (from the far ground's slope when there
+    // is one), and its orientation (downwind / downhill, else a hashed turn) and mirror
+    const wk = Math.round(k * 2) / 2, v = Math.floor(hash3(x, 18, z, s) * 4);
+    const g0 = smp.surfaceY + 1, gp = ground ? (dx, dz) => { const y = ground(x + dx + 0.5, z + dz + 0.5); return y === y ? y : g0; } : (dx, dz) => view(x + dx, z + dz).surfaceY + 1;
+    const gx = gp(2, 0) - gp(-2, 0), gz = gp(0, 2) - gp(0, -2);
+    const sb = Math.min(1, Math.hypot(gx, gz) / 4) > 0.25 && S.shape !== 'mushroom' ? 1 : 0;
+    const want = wk ? vnoise(x / 400, z / 400, s + 77) * 6.283 : sb ? Math.atan2(-gz, -gx) : null;
+    const rot = want === null ? Math.floor(hash3(x, 19, z, s) * 4) : ((Math.round(want / 1.5708) % 4) + 4) % 4;
+    const mir = hash3(x, 20, z, s) < 0.5 ? 1 : 0;
+    const fk = `${S.key}|${age}|${v}|${wk}|${sb}|${EXT}|${depth}`;
     let L = FAR_LOOK.get(fk);
     if (!L) {
-      const base = poolGet(S, age, 0, wk, 0, EXT, giant, depth), inst = base.inst, fam = inst.family || '';
-      L = [base.top ?? 8, base.reach + 0.5, inst.leaves[0] | 0, inst.log | 0, inst.shape === 'conical' || /fir|pine|larch|juniper/.test(fam) ? 1 : 0];
-      if (FAR_LOOK.size > 4000) FAR_LOOK.clear();
+      const base = poolGet(S, age, v, wk, sb, EXT, giant, depth), inst = base.inst, fam = inst.family || '';
+      L = [base.top ?? 8, base.reach + 0.5, inst.leaves[0] | 0, inst.log | 0, inst.shape === 'conical' || /fir|pine|larch|juniper/.test(fam) ? 1 : 0, base.pk || fk, base.roots ? [base.roots, base.cols] : [base.cols]];
+      if (FAR_LOOK.size > 1500) FAR_LOOK.clear();   // (keeps the models' voxels past pool eviction: bounded)
       FAR_LOOK.set(fk, L);
     }
-    return [x + 0.5, smp.surfaceY + 1, z + 0.5, L[0], L[1], L[2], L[3], L[4]];
+    return [x + 0.5, smp.surfaceY + 1, z + 0.5, L[0], L[1], L[2], L[3], L[4], opt.lib ? opt.lib(L[5], L[6]) : -1, rot + mir * 4];
   };
   const giants = [];
   for (let z = z0 - 4; z < z1 + 4; z++) for (let x = x0 - 4; x < x1 + 4; x++) {

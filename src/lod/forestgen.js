@@ -1,21 +1,13 @@
-// Far forest, worker side (runs in the LOD worker; the drawing is src/lod/farforest.js). The Chlorophyll idea (Toni
-// Macaroni's renderer, Leif 2026-12-03: "implement our lod system like they do ... millions and millions of trees";
-// "every tree too. all objects in the world as lod. but this time the lod is pixelart") on our WebGL2 far pass: every
-// tree of a far tile (cells of 8 and 16 blocks, ~770 to ~1540 blocks out) is placed by the real flora decisions
-// (flora/place.js treesFar: the same candidate hash, Poisson disc, density, cover, species, age and pooled model size
-// as the chunk's own tree), so a far tree stands where its voxel tree will and has its height and reach. No per-tree
-// objects: a tile's trees are one flat Float32Array, drawn as instances of one small voxel tree.
+// Far forest, worker side (runs in the LOD worker; the drawing is src/lod/farforest.js). Leif 2026-12-03
+// (docs/FOREST-DIRECTION.md): a far tree is the real tree, as its real voxels. Every tree of a far tile (cells of 8 and
+// 16 blocks) is placed by the chunk's own flora decisions (flora/place.js treesFar: the candidate hash, Poisson disc,
+// density, cover, species, age, shape variant, wind, slope lean, turn and mirror) and names its pooled model: the same
+// trunk + crown voxels the chunk stamps there. The models are a library (lod/treelib.js), meshed once by the chunk
+// mesher; a tile's trees are one flat Float32Array of (position, model, orientation), never per-tree geometry.
 // The base stands on the ground the far terrain draws (the tile's own heights, bilinear), never on water or a cliff.
-// -> Float32Array [x, y (base), z, top (height), reach (negative: conifer), leaves rgb (packed 8:8:8), log rgb]*
 import { BIOMES } from '../worldgen.js';
-export const FOREST_STRIDE = 7;
-let COL = null;
-export function setForestColours(c) { COL = c; }
-const pack = (id, o) => {
-  if (!COL || COL[id * 6 + o] === undefined) return 0x3a6a2a;
-  const c = (v) => Math.max(0, Math.min(255, Math.round(v * 255)));
-  return c(COL[id * 6 + o]) * 65536 + c(COL[id * 6 + o + 1]) * 256 + c(COL[id * 6 + o + 2]);
-};
+export const FOREST_STRIDE = 5;
+export function setForestColours() { /* kept for the worker's init call: the library meshes carry the real atlas tiles */ }
 
 // the ground of a tile's texel grid d (T x T texels x 4: height, water, colour, flags; texel ti is cell ti - 1), cell
 // size s, box: cell centres (stepped tiles) else corners: bilinear over the dry texels round (x, z); NaN where the
@@ -42,18 +34,21 @@ const liteView = (gen) => (x, z) => {
   const magic = bd.magic ? Math.max(0.9, c.magic || 0) : Math.min(c.magic || 0, 0.5);
   return { biome: bd.magic ? 'magical_forest' : bd.name, climate: { temp: c.T, humid: c.Hm, magic, sub: c.sub, blight: c.blight || 0, war: c.war }, noTrees: !!(c.road || c.settle > 0.05 || c.imp > 0.25), surfaceY: c.h };
 };
-// the trees of [x0, x0 + B) x [z0, z0 + B) on a tile's ground
-export function forestBlock(gen, x0, z0, B, ground, lat) {
+// the trees of [x0, x0 + B) x [z0, z0 + B) on a tile's ground, each as (library model, orientation): lib is the worker's
+// tree library (lod/treelib.js TreeLib); its model ids are local to the worker (the message carries their keys)
+// -> Float32Array [x, y (base), z (the anchor column's centre), model, rot + 4 * mirror]* or null
+export function forestBlock(gen, x0, z0, B, ground, lat, lib) {
   const f = gen?.flora?.treesFar;
   if (typeof f !== 'function') return null;
-  const t = f(gen, x0, z0, x0 + B, z0 + B, { ground, lat, view: typeof gen._compute === 'function' ? liteView(gen) : null });
-  const n = t.length / 8; if (!n) return null;
+  const S = 10;   // place.js FAR_STRIDE
+  const t = f(gen, x0, z0, x0 + B, z0 + B, { ground, lat, view: typeof gen._compute === 'function' ? liteView(gen) : null, lib: lib ? (k, cols) => lib.id(k, cols) : null });
+  const n = t.length / S; if (!n) return null;
   const out = new Float32Array(n * FOREST_STRIDE);
+  let m = 0;
   for (let i = 0; i < n; i++) {
-    const a = i * 8, o = i * FOREST_STRIDE;
-    out[o] = t[a]; out[o + 1] = t[a + 1]; out[o + 2] = t[a + 2]; out[o + 3] = t[a + 3];
-    out[o + 4] = t[a + 7] ? -t[a + 4] : t[a + 4];
-    out[o + 5] = pack(t[a + 5] | 0, 0); out[o + 6] = pack(t[a + 6] | 0, 3);
+    const a = i * S; if (t[a + 8] < 0) continue;
+    const o = m++ * FOREST_STRIDE;
+    out[o] = t[a]; out[o + 1] = t[a + 1]; out[o + 2] = t[a + 2]; out[o + 3] = t[a + 8]; out[o + 4] = t[a + 9];
   }
-  return out;
+  return m ? out.subarray(0, m * FOREST_STRIDE) : null;
 }

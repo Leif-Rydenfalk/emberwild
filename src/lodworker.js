@@ -12,7 +12,8 @@ import { importSource } from './mcimport/blend.js';
 import { structureSteps, roadMask, setBlockColours, treeBoxes, streetTexels, siteList, siteKey, siteSections } from './lod/structures.js';
 import { setupBlocks, meshSteps, siteSource, packPart, setWaterSides } from './lod/farmesh.js';
 import { treeSprites, setTreeColours } from './lod/treesprites.js';
-import { forestBlock, tileGround, setForestColours } from './lod/forestgen.js';   // far tiles' trees as voxel instances (lod/farforest.js draws them)   // far trees as pixel-art sprites of their real models (lod/fartrees.js draws them)
+import { forestBlock, tileGround, setForestColours } from './lod/forestgen.js';
+import { TreeLib } from './lod/treelib.js';   // far trees: the chunk's pooled tree models, meshed once (lod/farforest.js draws them as instances)   // far tiles' trees as voxel instances (lod/farforest.js draws them)   // far trees as pixel-art sprites of their real models (lod/fartrees.js draws them)
 import { computeHorizon, cellHeights } from './lod/horizon.js';   // horizon occlusion tables (lod.js horizon)     // far detail meshed here, with the chunk mesher
 import { patchSteps, patchSource, patchLight, rle, unrle, PATCH } from './lod/surfgen.js';
 import { fateFor } from './structgen/evil.js';   // the evil field's site fates off the main thread (sky.js updateEvil)   // the real-block surface ring
@@ -317,24 +318,47 @@ if (IS_WORKER) {
     const g = new Float32Array(T * T * 2);   // the bare ground (height without the canopy lift, water)
     for (let k = 0; k < T * T; k++) { g[k * 2] = d[k * 4] - lf[k]; g[k * 2 + 1] = d[k * 4 + 1]; }
     let any = false; for (let k = 0; k < lf.length && !any; k++) any = lf[k] > 0;
+    if ((curForest && curForest.job.key === job.key) || forestJobs.some(q => q.key === job.key)) return;   // a re-sent tile: one job (lod/farforest.js takes the lift off once)
     forestJobs.push({ forest: true, key: job.key, epoch: job.epoch, x: job.x, z: job.z, size: job.size, ground: tileGround(g, T, job.x, job.z, s, job.box, 2), lat: Math.max(16, s * 2), lift: any ? lf : null });
   };
   let forestJobs = [], curForest = null, forestTurns = 0, forestDone = 0, forestErr = '';
+  let treeLib = new TreeLib(); const libSent = new Set();   // library meshes (key|f) this worker sent in this epoch
   const runForest = async () => {
-    if (!curForest) { const job = forestJobs.shift(); if (!job) return false; curForest = { job, i: 0, inst: [] }; }
+    if (!curForest) {
+      // nearest tile first (the last structure want is where the player is); tiles far out of range are dropped
+      const w = siteWant; let bi = -1, bd = Infinity;
+      for (let i = 0; i < forestJobs.length; i++) {
+        const q = forestJobs[i], d = w ? Math.hypot(q.x + q.size / 2 - w.x, q.z + q.size / 2 - w.z) : i;
+        if (w && d > 6000) { forestJobs.splice(i--, 1); continue; }
+        if (d < bd) { bd = d; bi = i; }
+      }
+      if (bi < 0) return false;
+      const job = forestJobs.splice(bi, 1)[0]; curForest = { job, i: 0, inst: [], used: null, mi: 0, meshes: [] };
+    }
     const c = curForest, j = c.job, B = 64, n = Math.ceil(j.size / B), t0 = performance.now();
     if (j.epoch !== epoch) { curForest = null; return true; }
     beat('forest ' + j.key + ' ' + c.i); forestTurns++;
     while (c.i < n * n && performance.now() - t0 < 40) {   // 64 x 64 blocks for ~40 ms a turn
       const bx = c.i % n, bz = Math.floor(c.i / n);
-      try { const r = forestBlock(gen, j.x + bx * B, j.z + bz * B, B, j.ground, j.lat); if (r) c.inst.push(r); } catch (err) { forestErr = String(err && err.message || err).slice(0, 160); }   // a block that fails shows no trees
+      try { const r = forestBlock(gen, j.x + bx * B, j.z + bz * B, B, j.ground, j.lat, treeLib); if (r) c.inst.push(r); } catch (err) { forestErr = String(err && err.message || err).slice(0, 160); }   // a block that fails shows no trees
       c.i++;
     }
     if (c.i < n * n) return true;
+    // the library models these trees use, meshed at this tile's voxel size (lod/treelib.js; once per model, size and worker)
+    const f = j.size / N >= 16 ? 4 : 2;
+    if (!c.used) { const u = new Set(); for (const a of c.inst) for (let k = 3; k < a.length; k += 5) u.add(a[k]); c.used = [...u]; }
+    while (c.mi < c.used.length && performance.now() - t0 < 40) {
+      const id = c.used[c.mi++], M = treeLib.models[id], sk = M.key + '|' + f;
+      if (libSent.has(sk)) continue;
+      const m = treeLib.mesh(id, f); libSent.add(sk);
+      if (m) c.meshes.push({ id, f, v: m.v, quads: m.quads });
+    }
+    if (c.mi < c.used.length) return true;
     curForest = null;
     const len = c.inst.reduce((a, b) => a + b.length, 0);
     const inst = new Float32Array(len); let o = 0; for (const a of c.inst) { inst.set(a, o); o += a.length; }
-    post({ t: 'forest', key: j.key, epoch: j.epoch, inst, lift: j.lift }, [inst.buffer]); forestDone++;   // lift: the canopy layer the trees replace
+    const keys = {}; for (const id of c.used) keys[id] = treeLib.models[id].key;
+    post({ t: 'forest', key: j.key, epoch: j.epoch, inst, f, keys, meshes: c.meshes, lift: j.lift }, [inst.buffer, ...c.meshes.map(m => m.v.buffer)]); forestDone++;   // lift: the canopy layer the trees replace
     return true;
   };
   const runTrees = async () => {
@@ -675,7 +699,7 @@ if (IS_WORKER) {
       cur = null;
       setupBlocks(m.extraBlocks, m.texNames, !!m.lv); setWaterSides(!!m.wsides); ringWater = !!m.ringWater;                         // block ids and atlas tiles as the main thread has them
       if ((m.siteRules || 0) !== SITE_RULES.v || m.seed !== seed || m.imported !== undefined) { SITE_RULES.v = m.siteRules || 0; seed = m.seed; gen = new WG.WorldGen(seed); if (m.imported) gen.setImported?.(importSource(m.imported)); }   // far terrain over and round an imported world
-      epoch = m.epoch; treeSent.clear(); treeJobs = []; curTree = null; forestJobs = []; curForest = null; queue = []; sent = new Map(); curSite = null; siteCands = null; siteWant = null; surfJobs = []; curSurf = null; siteMem.clear(); surfMem.clear(); rleMem.clear(); litMem.clear();
+      epoch = m.epoch; treeSent.clear(); treeJobs = []; curTree = null; forestJobs = []; curForest = null; treeLib = new TreeLib(); libSent.clear(); queue = []; sent = new Map(); curSite = null; siteCands = null; siteWant = null; surfJobs = []; curSurf = null; siteMem.clear(); surfMem.clear(); rleMem.clear(); litMem.clear();
       pre = m.imported || m.seed == null ? null : String(m.seed) + '|' + (WG.GEN_VERSION ?? 0) + '|' + CACHE_V + '|' + (FOREST_CELL ? 'f' + FOREST_CELL + '|' : '') + (SITE_RULES.v ? 's' + SITE_RULES.v + '|' : '');   // forest tiles keep their canopy lift (lf) with them
       { const t = JSON.stringify([m.texNames || null, (m.extraBlocks || []).map(b => [b.id, b.name]), !!m.lv, !!m.wsides, !!m.ringWater]); let h = 2166136261; for (let i = 0; i < t.length; i++) h = Math.imul(h ^ t.charCodeAt(i), 16777619); meshTag = (h >>> 0).toString(36) + t.length.toString(36); }
     }
