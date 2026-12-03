@@ -27,7 +27,7 @@ function face(h) {
 function label(name) {
   const t = tex((g, w, h) => {
     g.fillStyle = 'rgba(0,0,0,0.45)'; g.fillRect(0, 0, w, h);
-    g.font = 'bold 12px ui-monospace, monospace'; g.textBaseline = 'middle'; g.textAlign = 'center';
+    g.font = 'bold 12px Monocraft, monospace'; g.textBaseline = 'middle'; g.textAlign = 'center';
     g.fillStyle = '#3a2410'; g.fillText(name, w / 2 + 1, h / 2 + 1); g.fillStyle = '#ffe2b0'; g.fillText(name, w / 2, h / 2);
   }, Math.max(32, 8 * String(name).length + 12), 18);
   const m = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, depthTest: true, transparent: true }));

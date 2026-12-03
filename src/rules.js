@@ -196,7 +196,7 @@ export function applyOptions(g) {
   if (o.reducedMotion) g.settings.bob = false;
   if (typeof document !== 'undefined') {
     document.body.classList.toggle('reduced-motion', !!o.reducedMotion);
-    if (!document.getElementById('wp7-style')) { const s = document.createElement('style'); s.id = 'wp7-style'; s.textContent = '.reduced-motion *{animation:none!important;transition:none!important}#wp7-subs{position:fixed;right:12px;bottom:90px;display:flex;flex-direction:column;align-items:flex-end;gap:2px;pointer-events:none;font:20px monospace;color:#fff;text-shadow:0 0 3px #000;z-index:20}#wp7-subs span{background:#0008;padding:0 6px;transition:opacity .6s}'; document.head.appendChild(s); }
+    if (!document.getElementById('wp7-style')) { const s = document.createElement('style'); s.id = 'wp7-style'; s.textContent = '.reduced-motion *{animation:none!important;transition:none!important}#wp7-subs{position:fixed;right:12px;bottom:90px;display:flex;flex-direction:column;align-items:flex-end;gap:2px;pointer-events:none;font:20px var(--font,monospace);color:#fff;text-shadow:0 0 3px #000;z-index:20}#wp7-subs span{background:#0008;padding:0 6px;transition:opacity .6s}'; document.head.appendChild(s); }
   }
   if (!listenersOn && typeof addEventListener === 'function') { listenersOn = true; bindOptionListeners(g); }
 }

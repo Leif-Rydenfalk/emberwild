@@ -263,7 +263,7 @@ function buildMesh(game, rec, x, y, z) {
   if (rec.kind === 'sign') {
     const c = canvas(128, 64), x2 = c.getContext('2d');
     x2.fillStyle = '#a87a44'; x2.fillRect(0, 0, 128, 64); x2.fillStyle = '#6a4a24'; x2.fillRect(0, 0, 128, 2); x2.fillRect(0, 62, 128, 2);
-    x2.fillStyle = '#1a120a'; x2.font = 'bold 13px monospace'; x2.textAlign = 'center'; x2.textBaseline = 'top';
+    x2.fillStyle = '#1a120a'; x2.font = 'bold 13px Monocraft, monospace'; x2.textAlign = 'center'; x2.textBaseline = 'top';
     signCanvasLines(rec.text).forEach((l, i) => x2.fillText(l, 64, 3 + i * 15));
     at(new T.Mesh(new T.PlaneGeometry(0.9, 0.45), lam(tex(game, c))), wall ? 0.44 : 0, wall ? 0.5 : 0.85);
     if (!wall) at(new T.Mesh(new T.BoxGeometry(0.08, 0.62, 0.08), lam(null, { color: 0x7a5432 })), 0, 0.31);

@@ -289,7 +289,7 @@ class Game {
         if (v && v !== this.version && !this.updateEl) {
           const b = this.updateEl = document.createElement('div');
           b.textContent = '⟳'; b.title = v;
-          b.style.cssText = 'position:fixed;right:8px;bottom:18px;z-index:99;font:20px ui-monospace,monospace;color:#ffb347;cursor:pointer;text-shadow:0 0 8px #ff7a20;pointer-events:auto';
+          b.style.cssText = 'position:fixed;right:8px;bottom:18px;z-index:99;font:20px var(--font,monospace);color:#ffb347;cursor:pointer;text-shadow:0 0 8px #ff7a20;pointer-events:auto';
           b.onclick = async () => { await this.saveWorld(); try { sessionStorage.setItem('ew-resume', '1'); } catch {} location.reload(); };
           document.body.appendChild(b);
         }

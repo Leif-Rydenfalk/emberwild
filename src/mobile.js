@@ -73,7 +73,7 @@ export const GL = (() => {
   if (!gl) {
     fatal('&#9888;', 'WebGL 2 is not available in this browser');
     const b = document.getElementById('boot');
-    if (b) b.insertAdjacentHTML('beforeend', '<div class="b-fatal-help" style="max-width:34em;margin:1em auto;font:15px/1.5 system-ui;color:#ddd;text-align:center">The browser has switched its 3D graphics off, usually after the graphics process crashed.<br>Quit the browser completely (Cmd+Q on a Mac, or close every window) and open the game again.<br>If it still fails, open <b>chrome://gpu</b> and check that WebGL2 is hardware accelerated.<br><button onclick="location.reload()" style="margin-top:.8em;padding:.4em 1.2em">Try again</button></div>');
+    if (b) b.insertAdjacentHTML('beforeend', '<div class="b-fatal-help" style="max-width:34em;margin:1em auto;font:15px/1.5 var(--font,monospace);color:#ddd;text-align:center">The browser has switched its 3D graphics off, usually after the graphics process crashed.<br>Quit the browser completely (Cmd+Q on a Mac, or close every window) and open the game again.<br>If it still fails, open <b>chrome://gpu</b> and check that WebGL2 is hardware accelerated.<br><button onclick="location.reload()" style="margin-top:.8em;padding:.4em 1.2em">Try again</button></div>');
     throw new Error('EW: no WebGL2');
   }
   const info = {

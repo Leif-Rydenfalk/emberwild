@@ -640,7 +640,7 @@ function raidBar(g) {
   if (!st) { if (el) el.style.display = 'none'; return; }
   if (!el) {
     el = S.bar = document.createElement('div');
-    el.style.cssText = 'position:fixed;top:10px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:6px;pointer-events:none;z-index:20;font:14px monospace;color:#c04050;text-shadow:0 0 3px #000';
+    el.style.cssText = 'position:fixed;top:10px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:6px;pointer-events:none;z-index:20;font:14px var(--font,monospace);color:#c04050;text-shadow:0 0 3px #000';
     el.innerHTML = '<span>ᛝ</span><div style="width:180px;height:5px;background:#1a1014;border:1px solid #000"><div style="height:100%;background:#a02838;width:100%"></div></div><span></span>';
     document.body.appendChild(el);
   }

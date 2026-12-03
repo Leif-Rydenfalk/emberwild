@@ -222,8 +222,8 @@ function plates(g) {
     if (!PLATES_ON) { if (e._plate) e._plate.s.visible = false; continue; }
     if (e._plate?.text !== e.tag) {
       if (e._plate) e.mesh.remove(e._plate.s);
-      const c = document.createElement('canvas'), x = c.getContext('2d'); x.font = '28px monospace'; const w = Math.ceil(x.measureText(e.tag).width) + 16; c.width = w; c.height = 40;
-      x.fillStyle = '#0008'; x.fillRect(0, 0, w, 40); x.font = '28px monospace'; x.fillStyle = '#fff'; x.textBaseline = 'middle'; x.fillText(e.tag, 8, 21);
+      const c = document.createElement('canvas'), x = c.getContext('2d'); x.font = '28px Monocraft, monospace'; const w = Math.ceil(x.measureText(e.tag).width) + 16; c.width = w; c.height = 40;
+      x.fillStyle = '#0008'; x.fillRect(0, 0, w, 40); x.font = '28px Monocraft, monospace'; x.fillStyle = '#fff'; x.textBaseline = 'middle'; x.fillText(e.tag, 8, 21);
       const tx = new T.CanvasTexture(c); tx.magFilter = T.NearestFilter;
       const s = new T.Sprite(new T.SpriteMaterial({ map: tx, depthTest: false, transparent: true }));
       const sc = e.mesh.scale.x || 1; s.scale.set(w / 40 * 0.3 / sc, 0.3 / sc, 1); s.position.y = ((e.h || 1) + 0.35) / sc; s.renderOrder = 10;

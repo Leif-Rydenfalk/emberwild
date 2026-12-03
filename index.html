@@ -16,10 +16,10 @@
 <body>
 <canvas id="c"></canvas>
 <div id="ui"></div>
-<div id="ver" style="position:fixed;right:6px;bottom:4px;font:11px ui-monospace,monospace;color:#fff6;z-index:99;pointer-events:none"></div>
+<div id="ver" style="position:fixed;right:6px;bottom:4px;font:11px var(--font,'Pixelify Sans',monospace);color:#fff6;z-index:99;pointer-events:none"></div>
 <div id="boot"><div class="b-msg">Loading engine...</div><div class="b-runes"></div></div>
 <style>/* the loading screen (Leif 2026-11-30: "a simple 'Loading engine...'"): plain pixel text on a plain dark background */
-#boot{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;padding:0 16px;text-align:center;background:#0b0a0e;color:#d8d0c8;font:16px 'Pixelify Sans',ui-monospace,monospace;z-index:100}
+#boot{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;padding:0 16px;text-align:center;background:#0b0a0e;color:#d8d0c8;font:16px var(--font,'Pixelify Sans',monospace);z-index:100}
 #boot .b-runes{display:none}#boot.done{display:none}</style>
 <noscript>Emberwild needs JavaScript and WebGL.</noscript>
 <script type="importmap">{ "imports": { "three": "./vendor/three.module.js", "three/addons/": "./vendor/jsm/" } }</script>
