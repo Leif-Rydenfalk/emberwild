@@ -133,8 +133,10 @@ export class Yard {
   lay(cells) { for (const k of cells) this.path[k] = 1; this.paths.push(cells); }
 
   // place one module of kind `name`; returns the module record or null
-  add(name, rng) {
-    const def = MODULES[name]; if (!def || (def.ok && !def.ok(this.o))) return null;
+  // (def.small: a smaller, steeper-tolerant form the module falls back to where its full size finds no ground: a hillside
+  // croft still gets a patch of field)
+  add(name, rng, def = MODULES[name]) {
+    if (!def || (def.ok && !def.ok(this.o))) return null;
     const props = def.props(rng, this.o), [w0, d0] = def.size(rng, this.o, props), h = this.o.house;
     const door = h.door ?? 0, base = Math.atan2(DIRS[door][1], DIRS[door][0]);
     const spread = { front: [0, 1.1], side: [Math.PI / 2, 0.7], back: [Math.PI, 1.0], any: [0, Math.PI] }[def.side];
@@ -165,7 +167,7 @@ export class Yard {
         return m;
       }
     }
-    return null;
+    return def.small ? this.add(name, rng, Object.assign(Object.create(def), def.small, { small: null })) : null;
   }
   // a lane out of the yard on the door's side: the way in and out
   lane() {
@@ -224,6 +226,7 @@ defineModule('field', {
   maxRise: 4, side: 'back', band: [1, 9], fenced: true,
   props: (rng, o) => ({ crop: rng.pick(CROPS()), scarecrow: rng.chance(0.45) }),
   size: rng => [rng.int(7, 13), rng.int(6, 10)],
+  small: { size: rng => [rng.int(6, 8), rng.int(5, 7)], maxRise: 5, side: 'any', band: [0, 12] },
   gen(plan, m, yard) {
     const { y } = m, o = yard.o, burned = o.burned, living = o.living, seed = o.seed, [ix0, iz0, ix1, iz1] = interior(m);
     const alongX = m.w >= m.d, mid = alongX ? (iz0 + iz1) >> 1 : (ix0 + ix1) >> 1;
