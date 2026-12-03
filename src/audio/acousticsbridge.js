@@ -141,7 +141,7 @@ export class AcousticBridge {
   }
   attachWorld(game, w) {
     this.world = w; this.dim = w.dim | 0; this.sent.clear(); this.tokA = -1; this.cols.clear(); this.scenes.clear(); this.scene = null; this.center = null; this.pend.clear();
-    this.w.postMessage({ t: 'clear', dim: this.dim, seed: game.seed, imported: game.meta?.imported ? { cols: game.meta.imported.cols, edges: game.meta.imported.edges || [], coarse: game.meta.imported.coarse || null } : null });
+    this.w.postMessage({ t: 'clear', dim: this.dim, seed: game.seed, siteRules: game.meta?.siteRules || 0, imported: game.meta?.imported ? { cols: game.meta.imported.cols, edges: game.meta.imported.edges || [], coarse: game.meta.imported.coarse || null } : null });
     if (!w._acHooked && Array.isArray(w.blockListeners)) {
       w._acHooked = true;
       w.blockListeners.push((x, y, z, old, b) => { if (this.world !== w) return; this.onEdit(x, y, z, b); });

@@ -16,7 +16,7 @@ export class GenPool {
     this.workers = Array.from({ length: threads }, () => this.spawn());
   }
   spawn() {
-    const w = new Worker(path.join(HERE, 'gen-worker.js'), { workerData: { seed: this.game.meta.seed, trimHeapMB: this.trimHeapMB }, resourceLimits: { maxOldGenerationSizeMb: Math.max(256, this.recycleMB * 2) } });
+    const w = new Worker(path.join(HERE, 'gen-worker.js'), { workerData: { seed: this.game.meta.seed, siteRules: this.game.meta.siteRules || 0, trimHeapMB: this.trimHeapMB }, resourceLimits: { maxOldGenerationSizeMb: Math.max(256, this.recycleMB * 2) } });
     w.pending = 0; w.made = 0; w.ms = 0; w.heapMB = 0;
     w.on('message', (m) => this.done(m, w));
     w.on('error', (e) => { this.game.log?.('[mp] gen thread error', e.stack || e); this.inflight -= w.pending; w.pending = 0; this.replace(w); });

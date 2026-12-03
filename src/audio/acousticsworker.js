@@ -6,7 +6,7 @@
 import * as AC from './acousticcore.js';
 import { scene, paths } from './acousticscene.js';
 
-let C = null, K = null, gen = null, genKey = null, genLoading = false, seed = null, imported = null;
+let C = null, K = null, gen = null, genKey = null, genLoading = false, seed = null, imported = null, siteRules = 0;
 const queue = []; let started = false;
 // the first message hands over the compiled core (the same module the chunk workers use); the rest wait for it.
 // (round 7) 'up' once the core runs (the bridge counts the worker ready only then); 'dead' carries the reason
@@ -36,6 +36,7 @@ function column() {
       try {
         await import('../blocks.js'); await import('../gameplay_blocks.js');
         const WG = await import('../worldgen.js');
+        (await import('../siterules.js')).SITE_RULES.v = siteRules;   // R112
         const g = new WG.WorldGen(seed);
         if (imported) { const { importSource } = await import('../mcimport/blend.js'); g.setImported?.(importSource(imported)); }
         gen = g;
@@ -48,7 +49,7 @@ function column() {
 function handle(m) {
   try {
     if (m.t === 'tables') { C.setTables(m.tables); K = { rays: m.rays, dirs: m.dirs, refl: m.tables.refl }; return; }
-    if (m.t === 'clear') { C.clear(); if (m.seed !== seed || JSON.stringify(m.imported || null) !== JSON.stringify(imported || null)) { gen = null; genKey = null; } seed = m.seed; imported = m.imported; return; }
+    if (m.t === 'clear') { C.clear(); if (m.seed !== seed || (m.siteRules || 0) !== siteRules || JSON.stringify(m.imported || null) !== JSON.stringify(imported || null)) { gen = null; genKey = null; } seed = m.seed; siteRules = m.siteRules || 0; imported = m.imported; return; }
     if (m.t === 'secs') {
       for (const s of m.list) {
         if (s.drop) { C.drop(s.cx, s.cy, s.cz); continue; }

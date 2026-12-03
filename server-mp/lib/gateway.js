@@ -36,7 +36,7 @@ export class Gateway {
     Object.assign(this, { name, seed, mode, host, port, password, log, W: workers, cell, simR, vr, autosaveTicks, genThreads });
     this.opsAll = ops.includes('*'); this.ops = new Set(ops.map(s => s.toLowerCase()));
     this.store = new WorldStore(this.dir);
-    if (!this.store.exists()) this.store.saveMeta({ name, seed: String(seed), mode, created: Date.now(), genVersion: GEN_VERSION });
+    if (!this.store.exists()) this.store.saveMeta({ name, seed: String(seed), mode, created: Date.now(), genVersion: GEN_VERSION, siteRules: 1 });
     this.meta = this.store.loadMeta();
     this.players = this.store.loadPlayers();
     this.sessions = new Map(); this.nextId = 1;

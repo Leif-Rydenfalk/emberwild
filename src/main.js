@@ -491,7 +491,7 @@ class Game {
     const existing = (await Save.listWorlds()).find(x => x.name === w.name);
     bootMark('list');
     if (w.isNew && existing) { w.name += ' ' + ((Math.random() * 1000) | 0); }
-    this.meta = w.isNew ? { name: w.name, seed: w.seed, mode: w.mode, created: Date.now(), cheats: !!w.cheats, siteRules: 1 } : existing;
+    this.meta = w.isNew ? { name: w.name, seed: w.seed, mode: w.mode, created: Date.now(), cheats: !!w.cheats, siteRules: w.siteRules ?? 1 } : existing;
     migrateCheats(this.meta, w.isNew);   // Allow Cheats (src/cheats.js): older worlds get it on
     if (this.reseedNext && !w.isNew && this.meta) {
       // every item stored in chests, kilns and other containers rides along and waits in chests beside the new spawn

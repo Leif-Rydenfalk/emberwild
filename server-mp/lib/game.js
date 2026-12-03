@@ -12,6 +12,7 @@ import './hooks.js';
 import * as THREE from '../../vendor/three.module.js';
 import { BLOCKS, ITEMS, BY_NAME as B } from '../../src/blocks.js';
 import { WorldGen, GEN_VERSION } from '../../src/worldgen.js';
+import { SITE_RULES } from '../../src/siterules.js';
 import { seedFromString } from '../../src/noise.js';
 import { Player } from '../../src/player.js';
 import { Entities, MOBS } from '../../src/entities.js';
@@ -91,6 +92,7 @@ export class HeadlessGame {
     this.modBlocks = new Map();
     this.meta = meta || { name: 'world', seed: '42', mode: 'survival', created: Date.now() };
     this.seed = seedFromString(String(this.meta.seed));
+    SITE_RULES.v = this.meta.siteRules || 0;   // R112: worlds from before keep their villages (guests get the same value)
     this.gen = new WorldGen(this.seed);
     this.time = this.meta.time ?? 1000; this.ticks = this.meta.ticks ?? 0; this.daylight = 1;
     this.blockEntities = new Map(Object.entries(this.meta.be || {}));

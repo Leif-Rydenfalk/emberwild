@@ -78,7 +78,7 @@ export class MPServer {
     let modified = fresh ? new Map() : this.store.loadEdits();
     if (meta && this.locked && (meta.genVersion ?? 0) !== GEN_VERSION) { log(`[mp] generator ${meta.genVersion} -> ${GEN_VERSION}: world is locked, everything stays (stored terrain is used, new land uses the new generator)`); meta.genVersion = GEN_VERSION; }
     if (meta && !this.locked && (meta.genVersion ?? 0) !== GEN_VERSION) { log(`[mp] generator changed (${meta.genVersion} -> ${GEN_VERSION}): terrain edits dropped, players kept`); modified = new Map(); meta.be = {}; meta.schedByDim = {}; meta.worldSpawn = null; }
-    this.game = new HeadlessGame({ meta: meta || { name, seed: String(seed), mode, created: Date.now() }, modified, log });
+    this.game = new HeadlessGame({ meta: meta || { name, seed: String(seed), mode, created: Date.now(), siteRules: 1 }, modified, log });
     this.game.server = this;
     this.backupDir = backupDir || path.join(path.dirname(this.dir), '.backups', path.basename(this.dir)); this.backupEveryMs = backupEveryMs; this.lastBackup = Date.now();
     if (terrain && !region) { this.genFP = genFP || generatorFingerprint(path.resolve(path.dirname(new URL(import.meta.url).pathname), '../../src'), GEN_VERSION); this.game.terrain = new TerrainStore(path.join(this.dir, 'terrain'), this.genFP); log(`[mp] terrain register: ${this.game.terrain.size} stored sections (generator ${this.genFP})`); }
@@ -280,7 +280,7 @@ export class MPServer {
     // a returning player plays at once where they left: the client has its own terrain, the server's loads around
     // them in the background (no collision checks or spawns in a section until it is there)
     if (data) { p.frozen = false; s.teleportOnArrive = false; s.lastMoveTick = g.ticks - 20; s.arrivePending = true; }
-    s.sendBig({ t: 'welcome', id: s.id, world: this.name, seed: g.meta.seed, genVersion: GEN_VERSION, op: s.op, dim: s.dim, time: g.time, ticks: g.ticks,
+    s.sendBig({ t: 'welcome', id: s.id, world: this.name, seed: g.meta.seed, siteRules: g.meta.siteRules || 0, genVersion: GEN_VERSION, op: s.op, dim: s.dim, time: g.time, ticks: g.ticks,
       player: p.serialize(), health: p.health, weather: this.weatherState(), flags: g.flags, dawnRestored: g.dawnRestored, worldSpawn: g.worldSpawn,
       mods: g.mods.manifest?.() || [], packs: (this.packs || []).map(({ id, name, file, hash }) => ({ id, name, file, hash })), wl: [...waterlogged], players: players || [...this.sessions.values()].filter(o => o.player && o !== s).map(o => o.name) });
     if (s.arrivePending) { s.arrivePending = false; g.correct(s, true); }   // "you are here": the same place as in the welcome

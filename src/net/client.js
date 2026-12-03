@@ -158,7 +158,7 @@ export class NetClient {
     this.welcome = w; this.addr = addr;
     this.patch();
     waterlogged.clear(); for (const k of w.wl || []) waterlogged.add(k);
-    await g.startWorld({ name: `⇄ ${w.world}`, seed: w.seed, mode: w.player?.mode || 'survival', isNew: true });
+    await g.startWorld({ name: `⇄ ${w.world}`, seed: w.seed, mode: w.player?.mode || 'survival', isNew: true, siteRules: w.siteRules || 0 });   // R112: the server's village rule, not a new world's
     g.meta.mp = { addr, world: w.world };
     try { sessionStorage.removeItem('ew-last-world'); } catch {}
     const p = g.player;

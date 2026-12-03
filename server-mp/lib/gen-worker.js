@@ -4,9 +4,11 @@
 import { parentPort, workerData } from 'node:worker_threads';
 import './hooks.js';
 import { WorldGen } from '../../src/worldgen.js';
+import { SITE_RULES } from '../../src/siterules.js';
 import { sectionFrom } from '../../src/chunkstore.js';
 import { seedFromString } from '../../src/noise.js';
 
+SITE_RULES.v = workerData.siteRules || 0;
 const gen = new WorldGen(seedFromString(String(workerData.seed)));
 let made = 0, ms = 0, errors = 0;
 function trim() {
