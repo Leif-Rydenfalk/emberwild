@@ -11,6 +11,7 @@ import { dangerMul, DANGER, SPAWN_MAX_BLOCK_LIGHT, balanceSpawns, PACK_SPREAD, M
 import { FAMILY, SPAWN_ROWS as BIOME_ROWS, EMBER_SPAWN_ROWS, EMBER_QUIET } from './terrain/biomes.js';
 
 export const SEA = 120;
+export const DEEP_SHADE = 4;   // sky light at or under this is dark even at noon (light, not height, keeps monsters away)
 export const MOON_FULL = [1, 0.75, 0.5, 0.25, 0, 0.25, 0.5, 0.75];   // phase 0 = full moon, 4 = new moon
 const SNOWY = ['snowy_tundra', 'snowy_peaks'];
 const WATERS = ['ocean', 'deep_ocean', 'river'];
@@ -171,7 +172,10 @@ export function spotLight(g, x, z, spot) {
   };
   // classic (1.18+): monsters only where block light is 0; the light engine's value when it has one, else torches nearby
   if (dim === 0) {
-    if (!(spot.cave || night || spot.water)) ctx.dark = false;
+    // Leif: "there should spawn monsters here, not up and down like in Minecraft; here it's based on light": deep
+    // daytime shade (a cliff's foot, a ravine, thick canopy) is as dark as night; any torch there clears it
+    const sl = spot.cave || night || spot.water ? 0 : (w.skyLightAt ? w.skyLightAt(x, spot.y + 1, z) : -1);
+    if (!(spot.cave || night || spot.water || (sl >= 0 && sl <= DEEP_SHADE))) ctx.dark = false;
     else {
       const bl = w.blockLightAt ? w.blockLightAt(x, spot.y + 1, z) : -1;
       const lit = bl >= 0 ? bl > SPAWN_MAX_BLOCK_LIGHT : !!(w.lightNear?.(x, spot.y + 1, z, 6));
