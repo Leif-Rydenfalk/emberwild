@@ -1,11 +1,11 @@
 // Cold (Leif v0.53.112: "we need a freezing effect. if you don't have a torch or armor and shelter when it's raining like this
 // you should get cold and freeze"). Out in rain or snow (the overworld, by biome) with nothing over your head builds chill; armour
-// slows it, a torch only hisses. Any block overhead (stone, glass, leaves) shelters you; a fire, campfire or lava beside you warms.
+// and a torch in hand slow it (the torch hisses). Any block overhead (stone, glass, leaves) shelters you; a fire, campfire or lava beside you warms.
 // It never hurts without warning: frost creeps in from the screen edges, a line says you are cold, another says you are freezing,
 // and only COLD.grace ticks after that does frost bite, never below COLD.floor health. Peaceful never hurts.
 import { BLOCKS } from '../blocks.js';
 
-export const COLD = { damage: true, max: 600, gainPerTick: 1, armourRelief: 0.2, warnAt: 0.35, coolPerTick: 3, grace: 200, damageEvery: 80, floor: 6, slowAt: 0.5, roofScan: 64 };
+export const COLD = { damage: true, max: 600, gainPerTick: 1, armourRelief: 0.2, torchRelief: 0.5, warnAt: 0.35, coolPerTick: 3, grace: 200, damageEvery: 80, floor: 6, slowAt: 0.5, roofScan: 64 };
 export const COLD_MSG = { cold: 'You are getting cold. Find a roof or a fire.', freezing: 'You are freezing. Roof or fire, now.' };
 
 // state: { chill, full (ticks spent at full chill), warned (0 none, 1 cold, 2 freezing) }
@@ -16,7 +16,7 @@ export function coldStep(state, ctx) {
     s.chill = Math.max(0, s.chill - c.coolPerTick); s.full = 0; if (!s.chill) s.warned = 0;
     return { state: s, hurt: false, hiss: false, warn: null };
   }
-  const rate = c.gainPerTick * (1 - Math.min(0.8, (ctx.armourPieces || 0) * c.armourRelief));
+  const rate = c.gainPerTick * (1 - Math.min(0.8, (ctx.armourPieces || 0) * c.armourRelief)) * (ctx.torchHeld ? 1 - c.torchRelief : 1);
   s.chill = Math.min(c.max, s.chill + rate);
   let warn = null, hurt = false;
   if (s.warned < 1 && s.chill >= c.max * c.warnAt) { s.warned = 1; warn = 'cold'; }
@@ -25,7 +25,7 @@ export function coldStep(state, ctx) {
     s.full++;
     hurt = c.damage && !ctx.peaceful && s.full > c.grace && (ctx.health ?? 20) > c.floor && (ctx.tick | 0) % c.damageEvery === 0;
   } else s.full = 0;
-  return { state: s, hurt, hiss: !!ctx.torchHeld, warn };   // a torch in the open rain: smoke and a hiss, no warmth
+  return { state: s, hurt, hiss: !!ctx.torchHeld, warn };   // a torch in the open rain smokes and hisses, and still keeps some of the cold off
 }
 export const coldSlow = chill => (chill / COLD.max > COLD.slowAt ? 1 - 0.3 * ((chill / COLD.max - COLD.slowAt) / (1 - COLD.slowAt)) : 1);
 

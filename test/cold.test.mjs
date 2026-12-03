@@ -18,9 +18,9 @@ test('shelter, a fire or dry weather stop it and warm you back up', () => {
   for (const ctx of [{ wet: true, sheltered: true }, { wet: true, nearFire: true }, { wet: false }]) assert.equal(run(ctx, 900).s.chill, 0);
   assert.equal(coldStep({ chill: 100 }, { wet: false }).state.chill, 100 - COLD.coolPerTick);
 });
-test('armour slows the chill; a torch in open rain hisses and does not warm; full chill slows you', () => {
+test('armour slows the chill; a torch in open rain hisses and slows it; full chill slows you', () => {
   assert.ok(run({ wet: true, armourPieces: 4 }, 300).s.chill < run({ wet: true }, 300).s.chill);
-  const t = coldStep(null, { wet: true, torchHeld: true }); assert.ok(t.hiss && t.state.chill > 0);
+  const t = coldStep(null, { wet: true, torchHeld: true }); assert.ok(t.hiss && t.state.chill > 0 && t.state.chill < coldStep(null, { wet: true }).state.chill);
   assert.ok(coldSlow(COLD.max) < 1 && coldSlow(0) === 1);
 });
 test('glass and leaves overhead shelter you', () => {
