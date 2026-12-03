@@ -944,7 +944,7 @@ Object.assign(painters, {
   oak_log: logSide(hex('#85542e'), null, false, 'furrow', { hi: 1.3 }),   // 2026-11-30: deeper, richer brown (was a grey #5e5044 close to the leaves' value)
   oak_log_top: logTop(C.oak, hex('#6b4a2b')),
   birch_log: logSide(hex('#ece8dc'), hex('#3a3632'), true), birch_log_top: logTop(C.birch, hex('#e4e0d4')),
-  pine_log: logSide(hex('#6e3c22'), null, false, 'plated', { inner: 1, hi: 1.3 }), pine_log_top: logTop(C.pine, hex('#4a3020')),
+  pine_log: logSide(hex('#664429'), null, false, 'plated', { inner: 1, hi: 1.3 }), pine_log_top: logTop(C.pine, hex('#4a3020')),
   oak_leaves: leaves(null, { ramp: N_LEAF }), birch_leaves: leaves(null, { ramp: N_LEAF_LIGHT }), pine_leaves: leaves(null, { ramp: N_LEAF_DARK }),
   glass: (i) => {
     clear(i);

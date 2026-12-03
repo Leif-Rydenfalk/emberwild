@@ -7,6 +7,7 @@ import { installStubs, mapThree } from '../test/smoke.mjs';
 installStubs(); mapThree();
 const { painterFor, registerTextureVariants, variantsOf } = await import('../src/textures.js');
 const { mulberry, seedFromString } = await import('../src/noise.js');
+await import('../src/blocks.js'); await import('../src/flora.js');   // registers the content and flora painters
 const [label = 'sheet', ...names0] = process.argv.slice(2);
 const names = names0.length ? names0 : ['stone', 'dirt', 'sand', 'oak_log', 'birch_log', 'pine_log', 'snow_block', 'ice', 'moss_block', 'grass_top', 'grass_side', 'tall_grass', 'iron_ore', 'gold_ore', 'coal_ore'];
 const Z = 3, W = 16 * 3 + 6 + 16 * 8;

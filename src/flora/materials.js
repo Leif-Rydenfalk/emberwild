@@ -8,21 +8,21 @@ import { paint, px, clear, shade, mix, hsl, hs, barkPlates, barkKit, woodPlanks,
 // leaf.style:   broad | needle | frond | scale | blossom | glow | shard
 export const FAMILY_DEFS = [
   { name: 'fir', temp: [-1, -0.1], humid: [-0.6, 1], bark: { c: [20, 0.22, 0.3], pattern: 'plates' }, heart: [28, 0.45, 0.55], leaf: { c: [150, 0.42, 0.22], style: 'needle', jitter: 6 } },
-  { name: 'larch', temp: [-0.9, 0], humid: [-0.4, 0.8], bark: { c: [14, 0.36, 0.34], pattern: 'furrow' }, heart: [32, 0.5, 0.6], leaf: { c: [108, 0.42, 0.26], style: 'needle', jitter: 6 } },
+  { name: 'larch', temp: [-0.9, 0], humid: [-0.4, 0.8], bark: { c: [22, 0.3, 0.34], pattern: 'furrow' }, heart: [32, 0.5, 0.6], leaf: { c: [108, 0.42, 0.26], style: 'needle', jitter: 6 } },
   { name: 'frostbirch', temp: [-1, -0.2], humid: [-0.3, 1], bark: { c: [200, 0.14, 0.88], pattern: 'papery' }, heart: [45, 0.35, 0.78], leaf: { c: [140, 0.3, 0.3], style: 'broad', jitter: 6 } },
-  { name: 'beech', temp: [-0.3, 0.45], humid: [-0.1, 1], bark: { c: [210, 0.06, 0.5], pattern: 'smooth' }, heart: [30, 0.45, 0.65], leaf: { c: [112, 0.5, 0.24], style: 'broad', jitter: 6 } },
-  { name: 'maple', temp: [-0.35, 0.35], humid: [-0.2, 0.9], bark: { c: [28, 0.16, 0.32], pattern: 'furrow' }, heart: [24, 0.5, 0.62], leaf: { c: [104, 0.48, 0.23], style: 'broad', jitter: 8 } },
-  { name: 'linden', temp: [-0.2, 0.5], humid: [-0.3, 0.8], bark: { c: [30, 0.14, 0.34], pattern: 'furrow' }, heart: [40, 0.45, 0.7], leaf: { c: [98, 0.5, 0.26], style: 'broad', jitter: 6 } },
-  { name: 'cherry', temp: [-0.1, 0.6], humid: [-0.3, 0.7], bark: { c: [6, 0.26, 0.27], pattern: 'smooth' }, heart: [8, 0.45, 0.55], leaf: { c: [116, 0.42, 0.27], style: 'blossom', blossom: [335, 0.45, 0.8] } },
+  { name: 'beech', temp: [-0.3, 0.45], humid: [-0.1, 1], bark: { c: [32, 0.28, 0.46], pattern: 'smooth' }, heart: [30, 0.45, 0.65], leaf: { c: [112, 0.5, 0.24], style: 'broad', jitter: 6 } },
+  { name: 'maple', temp: [-0.35, 0.35], humid: [-0.2, 0.9], bark: { c: [26, 0.3, 0.32], pattern: 'furrow' }, heart: [24, 0.5, 0.62], leaf: { c: [104, 0.48, 0.23], style: 'broad', jitter: 8 } },
+  { name: 'linden', temp: [-0.2, 0.5], humid: [-0.3, 0.8], bark: { c: [34, 0.3, 0.35], pattern: 'furrow' }, heart: [40, 0.45, 0.7], leaf: { c: [98, 0.5, 0.26], style: 'broad', jitter: 6 } },
+  { name: 'cherry', temp: [-0.1, 0.6], humid: [-0.3, 0.7], bark: { c: [10, 0.2, 0.27], pattern: 'smooth' }, heart: [8, 0.45, 0.55], leaf: { c: [116, 0.42, 0.27], style: 'blossom', blossom: [335, 0.45, 0.8] } },
   { name: 'aspen', temp: [-0.6, 0.3], humid: [-0.4, 0.6], bark: { c: [80, 0.1, 0.78], pattern: 'papery' }, heart: [48, 0.4, 0.75], leaf: { c: [96, 0.42, 0.25], style: 'broad', jitter: 6 } },
-  { name: 'mahogany', temp: [0.35, 1], humid: [0.3, 1], bark: { c: [16, 0.3, 0.26], pattern: 'furrow' }, heart: [6, 0.55, 0.38], leaf: { c: [132, 0.5, 0.2], style: 'broad', jitter: 6 } },
-  { name: 'kapok', temp: [0.4, 1], humid: [0.4, 1], bark: { c: [90, 0.1, 0.6], pattern: 'smooth' }, heart: [50, 0.35, 0.7], leaf: { c: [118, 0.52, 0.25], style: 'broad', jitter: 6 } },
+  { name: 'mahogany', temp: [0.35, 1], humid: [0.3, 1], bark: { c: [20, 0.26, 0.27], pattern: 'furrow' }, heart: [6, 0.55, 0.38], leaf: { c: [132, 0.5, 0.2], style: 'broad', jitter: 6 } },
+  { name: 'kapok', temp: [0.4, 1], humid: [0.4, 1], bark: { c: [46, 0.32, 0.5], pattern: 'smooth' }, heart: [50, 0.35, 0.7], leaf: { c: [118, 0.52, 0.25], style: 'broad', jitter: 6 } },
   { name: 'palm', temp: [0.45, 1], humid: [-0.6, 1], bark: { c: [35, 0.38, 0.5], pattern: 'ringed' }, heart: [40, 0.45, 0.68], leaf: { c: [100, 0.5, 0.3], style: 'frond' } },
-  { name: 'mangrove', temp: [0.2, 1], humid: [0.4, 1], bark: { c: [14, 0.38, 0.34], pattern: 'twist' }, heart: [10, 0.5, 0.45], leaf: { c: [100, 0.42, 0.24], style: 'broad', jitter: 6 } },
-  { name: 'willow', temp: [-0.2, 0.8], humid: [0.3, 1], bark: { c: [40, 0.15, 0.3], pattern: 'furrow' }, heart: [55, 0.3, 0.62], leaf: { c: [92, 0.38, 0.33], style: 'frond' } },
+  { name: 'mangrove', temp: [0.2, 1], humid: [0.4, 1], bark: { c: [21, 0.28, 0.33], pattern: 'twist' }, heart: [10, 0.5, 0.45], leaf: { c: [100, 0.42, 0.24], style: 'broad', jitter: 6 } },
+  { name: 'willow', temp: [-0.2, 0.8], humid: [0.3, 1], bark: { c: [38, 0.32, 0.31], pattern: 'furrow' }, heart: [55, 0.3, 0.62], leaf: { c: [92, 0.38, 0.33], style: 'frond' } },
   { name: 'acacia', temp: [0.35, 1], humid: [-0.8, 0.2], bark: { c: [22, 0.28, 0.34], pattern: 'plates' }, heart: [18, 0.65, 0.55], leaf: { c: [80, 0.38, 0.29], style: 'broad', jitter: 6 } },
   { name: 'bottlewood', temp: [0.4, 1], humid: [-1, 0.1], bark: { c: [20, 0.3, 0.6], pattern: 'smooth' }, heart: [35, 0.4, 0.72], leaf: { c: [96, 0.4, 0.29], style: 'broad' } },
-  { name: 'juniper', temp: [0, 1], humid: [-1, 0], bark: { c: [30, 0.12, 0.45], pattern: 'twist' }, heart: [345, 0.35, 0.55], leaf: { c: [165, 0.3, 0.25], style: 'scale', blossom: [228, 0.3, 0.42] } },
+  { name: 'juniper', temp: [0, 1], humid: [-1, 0], bark: { c: [22, 0.36, 0.42], pattern: 'twist' }, heart: [345, 0.35, 0.55], leaf: { c: [165, 0.3, 0.25], style: 'scale', blossom: [228, 0.3, 0.42] } },
   { name: 'jacaranda', temp: [0.2, 1], humid: [-0.4, 0.6], bark: { c: [20, 0.2, 0.25], pattern: 'furrow' }, heart: [28, 0.4, 0.5], leaf: { c: [272, 0.42, 0.5], style: 'blossom', blossom: [276, 0.42, 0.66], base: [118, 0.4, 0.27] } },
   // ---- magical families: rare huge magical forests ----
   { name: 'glimmerwood', magic: true, bark: { c: [212, 0.1, 0.5], pattern: 'veins', glow: [174, 0.45, 0.5] }, heart: [205, 0.15, 0.62], leaf: { c: [168, 0.4, 0.26], style: 'glow' }, light: 3 },   // deep dark teal-green, a faint glow (Leif: deeper dark-fantasy colours, no neon)
@@ -43,7 +43,9 @@ export const BARK_KIT = {
 // (2026-11-30, Leif "little contrast between tree logs and leaves"): dark natural barks sat at about the leaves' own
 // value and greyness; they now paint deeper and richer (more saturated, ~18% darker) so a trunk reads against the canopy.
 // Pale barks (birch, aspen, beech, kapok: L >= 0.45) and the magic woods keep their colour.
-export const richBark = ([h, s, l]) => l >= 0.45 ? [h, s, l] : [h, Math.min(0.55, s * 1.45 + 0.05), l * 0.82];
+// (2026-12-03, Leif "the red is just disgusting" / "the log has no color and looks gray"): the saturation boost is capped
+// lower (the warm grade turned 0.55 red-brown into orange), and no natural bark base is grey or fire-red any more.
+export const richBark = ([h, s, l]) => l >= 0.45 ? [h, s, l] : [h, Math.min(0.44, s * 1.25 + 0.05), l * 0.84];
 function barkSide(f) {
   const B = f.magic ? f.bark.c : richBark(f.bark.c);
   if (BARK_KIT[f.name] && !f.magic) { const [st, o] = BARK_KIT[f.name]; let bk = null; return (img, r) => { bk = bk || barkKit(st, hsl(...B), o || {}); bk(img, r); }; }
