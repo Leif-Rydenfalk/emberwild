@@ -1021,3 +1021,126 @@ test('the inventory is built once: reopening reuses its DOM and shows what chang
   ui.close(); assert.equal(grid[0], null); assert.ok(p.inv.some(s => s?.id === B.oak_log));
   p.mode = 'creative'; ui.craftingScreen(2, 'Crafting'); assert.notEqual(ui.screen, scr0);   // built again when the mode changed
 });
+
+// ---------- shift quick-move ties bundles by itself (Leif 2026-12-03: "you shouldn't have to manually create a bundle
+// before quick moving using shift") ----------
+const tallyIds = (...arrs) => { const t = {}; const walk = (s) => { if (!s) return; if (Array.isArray(s.items)) s.items.forEach(walk); else t[s.id] = (t[s.id] || 0) + s.n; }; for (const a of arrs) for (const s of a) walk(s); return t; };
+const shift = (ui, arr, i) => ui.clickSlot(arr, i, ev({ shiftKey: true }));
+const inside = (b) => (b?.items || []).map(x => [x.id, x.n]).sort((a, c) => a[0] - c[0]);
+const pairs = (...xs) => xs.sort((a, c) => a[0] - c[0]);
+
+test('shift into a chest ties a loose thing of the same family into a new bundle; identical things just stack', () => {
+  const { ui, p } = makeGame(); const chest = new Array(27).fill(null); ui.chestScreen(chest);
+  chest[5] = { id: B.raw_iron, n: 10 }; p.inv[9] = { id: B.raw_gold, n: 7 }; p.inv[10] = { id: B.raw_iron, n: 3 };
+  shift(ui, p.inv, 10);
+  assert.equal(chest[5].id, B.raw_iron); assert.equal(chest[5].n, 13, 'the same thing stacks, no bundle');
+  shift(ui, p.inv, 9);
+  assert.ok(ui.isBundle(chest[5]), 'tied where the partner lay'); assert.equal(chest[5].id, B.ore_sack);
+  assert.deepEqual(inside(chest[5]), pairs([B.raw_iron, 13], [B.raw_gold, 7]));
+  assert.equal(chest.filter(Boolean).length, 1); assert.equal(p.inv[9], null); assert.equal(ui.itemLoss, undefined);
+});
+
+test('shift out of a chest and hotbar -> main tie bundles in the main inventory, never in the hotbar', () => {
+  const { ui, p } = makeGame(); const chest = new Array(27).fill(null); ui.chestScreen(chest);
+  p.inv[12] = { id: B.pumpkin_seeds, n: 4 }; chest[0] = { id: B.wheat_seeds, n: 5 };
+  shift(ui, chest, 0);
+  assert.equal(p.inv[12].id, B.seed_pouch); assert.deepEqual(inside(p.inv[12]), pairs([B.pumpkin_seeds, 4], [B.wheat_seeds, 5]));
+  p.inv.fill(null); p.inv[2] = { id: B.raw_iron, n: 4 }; chest[0] = { id: B.raw_gold, n: 5 };
+  shift(ui, chest, 0);
+  assert.equal(p.inv[2].id, B.raw_iron, 'the thing equipped in the hotbar stays as it is'); assert.ok(p.inv.slice(9).some(s => s?.id === B.raw_gold && s.n === 5));
+  ui.close(); const q = makeGame(); q.ui.inventory();
+  q.p.inv[0] = { id: B.raw_iron, n: 4 }; q.p.inv[20] = { id: B.raw_gold, n: 5 };
+  shift(q.ui, q.p.inv, 0);
+  assert.equal(q.p.inv[0], null); assert.equal(q.p.inv[20].id, B.ore_sack);
+  // main -> hotbar is equipping: it never makes a bundle there
+  q.p.inv.fill(null); q.p.inv[0] = { id: B.pumpkin_seeds, n: 2 }; q.p.inv[20] = { id: B.wheat_seeds, n: 5 };
+  shift(q.ui, q.p.inv, 20);
+  assert.ok(q.p.inv.slice(0, 9).some(s => s?.id === B.wheat_seeds && s.n === 5)); assert.equal(q.p.inv[0].n, 2); assert.ok(!q.p.inv.some(s => s && q.ui.isBundle(s)));
+});
+
+test('shift ties food and keeps every unit\'s own data; the option off or a machine slot changes nothing', () => {
+  const { ui, p, game } = makeGame(); const chest = new Array(27).fill(null); ui.chestScreen(chest);
+  chest[0] = { id: B.bread, n: 3, name: 'Mum\'s bread' }; p.inv[9] = { id: B.cooked_meat, n: 2, fr: { t: 5 } };
+  shift(ui, p.inv, 9);
+  assert.equal(chest[0].id, B.food_bunch);
+  assert.equal(chest[0].items.find(x => x.id === B.bread).name, 'Mum\'s bread'); assert.deepEqual(chest[0].items.find(x => x.id === B.cooked_meat).fr, { t: 5 });
+  game.settings.autoBundle = false; chest.fill(null); chest[0] = { id: B.raw_iron, n: 2 }; p.inv[9] = { id: B.raw_gold, n: 2 };
+  shift(ui, p.inv, 9); assert.equal(chest[0].n, 2); assert.equal(chest[1].id, B.raw_gold);
+  game.settings.autoBundle = true;
+  // quick moves into a machine's slots never tie (the machine must keep reading its slot)
+  const machine = [{ id: B.coal, n: 2 }, null]; const s = { id: B.charcoal, n: 3 };
+  assert.equal(ui.moveInto(s, machine, 0, 2), 0); assert.equal(machine[0].id, B.coal); assert.equal(machine[1].id, B.charcoal);
+});
+
+test('shift ties across both halves of a double chest, with no free slot at all; what does not fit stays', () => {
+  const { ui, p } = makeGame(); const L = Array.from({ length: 27 }, () => ({ id: B.dirt, n: 64 })), R = Array.from({ length: 27 }, () => ({ id: B.dirt, n: 64 }));
+  R[4] = { id: B.raw_iron, n: 40 }; ui.chestScreen([L, R]); p.inv[9] = { id: B.raw_gold, n: 40 };
+  const before = tallyIds(p.inv, L, R);
+  shift(ui, p.inv, 9);
+  assert.equal(R[4].id, B.ore_sack); assert.equal(stackCount(R[4]), 64); assert.equal(p.inv[9].n, 16, 'the rest stays where it was');
+  assert.deepEqual(tallyIds(p.inv, L, R), before); assert.equal(ui.itemLoss, undefined);
+  L[0] = null; R[4] = { id: B.raw_iron, n: 3 }; shift(ui, p.inv, 9);
+  assert.equal(R[4].id, B.ore_sack, 'the partner in the right half is preferred over an empty slot in the left'); assert.equal(L[0], null);
+  // a stack too big for any bundle is not boxed up
+  R[4] = { id: B.raw_iron, n: 64 }; p.inv[9] = { id: B.raw_gold, n: 2 }; shift(ui, p.inv, 9); assert.equal(R[4].id, B.raw_iron); assert.equal(L[0].id, B.raw_gold);
+});
+
+test('random shift quick-moves conserve every item, full inventory included', () => {
+  const kinds = [B.raw_iron, B.raw_gold, B.coal, B.wheat_seeds, B.pumpkin_seeds, B.red_flower, B.yellow_flower, B.arrow, B.bread, B.cooked_meat, B.iron_ingot, B.feather, B.dirt, B.cobblestone];
+  let x = 12345; const rnd = (n) => { x = (Math.imul(x, 1103515245) + 12345) >>> 0; return (x >>> 8) % n; };
+  for (let round = 0; round < 40; round++) {
+    const { ui, p } = makeGame(); const chest = new Array(27).fill(null); const fill = round % 2 ? 1 : 3;
+    for (const arr of [p.inv, chest]) for (let i = 0; i < arr.length; i++) if (rnd(4) < fill) arr[i] = { id: kinds[rnd(kinds.length)], n: 1 + rnd(64) };
+    if (round % 3) ui.chestScreen(chest); else ui.inventory();
+    const before = tallyIds(p.inv, chest);
+    for (let k = 0; k < 200; k++) {
+      const arr = round % 3 && rnd(2) ? chest : p.inv, i = rnd(arr.length); if (!arr[i]) continue;
+      shift(ui, arr, i);
+      assert.deepEqual(tallyIds(p.inv, chest), before, `round ${round} click ${k}`);
+    }
+    assert.equal(ui.itemLoss, undefined); ui.close();
+  }
+});
+
+test('shift-crafting stows its output the same way: into a family bundle, else tied with a loose partner', () => {
+  const { ui, p } = makeGame(); ui.inventory(); p.inv[20] = { id: B.gold_ingot, n: 2 };
+  const grid = [...ui.watchArrs].find(a => a.length === 4 && a !== p.armor); grid[0] = { id: B.iron_ingot, n: 2 };
+  const g0 = elFor(ui, grid, 0); g0.onmousedown(ev({ isTrusted: undefined })); ui.lastClick = null; g0.onmousedown(ev({ isTrusted: undefined }));   // pick up and put back: the result shows
+  const out = slotsOf(ui).find(e => e._cls.has('big'));
+  out.onmousedown(ev({ shiftKey: true }));
+  assert.ok(ui.isBundle(p.inv[20]), 'tied with the gold');
+  assert.equal(tallyIds(p.inv)[B.iron_nugget], 18); assert.equal(tallyIds(p.inv)[B.gold_ingot], 2); assert.equal(grid[0], null);
+});
+
+test('taking things out of a carried bundle leaves them loose (they do not hop straight back in)', () => {
+  const { ui, p } = makeGame(); ui.inventory();
+  p.inv[9] = { id: B.ore_sack, n: 1, items: [{ id: B.raw_iron, n: 4 }, { id: B.raw_gold, n: 5 }] };
+  ui.takeFromBundle({ arr: p.inv, i: 9 }, 1, [], { toInv: true });
+  assert.ok(p.inv.some(s => s?.id === B.raw_gold && s.n === 5), 'shift-take: loose'); assert.equal(stackCount(p.inv[9]), 4);
+  ui.spillBundle({ arr: p.inv, i: 9 });
+  assert.ok(p.inv.some(s => s?.id === B.raw_iron && s.n === 4), 'spill: loose'); assert.ok(!p.inv.some(s => s && ui.isBundle(s)));
+});
+
+test('splitting a stack of mixed dishes into a bundle keeps each portion\'s own recipe', async () => {
+  const S = await import('../src/stacking.js');
+  const dish = +Object.keys(ITEMS).find(id => ITEMS[id].kitchenFood);
+  const { ui } = makeGame(); const st = { id: dish, n: 0 };
+  S.setDishRuns(st, [{ food: { hunger: 1 }, n: 3 }, { food: { hunger: 2 }, n: 2 }]); st.n = 5;
+  const box = { id: B.food_bunch, n: 1, items: [] };
+  const count = (...ss) => { const t = {}; for (const s of ss) for (const r of S.dishRuns(s)) t[r.food.hunger] = (t[r.food.hunger] || 0) + r.n; return t; };
+  assert.equal(ui.bundlePut(box, st), 5); assert.deepEqual(count(...box.items), { 1: 3, 2: 2 });
+  const rest = { ...box.items[0] }; S.setDishRuns(rest, S.dishRuns(box.items[0]));
+  const small = { id: B.food_bunch, n: 1, items: [{ id: B.bread, n: 61 }] };
+  assert.equal(ui.bundlePut(small, rest), 3);
+  assert.deepEqual(count(rest, small.items[1]), { 1: 3, 2: 2 }, 'nothing lost or doubled'); assert.deepEqual(count(small.items[1]), { 1: 1, 2: 2 }, 'the top portions went');
+});
+
+test('pickup keeps each thing\'s own data and puts essence-bearing drops into the family bundle too', async () => {
+  const { unitsOf: units } = await import('../src/magic/essence.js');
+  const { ui, p } = makeGame(); p.inv[12] = { id: B.bread, n: 3 };
+  assert.equal(ui.pickup(B.bread, 2, { fr: { t: 7 } }), 0);
+  assert.equal(p.inv[12].n, 5); assert.equal(units(p.inv[12]).filter(u => u.fr?.t === 7).reduce((a, u) => a + u.n, 0), 2, 'the warm ones stay warm');
+  const q = makeGame(); q.p.inv[12] = { id: B.ore_sack, n: 1, items: [{ id: B.raw_gold, n: 3 }] };
+  assert.equal(q.ui.pickup(B.raw_iron, 2, { ess: { q: 0.05 } }), 0);
+  assert.equal(stackCount(q.p.inv[12]), 5, 'as a shift quick-move would'); assert.deepEqual(units(q.p.inv[12].items[1])[0].ess, { q: 0.05 });
+});

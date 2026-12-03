@@ -1,5 +1,5 @@
 // Pixel UI: HUD, inventory/crafting/chest/kiln/arcane screens, title/pause/settings/death, chat, lore books.
-import { markOf, drawMark, propName } from './itemprops.js';
+import { markOf, drawMark, propName, normalizeGive } from './itemprops.js';
 import { ITEMS, BLOCKS, BY_NAME as B, TIERS, TEX } from './blocks.js';
 import { TILE, COLS, ICON_STYLED } from './textures.js';
 import { matchRecipe, SMELT, FUEL, RECIPES, craftResult, consumeGrid, smeltSource } from './recipes.js';
@@ -623,11 +623,11 @@ export class UI {
     const b = slot?.arr[slot.i]; if (!b || !this.isBundle(b) || (this.cursor && !o.toInv)) return false;
     let node = b; const chain = [b]; for (const j of path) { node = node?.items?.[j]; if (!node?.items) return false; chain.push(node); }
     if (!node.items?.[k]) return false;
-    const r = this.watch('bundle:take', () => {
+    const r = this.watch('bundle:take', () => {   // shift-take: taken out on purpose, it stays loose (never straight back in)
       const x = node.items[k];
       let got;
       if (o.one && x.n > 1) got = this.takeTop(x, 1); else got = node.items.splice(k, 1)[0];
-      if (o.toInv) { const left = this.toInv(got); if (left > 0) { if (node.items.includes(x)) x.n += left; else node.items.splice(k, 0, got); } }
+      if (o.toInv) { const left = this.toInv(got, false); if (left > 0) { if (node.items.includes(x)) x.n += left; else node.items.splice(k, 0, got); } }
       else this.cursor = got;
       for (let c = chain.length - 1; c > 0; c--) if (!chain[c].items.length && freeContainer(chain[c])) chain[c - 1].items.splice(chain[c - 1].items.indexOf(chain[c]), 1);   // an emptied wrapping inside unwraps
       if (!b.items.length && freeContainer(b)) slot.arr[slot.i] = null;
@@ -641,7 +641,7 @@ export class UI {
   spillBundle(slot) {
     return this.watch('bundle:spill', () => {
       const b = slot.arr[slot.i]; if (!this.isBundle(b)) return false;
-      for (let j = (b.items || []).length - 1; j >= 0; j--) { const x = b.items[j]; this.toInv(x); if (!x.n) b.items.splice(j, 1); }
+      for (let j = (b.items || []).length - 1; j >= 0; j--) { const x = b.items[j]; this.toInv(x, false); if (!x.n) b.items.splice(j, 1); }
       if (!b.items.length && freeContainer(b)) slot.arr[slot.i] = null;
       slot.onChange?.(); this.clickSfx('pop'); this.refresh(); this.drawCursor(); this.screen?.redraw?.();
       return true;
@@ -1096,8 +1096,12 @@ export class UI {
     if (!bundleAccepts(b, st)) return 0;   // another family, or no family: refused (the click swaps instead)
     const room = counted(b) ? roomIn(b) : CAPACITY - this.bundleCount(b), k = Math.min(room, st.n); if (k <= 0) return 0;
     if (isBookStack(b)) { for (let j = 0; j < k; j++) b.items.push(tailCopy(st, 1)); b.items = sortBooks(b.items); st.n -= k; return k; }   // each book keeps all its data
-    const same = !st.items && b.items.find(x => x.id === st.id && !x.items && canMerge(x, st)); if (same) { mixInto(same, st, k); same.n += k; } else b.items.push(tailCopy(st, k));
-    st.n -= k;
+    if (!st.items && Array.isArray(st.dishes)) {   // a stack of mixed dishes carries one recipe per portion: moved by the dish rules, the top ones first
+      const same = b.items.find(x => !x.items && dishJoins(x, st)); if (same) joinDish(same, st, k); else if (k < st.n) b.items.push(splitDish(st, k)); else { b.items.push({ ...st }); st.n = 0; }
+    } else {
+      const same = !st.items && b.items.find(x => x.id === st.id && !x.items && canMerge(x, st)); if (same) { mixInto(same, st, k); same.n += k; } else b.items.push(tailCopy(st, k));
+      st.n -= k;
+    }
     if (isBasket(b)) sortBasket(b, this.game.ticks | 0);   // the food that spoils soonest on top: eaten first
     return k;
   }
@@ -1382,10 +1386,11 @@ export class UI {
   // (main inventory) starts a family bundle there. Returns what did not fit (the caller leaves it on the ground).
   pickup(id, n, extra) {
     const p = this.game.player, d = ITEMS[id], fam0 = famOf(id), BUN = containerFor(fam0);
-    const plain = !extra || !Object.keys(extra).length || fam0 === 'books' || fam0 === 'food';   // a book keeps all its data in a book stack
+    // essence, material and freshness are each unit's own data (bundles keep them); a book keeps all of its in a book stack
+    const plain = !extra || Object.keys(extra).every(k => ['ess', 'm', 'units', 'fr', 'pr'].includes(k)) || fam0 === 'books' || fam0 === 'food';
     if (!d || !plain || BUN === undefined || this.game.settings?.autoBundle === false || !this.bundleable({ ...(extra || {}), id, n }) || this.isBundle({ id })) return p.give(id, n, extra);
     const max = d.maxStack || 64, fam = this.familyOf(id), st = { ...(extra || {}), id, n };
-    for (let i = 0; i < 36 && st.n; i++) { const s = p.inv[i]; if (s && s.id === id && !s.ench && !s.items && s.n < max && sameExtra({ ...s, n: 0 }, { id, n: 0 })) { const k = Math.min(st.n, max - s.n); s.n += k; st.n -= k; } }
+    for (let i = 0; i < 36 && st.n; i++) { const s = p.inv[i]; if (s && s.id === id && !s.ench && !s.items && s.n < max && canMerge(s, st)) { const k = Math.min(st.n, max - s.n); mixInto(s, st, k); s.n += k; st.n -= k; } }
     const into = (pred) => { for (let i = 0; i < 36 && st.n; i++) { const b = p.inv[i]; if (this.isBundle(b) && pred(b)) { const k = this.bundlePut(b, st); if (k) this.stowed(i, id, b); } } };
     into(b => (b.items || []).some(x => x.id === id));
     if (fam) into(b => b.items?.length && this.bundleFamily(b) === fam);
@@ -1398,7 +1403,7 @@ export class UI {
         if (k0 === loose.n) { p.inv[j] = b; this.bundlePut(b, st); this.stowed(j, id, b); }
       }
     }
-    const { id: _i, n: _n, ...ex } = st;
+    const { id: _i, n: _n, ...ex } = st.n ? tailCopy(st, st.n) : st;   // what is left keeps only its own units' data
     const left = st.n ? p.give(id, st.n, Object.keys(ex).length ? ex : null) : 0;
     this.refresh();
     return left;
@@ -1475,14 +1480,34 @@ export class UI {
     redraws.push(main.redraw, hot.redraw, sb.redraw);
     return sec;
   }
-  moveInto(stack, arr, from, to, mergeOnly = false) {
+  moveInto(stack, arr, from, to, mergeOnly = false, bundle = true) {
     const max = ITEMS[stack.id].maxStack || 64;
     // Leif: "when I shift-click and move things, it should auto move into bundles too": a matching family container
     // already in the destination takes the thing first (quiver for arrows, basket or bunch for food...), then stacks
-    if (stack.n > 0 && this.game.settings?.autoBundle !== false && !Array.isArray(stack.items)) for (let i = from; i < to && stack.n > 0; i++) { const b = arr[i]; if (b && b !== stack && this.isBundle(b) && bundleAccepts(b, stack)) this.bundlePut(b, stack); }
+    if (bundle && stack.n > 0 && this.game.settings?.autoBundle !== false && !Array.isArray(stack.items)) for (let i = from; i < to && stack.n > 0; i++) { const b = arr[i]; if (b && b !== stack && this.isBundle(b) && bundleAccepts(b, stack)) this.bundlePut(b, stack); }
     for (let i = from; i < to && stack.n; i++) { const s = arr[i]; if (s && s !== stack && s.n < max && this.stacks(s, stack)) this.joinInto(s, stack, Math.min(stack.n, max - s.n)); }
+    if (!mergeOnly && bundle) this.tieInto(stack, arr, from, to);
     if (!mergeOnly) for (let i = from; i < to && stack.n; i++) if (!arr[i]) { arr[i] = { ...stack }; stack.n = 0; }
     return stack.n;
+  }
+  // Leif 2026-12-03: "when you quick move ... bundles should be created automatically": a different loose thing of the
+  // same family lying in the destination is tied with the moved one into a new free container, in the partner's slot.
+  // Only where things are stored: a screen's stores (chest, pile, packs) and the main inventory; never the hotbar,
+  // armour, offhand or a machine's slots, which must keep reading the thing itself.
+  tieInto(stack, arr, from = 0, to = arr.length) {
+    if (this.game.settings?.autoBundle === false || !(stack.n > 0) || stack.items || !this.bundleable(stack)) return false;
+    if (arr === this.game.player.inv) from = Math.max(from, 9); else if (!this.screen?.pools?.includes(arr)) return false;
+    const fam = famOf(stack.id), cid = containerFor(fam); if (cid === undefined) return false;
+    for (let i = from; i < to; i++) {
+      const s = arr[i];
+      if (!s || s === stack || s.items || !this.bundleable(s) || famOf(s.id) !== fam) continue;
+      if (s.id === stack.id && !(fam === 'books' && (ITEMS[s.id].maxStack || 64) <= 1)) continue;   // the same thing just stacks
+      const box = { id: cid, n: 1, items: [] };
+      if (this.bundlePut(box, { ...s }) !== s.n || !this.bundlePut(box, stack)) continue;   // the partner alone fills it: leave both
+      arr[i] = box; if (arr === this.game.player.inv) this.stowed(i, stack.id, box);
+      return true;
+    }
+    return false;
   }
 
   // how many of this stack the inventory can still take (the way player.give fills it)
@@ -1500,15 +1525,24 @@ export class UI {
       if (d.armor && !p.armor[d.armor.slot]) { p.armor[d.armor.slot] = s; arr[i] = null; this.lastStats = null; return; }
       if (/shield|totem/.test(d.name) && p.offhand && !p.offhand[0]) { p.offhand[0] = s; arr[i] = null; return; }
     }
+    // main -> hotbar still goes into a matching bundle already there (it acts as its next thing), but never makes one
     const left = src === p.inv ? (si < 9 ? this.moveInto(s, p.inv, 9, 36) : this.moveInto(s, p.inv, 0, 9)) : this.toInv(s);
     if (!left) arr[i] = null;
     if (src === p.armor) this.lastStats = null;
   }
   // into the player's inventory from a container: main inventory first, then the hotbar (merging first everywhere)
-  toInv(s) {
-    const p = this.game.player; this.moveInto(s, p.inv, 0, 36, true);
-    if (s.n) this.moveInto(s, p.inv, 9, 36); if (s.n) this.moveInto(s, p.inv, 0, 9);
+  toInv(s, bundle = true) {
+    const p = this.game.player; this.moveInto(s, p.inv, 0, 36, true, bundle);
+    if (s.n) this.moveInto(s, p.inv, 9, 36, false, bundle); if (s.n) this.moveInto(s, p.inv, 0, 9, false, bundle);
     return s.n;
+  }
+  // shift-crafted things: into a family bundle, onto their stacks, tied with a loose partner, else the classic give
+  stowCrafted(made) {
+    if (!this.bundleable(made)) return this.giveBack(made);
+    const { id, n, ...extra } = made, a = normalizeGive(id, Object.keys(extra).length ? extra : null);
+    const st = { ...(a ? a.extra : extra), id: a ? a.id : id, n };
+    this.moveInto(st, this.game.player.inv, 0, 36, true); this.tieInto(st, this.game.player.inv);
+    this.giveBack(st);
   }
 
   craftingScreen(size, title) {
@@ -1548,7 +1582,7 @@ export class UI {
       if (!out[0]) return;
       if (e.shiftKey) {
         let guard = 64;
-        while (out[0] && guard-- && this.roomFor(out[0]) >= out[0].n) { const m = craftOnce(); if (!m) break; this.giveBack(m); recompute(); }
+        while (out[0] && guard-- && this.roomFor(out[0]) >= out[0].n) { const m = craftOnce(); if (!m) break; this.stowCrafted(m); recompute(); }
       } else {
         const r = out[0];
         if (this.cursor && famOf(r.id) === 'books' && grid.some(g => g && famOf(g.id) === 'papers' && ITEMS[g.id].name !== 'paper')) return;   // a book with papers inside is its own: an empty hand takes it
@@ -1813,7 +1847,7 @@ export class UI {
     scr.quickMove = (arr, i, src = arr) => {
       const s = arr[i]; if (!s) return;
       if (src === items) { if (!this.toInv(s)) arr[i] = null; return; }
-      this.moveInto(s, items, 0, items.length, true);
+      this.moveInto(s, items, 0, items.length, true); this.tieInto(s, items);
       while (s.n > 0) { let j = items.indexOf(null); if (j < 0) { j = items.length; items.push(...new Array(PILE_PAGE).fill(null)); } items[j] = { ...s }; s.n = 0; }
       arr[i] = null; build();
     };
@@ -1859,7 +1893,7 @@ export class UI {
     scr.redraw = () => redraws.forEach(f => f());
     scr.pools = stores;   // double-click gathers from the chest too
     // into the chest: top up matching stacks in both halves first, then the first free slot (left half first)
-    const intoChest = (s) => { for (const a of stores) this.moveInto(s, a, 0, a.length, true); for (const a of stores) if (s.n) this.moveInto(s, a, 0, a.length); return s.n; };
+    const intoChest = (s) => { for (const a of stores) this.moveInto(s, a, 0, a.length, true); for (const a of stores) this.tieInto(s, a); for (const a of stores) if (s.n) this.moveInto(s, a, 0, a.length); return s.n; };
     scr.quickMove = (arr, i, src = arr, si = i) => {
       const s = arr[i]; if (!s) return;
       if (!stores.includes(src) && fits && !fits(s)) return this.invQuickMove(arr, i, src, si, false);   // not for this shelf: hotbar <-> main as usual
