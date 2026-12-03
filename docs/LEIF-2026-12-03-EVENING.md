@@ -24,3 +24,9 @@ Then:
 "do all of them and teh mdoular procedural building and accessories and rooms with purpsoe system .each room in the
 generation systm has purpose. every thing like a farm too. adn everytihn gonnects together all of th ethigns someone need
 sto live there"
+
+Then (loot and brewing):
+"and loot genration need sto be so much better. the loot isthe same in every crate. and rooms need spurpose. i want beer
+and brewery and rinks in the game made in coldrens and barrels to hold it. also wine. for trade. and grapes. and ther
+sohuld eb differnet levels of wealth and fdiffernet loot. and sohuld an abaondend houe have fresh bread? no of course
+not. it mustbe logica."
