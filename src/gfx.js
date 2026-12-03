@@ -24,13 +24,13 @@ export const GFX_CAMS = {
 const q = () => new URLSearchParams(typeof location !== 'undefined' ? location.search : '');
 export const gfxSeed = () => q().get('seed') || '7';
 
-// parse "castle" or "x,y,z,yaw,pitch[,time]" (y may be "_": above the ground)
+// parse "castle" or "x,y,z,yaw,pitch[,time]" (y may be "_": 20 above the ground, or "+N": N above it)
 export function parseCam(s) {
   if (!s) return { cam: 'spawn' };
   if (GFX_CAMS[s]) return { cam: s };
   const a = s.split(',');
   if (a.length < 5) return { cam: 'spawn' };
-  return { x: +a[0], y: a[1] === '_' ? undefined : +a[1], z: +a[2], yaw: +a[3], pitch: +a[4], time: a[5] != null ? +a[5] : undefined };
+  return { x: +a[0], y: a[1] === '_' || a[1][0] === '+' ? undefined : +a[1], above: a[1][0] === '+' ? +a[1] : undefined, z: +a[2], yaw: +a[3], pitch: +a[4], time: a[5] != null ? +a[5] : undefined };
 }
 
 export function installGfx(game) {

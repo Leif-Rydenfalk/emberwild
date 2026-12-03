@@ -277,12 +277,28 @@ function oreOn(baseName, col, n = 5) {
 function ore(base, col) { return oreOn('stone', col); }
 
 function dirtP(rp = PAL.dirt, pebbles = true) {
+  // 2026-12-03 (Leif: "the texture obviously repeats"): soil with almost no broad blobs (those are what the eye
+  // locks onto when a 16 px tile repeats) and the character in fine grain: a tight fbm, per-pixel jitter, small
+  // dark clods with a lit lip, grit, roots and a few stones. Wrapping, so blocks tile without a seam.
   return (img, r) => {
-    const H = fbm(r, [[4, 4, 0.5], [8, 8, 0.5]]);
-    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) px(img, x, y, pick(rp, 0.2 + H[at(x, y)] * 0.6 + lightOf(H, x, y) * 0.8));
-    // clods: 2x1 dark with lit top, plus small warm pebbles
-    for (let k = 0; k < 6; k++) { const x = (r() * 16) | 0, y = (r() * 16) | 0; pxw(img, x, y, rp[1]); pxw(img, x + 1, y, rp[1]); pxw(img, x, y - 1, rp[3]); }
-    if (pebbles) for (let k = 0; k < 2; k++) { const x = (r() * 16) | 0, y = (r() * 16) | 0; pxw(img, x, y, hex('#9a8270')); pxw(img, x + 1, y, hex('#76604e')); }
+    const H = fbm(r, [[2, 2, 0.1], [4, 4, 0.3], [8, 8, 0.6]]), n = rp.length;
+    const t = new Float32Array(256);
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+      const i = at(x, y); t[i] = 0.46 + (H[i] - 0.5) * 0.5 + lightOf(H, x, y) * 0.55 + (r() - 0.5) * 0.3;
+    }
+    // clods: a 2x2 dark mass with a lit upper-left lip and a deeper shadow lower-right
+    for (let k = 0, m = 5 + ((r() * 3) | 0); k < m; k++) {
+      const x = (r() * 16) | 0, y = (r() * 16) | 0;
+      t[at(x, y)] += 0.3; t[at(x + 1, y)] -= 0.05; t[at(x, y + 1)] -= 0.05; t[at(x + 1, y + 1)] -= 0.3; t[at(x + 2, y + 1)] -= 0.12; t[at(x + 1, y + 2)] -= 0.12;
+    }
+    for (let i = 0; i < 256; i++) px(img, i & 15, i >> 4, rp[Math.max(0, Math.min(n - 1, Math.floor(t[i] * n)))]);
+    // a root fibre (pale, curved, 4-6 px) in about a third of the tiles
+    if (r() < 0.34) { let x = (r() * 16) | 0, y = (r() * 16) | 0; const dx = r() < 0.5 ? 1 : -1; for (let s = 0, L = 4 + ((r() * 3) | 0); s < L; s++) { pxw(img, x, y, mix(rp[n - 2], [190, 160, 118], 0.35).map(Math.round)); pxw(img, x, y + 1, rp[0]); x += dx; if (r() < 0.5) y += r() < 0.5 ? 1 : -1; } }
+    if (pebbles) for (let k = 0, m = 1 + ((r() * 2) | 0); k < m; k++) {
+      const x = (r() * 16) | 0, y = (r() * 16) | 0;   // a small stone: lit top-left, shadow below-right
+      pxw(img, x, y, hex('#b0a08c')); pxw(img, x + 1, y, hex('#8a7a68')); pxw(img, x, y + 1, hex('#7a6a58')); pxw(img, x + 1, y + 1, hex('#3e3024'));
+    }
+    for (let k = 0; k < 5; k++) pxw(img, (r() * 16) | 0, (r() * 16) | 0, rp[n - 1]);   // grit
   };
 }
 function turfTop(rp) {
@@ -352,13 +368,13 @@ function sandP(base, o = {}) {
   for (let k = 0; k < 7; k++) { const f = (o.wet ? 0.62 : 0.82) + k * (o.wet ? 0.045 : 0.045), c = shade(b0, f); T.push(mix(c, o.wet ? [70, 66, 62] : [138, 98, 58], Math.max(0, 3 - k) * 0.06).map(Math.round)); }
   const mineral = o.mineral || [[96, 88, 80, 255], [70, 62, 58, 255], [128, 92, 64, 255]];
   return (img, r, vk = 0) => {
-    const N = fbm(r, [[2, 2, 0.45], [4, 4, 0.35], [8, 8, 0.2]]), D = vnoise(r, 4);
+    const N = fbm(r, [[2, 2, 0.08], [4, 4, 0.3], [8, 8, 0.62]]), D = vnoise(r, 4);   // 2026-12-03: no broad blobs, they made the tile's repeat obvious
     const kind = o.wet ? 0 : [0, 1, 0, 2, 1, 3, 0, 2][vk & 7];   // 0 plain, 1 ripples, 2 pits, 3 mineral dusting
     const cyc = 2 + ((r() * 2) | 0), amp = 1 + r() * 1.6, ph = r() * 6.283, lean = r() < 0.5 ? 1 : -1;
     const t = new Float32Array(256);
     for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
       const i = at(x, y), g = r();
-      let v = 3.2 + (N[i] - 0.5) * (o.wet ? 1 : 1.25) + lightOf(N, x, y) * 1.4;
+      let v = 3.2 + (N[i] - 0.5) * (o.wet ? 0.9 : 0.95) + lightOf(N, x, y) * 1.5;
       v += g < 0.1 ? -1 : g > 0.93 ? 0.9 : (g - 0.5) * (o.wet ? 0.35 : 0.7);   // grains: most pixels jitter, a few step a whole tone
       if (kind === 1) {   // wind ripples: crest lit (top-left light), lee in shade, a thin dark trough
         const p = 6.283 * (cyc * y + lean * amp * Math.sin(6.283 * x / 16 + ph)) / 16, s = Math.sin(p);
@@ -777,22 +793,38 @@ Object.assign(painters, {
   grass_side: (i, r) => { painters.dirt(i, r); grassFringe(i, r, N_GRASS, TINT_PLAN.grass_top[1], (x, y, f) => { if (y < 16) px(i, x, y, shade(get(i, x, y), f)); }); },
   snowy_grass_side: turfSide(PAL.snow, 4),
   snow_block: (i, r) => {
-    const H = fbm(r, [[2, 2, 0.5], [4, 4, 0.5]]);
-    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) px(i, x, y, pick(PAL.snow, 0.35 + H[at(x, y)] * 0.55 + lightOf(H, x, y) * 2));
-    for (let k = 0; k < 4; k++) pxw(i, (r() * 16) | 0, (r() * 16) | 0, [255, 255, 255, 255]);
+    // 2026-12-03 (Leif: "I don't want the one pixel snow features ... maybe 2x2"): soft drifts quantised to 2x2 cells
+    // (snow reads as packed powder, not pixel noise), cool blue shade in the hollows, a few 2x2 glints
+    const H = fbm(r, [[2, 2, 0.3], [4, 4, 0.7]]), c2 = vnoise(r, 8);
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+      const q = at(x, y), j = at(x & ~1, y & ~1);
+      px(i, x, y, pick(PAL.snow, 0.56 + (H[j] - 0.5) * 0.3 + (c2[j] - 0.5) * 0.1 + (H[j] - H[at((x & ~1) - 2, (y & ~1) - 2)]) * 0.5));
+    }
+    for (let k = 0; k < 3; k++) { const x = ((r() * 8) | 0) * 2, y = ((r() * 8) | 0) * 2; for (const [dx, dy] of [[0, 0], [1, 0], [0, 1], [1, 1]]) pxw(i, x + dx, y + dy, [255, 255, 255, 255]); }
+    for (let k = 0; k < 2; k++) { const x = ((r() * 8) | 0) * 2, y = ((r() * 8) | 0) * 2; for (const [dx, dy] of [[0, 0], [1, 0], [0, 1], [1, 1]]) pxw(i, x + dx, y + dy, PAL.snow[0]); }
   },
   ice: (i, r) => {
     // clear ice (Leif 2026-11-29: "ice looks like shit"): a see-through blue body (alpha ~0.55, deeper toward the
     // bottom-left), two diagonal sheen streaks, crisp white fracture lines and a few frost pixels; the shader adds the
     // blue depth, Fresnel mirror and the glints on the bright texels
+    // 2026-12-03 (Leif: "fix the spiky ice texture ... large natural cracks"): no diagonal streaks or hooked marks (they
+    // repeated and read spiky); instead a soft cloudy body and long wandering fractures that wrap round the tile and
+    // fork once, so the crack carries on into the neighbouring block
     const rp = R('#4f86da', '#6c9ee8', '#8cb8f4', '#b4d4fc', '#e4f2ff');
-    const H = fbm(r, [[2, 2, 0.6], [4, 4, 0.4]]);
+    const H = fbm(r, [[2, 2, 0.5], [4, 4, 0.5]]);
     for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
-      const st = ((x - y + 20) % 16), streak = st < 1 ? 0.35 : st === 9 ? 0.2 : 0;
-      px(i, x, y, alpha(pick(rp, 0.12 + H[at(x, y)] * 0.45 + streak), Math.round(128 + H[at(x, y)] * 30 + streak * 90)));
+      const h = H[at(x, y)], L = lightOf(H, x, y);
+      px(i, x, y, alpha(pick(rp, 0.18 + h * 0.42 + L * 1.1), Math.round(122 + h * 34 + (L > 0.08 ? 28 : 0))));
     }
-    crack(i, r, alpha(hex('#f4faff'), 236), alpha(hex('#9cc4f4'), 190), 2, 6);
-    for (let k = 0; k < 5; k++) pxw(i, (r() * 16) | 0, (r() * 16) | 0, [250, 253, 255, 240]);
+    const fracture = (x, y, dx, dy, len, depth) => {
+      for (let s = 0; s < len; s++) {
+        pxw(i, x, y, alpha(hex('#f4faff'), 238)); pxw(i, x + 1, y + 1, alpha(hex('#7aa8e8'), 170));   // bright seam, blue shadow lip
+        const u = r(); if (u < 0.45) x += dx; else if (u < 0.6) y += dy; else { x += dx; y += dy; }
+        if (depth && s === (len >> 1) && r() < 0.8) fracture(x, y, -dx, dy, len >> 1, 0);
+      }
+    };
+    fracture((r() * 16) | 0, (r() * 16) | 0, r() < 0.5 ? 1 : -1, r() < 0.5 ? 1 : -1, 18 + ((r() * 8) | 0), 1);
+    for (let k = 0; k < 3; k++) { const x = (r() * 15) | 0, y = (r() * 16) | 0; pxw(i, x, y, [250, 253, 255, 240]); pxw(i, x + 1, y, [220, 238, 255, 220]); }   // 2x1 frost
   },
   sand: sandP('#e8c890'), wet_sand: sandP('#a68a68', { wet: true }),
   gravel: gravelP([R('#6a6c76', '#7a7c86', '#8a8c95', '#9a9ca4'), R('#6e6258', '#7e7166', '#8e8174', '#9e9084'), R('#5c5c66', '#686872', '#74747e', '#80808a')]),
@@ -831,10 +863,10 @@ Object.assign(painters, {
     for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) { const L = lightOf(H, x, y); px(i, x, y, pick(rp, 0.12 + H[at(x, y)] * 0.5 + (L > 0.12 ? 0.45 : L * 1.2))); }
   },
   oak_planks: planks(WOOD.oak), birch_planks: planks(WOOD.birch), pine_planks: planks(WOOD.pine),
-  oak_log: logSide(hex('#563a26')),   // 2026-11-30: deeper, richer brown (was a grey #5e5044 close to the leaves' value)
+  oak_log: logSide(hex('#85542e'), null, false, 'furrow', { hi: 1.3 }),   // 2026-11-30: deeper, richer brown (was a grey #5e5044 close to the leaves' value)
   oak_log_top: logTop(C.oak, hex('#6b4a2b')),
   birch_log: logSide(hex('#ece8dc'), hex('#3a3632'), true), birch_log_top: logTop(C.birch, hex('#e4e0d4')),
-  pine_log: logSide(hex('#52301e'), null, false, 'plated', { inner: 1 }), pine_log_top: logTop(C.pine, hex('#4a3020')),
+  pine_log: logSide(hex('#6e3c22'), null, false, 'plated', { inner: 1, hi: 1.3 }), pine_log_top: logTop(C.pine, hex('#4a3020')),
   oak_leaves: leaves(null, { ramp: N_LEAF }), birch_leaves: leaves(null, { ramp: N_LEAF_LIGHT }), pine_leaves: leaves(null, { ramp: N_LEAF_DARK }),
   glass: (i) => {
     clear(i);
