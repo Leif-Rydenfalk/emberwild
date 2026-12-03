@@ -304,6 +304,9 @@ test('glimmer: funnel, spout, thrower and crafting press move items; powered iro
   use(4, Y1, 5); g.run(6); assert.equal(g.blockEntity(6, Y1, 5, 'chest').items[0].id, B.torch);
   const th = O.orientedId(B.thrower, 2); w.set(5, Y1, 9, th); w.set(4, Y1, 9, B.stone_lever); g.blockEntity(5, Y1, 9, 'chest').items[0] = { id: B.arrow, n: 1 };
   use(4, Y1, 9); g.run(6); assert.equal(g.entities.projectiles.length, 1);
+  g.blockEntity(5, Y1, 9, 'chest').items[0] = { id: B.quiver, n: 1, items: [{ id: B.arrow, n: 2 }] };   // a quiver a funnel carried in
+  use(4, Y1, 9); g.run(6); use(4, Y1, 9); g.run(6); assert.equal(g.entities.projectiles.length, 2, 'it shoots out of the quiver');
+  assert.equal(g.blockEntity(5, Y1, 9, 'chest').items[0].items[0].n, 1);
   const cr = O.orientedId(B.auto_crafter, 2); w.set(5, Y1, 13, cr); w.set(6, Y1, 13, B.chest); w.set(4, Y1, 13, B.stone_lever);
   const pbe = g.blockEntity(5, Y1, 13, 'crafter'); pbe.items[0] = { id: B.oak_planks, n: 2 }; pbe.items[3] = { id: B.oak_planks, n: 2 };
   use(4, Y1, 13); g.run(6); assert.equal(g.blockEntity(6, Y1, 13, 'chest').items[0]?.id, B.stick); assert.equal(pbe.items[0].n, 1);

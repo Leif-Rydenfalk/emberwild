@@ -19,6 +19,7 @@ import { shaped, shapeless, craftResult, FUEL } from '../../recipes.js';
 import { orientedId, facingOf, baseOf, DIRS } from '../../orient.js';
 import { trapToggle, gateToggle } from '../../building.js';
 import { shear } from '../../animals.js';
+import { freeContainer } from '../../stacking.js';
 
 export const GLIM = BAL.PARITY.GLIM;   // classic numbers live in src/balance.js
 const K = (x, y, z) => x + ',' + y + ',' + z;
@@ -403,8 +404,15 @@ function act(g, S, x, y, z, id) {
   }
   const be = g.blockEntity?.(x, y, z, 'chest'); if (!be?.items) return;
   const full = be.items.map((s, i) => (s ? i : -1)).filter(i => i >= 0); if (!full.length) { g.audio?.play?.('click'); return; }
-  const i = full[Math.floor(Math.random() * full.length)], s = be.items[i], d = ITEMS[s.id];
-  const use = () => { if (--s.n <= 0) be.items[i] = null; };
+  const i = full[Math.floor(Math.random() * full.length)];
+  let s = be.items[i], d = ITEMS[s.id];
+  let use = () => { if (--s.n <= 0) be.items[i] = null; };
+  // a quiver in a thrower (a funnel can carry an auto-tied one here) shoots its next arrow, not itself
+  const quiver = k === 'thrower' && d.holds === 'arrows' && s.items?.length ? s : null;
+  if (quiver) {
+    s = quiver.items[quiver.items.length - 1]; d = ITEMS[s.id];
+    use = () => { if (--s.n <= 0) quiver.items.pop(); if (!quiver.items.length && freeContainer(quiver)) be.items[i] = null; };
+  }
   if (k === 'dropper') { const into = containerAt(g, tx, ty, tz), sid = s.id; if (into) { if (insertOne(into, s)) { use(); g.events?.emit?.('funnel', x, y, z, sid); } return; } dropOut(g, tailCopy(s, 1), x, y, z, f); use(); g.events?.emit?.('funnel', x, y, z, sid); g.audio?.play?.('click'); return; }
   // thrower: the classic dispenser behaviours
   const cur = w.get(tx, ty, tz), T = g.THREE;
