@@ -40,8 +40,8 @@ const FAR_AIM = 400, FAR_AIM_MAX = 12, FAR_AIM_HOLD = 30000, FAR_AIM_DWELL = 500
 const BAND_BELOW = 6, BAND_ABOVE = 30;         // surface band around the 2D surface height (blocks)
 // cubic chunks: section geometry lives in pooled region buffers of REG_XZ x REG_Y x REG_XZ sections (src/secpool.js);
 // ?reg=XxY overrides (reg=8x4: 128-block-wide regions, fewer draw calls, coarser frustum culling)
-const OREGLINT = () => globalThis.EW_OREGLINT ?? !/[?&]oreglint=0(&|$)/.test(globalThis.location?.search || '');   // (a function: a shot script flips globalThis.EW_OREGLINT and calls buildTileInfo for an A/B)   // round 15: ore texels glint (not the rock round them); ?oreglint=0 turns it off
-const CAGEFIX = () => globalThis.EW_CAGEFIX ?? !/[?&]cagefix=0(&|$)/.test(globalThis.location?.search || '');   // lantern iron stays dark; ?cagefix=0 = the old emissive body
+const OREGLINT = () => globalThis.EW_OREGLINT ?? /[?&]oreglint=1(&|$)/.test(globalThis.location?.search || '');   // (a function: a shot script flips globalThis.EW_OREGLINT and calls buildTileInfo for an A/B)   // round 15: ore texels glint (not the rock round them); ?oreglint=1 turns it on (default off: the A/B was inconclusive)
+const CAGEFIX = () => globalThis.EW_CAGEFIX ?? /[?&]cagefix=1(&|$)/.test(globalThis.location?.search || '');   // lantern iron stays dark; ?cagefix=1 turns the dark cage on (default off, unverified)
 const TILEDRIFT = () => globalThis.EW_TILEDRIFT ?? /[?&]tiledrift=1(&|$)/.test(globalThis.location?.search || '');   // round 15: low-frequency tint drift on natural ground (default off until A/B'd)
 const REGQ = String(globalThis.location?.search || '').match(/[?&]reg=(\d+)x(\d+)/);
 const REG_XZ = REGQ ? +REGQ[1] : 4, REG_Y = REGQ ? +REGQ[2] : 4;
