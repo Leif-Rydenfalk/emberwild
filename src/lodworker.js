@@ -12,7 +12,7 @@ import { importSource } from './mcimport/blend.js';
 import { structureSteps, roadMask, setBlockColours, treeBoxes, streetTexels, siteList, siteKey, siteSections } from './lod/structures.js';
 import { setupBlocks, meshSteps, siteSource, packPart, setWaterSides } from './lod/farmesh.js';
 import { treeSprites, setTreeColours } from './lod/treesprites.js';
-import { forestBlock, tileGround, setForestColours } from './lod/forestgen.js';
+import { forestBlock, tileGround, texelView, setForestColours } from './lod/forestgen.js';
 import { TreeLib } from './lod/treelib.js';   // far trees: the chunk's pooled tree models, meshed once (lod/farforest.js draws them as instances)   // far tiles' trees as voxel instances (lod/farforest.js draws them)   // far trees as pixel-art sprites of their real models (lod/fartrees.js draws them)
 import { computeHorizon, cellHeights } from './lod/horizon.js';   // horizon occlusion tables (lod.js horizon)     // far detail meshed here, with the chunk mesher
 import { patchSteps, patchSource, patchLight, rle, unrle, PATCH } from './lod/surfgen.js';
@@ -80,10 +80,14 @@ export function* sampleSteps(sample, x0, z0, size, box, gen = null) {
   // to the highest of them (its colour too: snow caps and rock faces on the ridge), so the true mountain
   // silhouettes stand against the sky at 8-16 km
   const peaks = s >= 128 && box, po = s * 0.25;
+  // far forest tiles (cells of 8 and 16): the flora's view of every texel (biome, climate, roads and settlements, the
+  // surface block), so the tile's trees need no terrain column of their own (lod/forestgen.js texelView)
+  const fv = box && s >= 8 && s <= 16 ? new Array(G * G) : null;
   for (let j = 0; j < G; j++) for (let i = 0; i < G; i++) {
     const sx = x0 + (i - 1 + off) * s, sz = z0 + (j - 1 + off) * s;
     let q = sample(sx, sz);
     const k = j * G + i;
+    if (fv && q.c) { const c = q.c, bd = WG.BIOMES?.[c.biome] || {}; fv[k] = { biome: bd.magic ? 'magical_forest' : bd.name, climate: { temp: c.T, humid: c.Hm, magic: bd.magic ? Math.max(0.9, c.magic || 0) : Math.min(c.magic || 0, 0.5), sub: c.sub, blight: c.blight || 0, war: c.war }, noTrees: !!(c.road || c.settle > 0.05 || c.imp > 0.25), surfaceBlock: q.top, surfaceY: c.h }; }
     let h = q.h, r = q.r, g = q.g, b = q.b;
     const wet = q.water > q.h;
     if (peaks && !wet) {
@@ -172,7 +176,7 @@ export function* sampleSteps(sample, x0, z0, size, box, gen = null) {
     if (h < minY) minY = h; if (top > maxY) maxY = top;
     if (i === G - 1) yield;
   }
-  return { data, minY, maxY, ms: performance.now() - t0, lifts };
+  return { data, minY, maxY, ms: performance.now() - t0, lifts, fv };
 }
 
 // Preview tile: exact samples at every PV-th texel (plus the last), the texels between filled bilinearly in
@@ -312,14 +316,14 @@ if (IS_WORKER) {
   const postTrees = (job) => { if (job.size / N <= TREE_CELL && gen?.flora?.treesIn) treeJobs.push(job); };
   // a far tile's trees (cells of 8 and 16 blocks: ~770 to ~1540 blocks) as voxel instances on the tile's own ground
   // (lod/forestgen.js), ~40 ms a turn; the tile's heights are copied before its data goes to the main thread
-  const postForest = (job, d, lf) => {
+  const postForest = (job, d, lf, fv = null) => {
     const s = job.size / N;
     if (!FOREST_CELL || job.dim !== 0 || s <= TREE_CELL || s > FOREST_CELL || !gen?.flora?.treesFar || !lf) return;
     const g = new Float32Array(T * T * 2);   // the bare ground (height without the canopy lift, water)
     for (let k = 0; k < T * T; k++) { g[k * 2] = d[k * 4] - lf[k]; g[k * 2 + 1] = d[k * 4 + 1]; }
     let any = false; for (let k = 0; k < lf.length && !any; k++) any = lf[k] > 0;
     if ((curForest && curForest.job.key === job.key) || forestJobs.some(q => q.key === job.key)) return;   // a re-sent tile: one job (lod/farforest.js takes the lift off once)
-    forestJobs.push({ forest: true, key: job.key, epoch: job.epoch, x: job.x, z: job.z, size: job.size, ground: tileGround(g, T, job.x, job.z, s, job.box, 2), lat: Math.max(16, s * 2), lift: any ? lf : null });
+    forestJobs.push({ forest: true, key: job.key, epoch: job.epoch, x: job.x, z: job.z, size: job.size, ground: tileGround(g, T, job.x, job.z, s, job.box, 2), lat: Math.max(16, s * 2), view: fv ? texelView(fv, T, job.x, job.z, s, job.box) : null, lift: any ? lf : null });
   };
   let forestJobs = [], curForest = null, forestTurns = 0, forestDone = 0, forestErr = '';
   let treeLib = new TreeLib(); const libSent = new Set();   // library meshes (key|f) this worker sent in this epoch
@@ -335,12 +339,12 @@ if (IS_WORKER) {
       if (bi < 0) return false;
       const job = forestJobs.splice(bi, 1)[0]; curForest = { job, i: 0, inst: [], used: null, mi: 0, meshes: [] };
     }
-    const c = curForest, j = c.job, B = 64, n = Math.ceil(j.size / B), t0 = performance.now();
+    const c = curForest, j = c.job, B = 64, n = Math.ceil(j.size / B), t0 = performance.now(), s0 = j.size / N;
     if (j.epoch !== epoch) { curForest = null; return true; }
     beat('forest ' + j.key + ' ' + c.i); forestTurns++;
     while (c.i < n * n && performance.now() - t0 < 40) {   // 64 x 64 blocks for ~40 ms a turn
       const bx = c.i % n, bz = Math.floor(c.i / n);
-      try { const r = forestBlock(gen, j.x + bx * B, j.z + bz * B, B, j.ground, j.lat, treeLib); if (r) c.inst.push(r); } catch (err) { forestErr = String(err && err.message || err).slice(0, 160); }   // a block that fails shows no trees
+      try { const r = forestBlock(gen, j.x + bx * B, j.z + bz * B, B, j.ground, j.view ? s0 : j.lat, treeLib, j.view); if (r) c.inst.push(r); } catch (err) { forestErr = String(err && err.message || err).slice(0, 160); }   // a block that fails shows no trees
       c.i++;
     }
     if (c.i < n * n) return true;
@@ -612,7 +616,7 @@ if (IS_WORKER) {
         beat('tile ' + job.key + ' ' + job.size);
         const t = sampleTile(sampler(gen, job.dim), job.x, job.z, job.size, job.box, null);   // roads come with the structure job (route planning is slow)
         if (ck) cachePut('tiles', ck, { d: t.data.slice(), minY: t.minY, maxY: t.maxY, lf: t.lifts });
-        postForest(job, t.data, t.lifts); t.lifts = undefined;
+        postForest(job, t.data, t.lifts, t.fv); t.lifts = undefined; t.fv = undefined;
         post({ t: 'tile', key: job.key, epoch: job.epoch, ...t }, [t.data.buffer]);
       } catch (err) { post({ t: 'fail', key: job.key, epoch: job.epoch, err: String(err && err.stack || err).slice(0, 300) }); }   // never stall the queue
     }

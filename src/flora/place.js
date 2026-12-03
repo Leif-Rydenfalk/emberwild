@@ -316,7 +316,8 @@ export function treesIn(gen, x0, z0, x1, z1, models = false) {
 // tree stands where its voxel tree will. Height and reach are the pooled model's own.
 // opt.ground(x, z) -> the base y the far terrain draws there, or NaN for no tree (water, rock, road): then the column
 // is not computed at all; biome, climate, roads and settlements come from a lattice of opt.lat blocks (nearest point),
-// opt.view(x, z) -> a flora view ({ biome, climate, noTrees }) there (default: the column's full flora view).
+// opt.view(x, z) -> a flora view ({ biome, climate, noTrees }) there (default: the column's full flora view); opt.cells: the
+// lattice is cells of opt.lat blocks seen at their centres (a far tile's texels: lod/forestgen.js texelView).
 // opt.lib(key, cols) -> the tree library's id of a pooled model (lod/treelib.js; key: the pool key, cols: its roots and
 // trunk + crown as the chunk stamps them); without it the model field is -1.
 // -> Float32Array [x, y (base), z, top (crown top above the base), reach, leaves, log, conifer, model, rot + 4 * mirror]*
@@ -328,7 +329,8 @@ export function treesFar(gen, x0, z0, x1, z1, opt = {}) {
   const W = world(gen.seed, 0), s = W.s, sea = gen.sea ?? SEA_DEFAULT, out = [];
   const view = (x, z) => gen._floraView(gen.col(x, z));
   const LAT = opt.lat || 16, lat = new Map(), ground = opt.ground || null;   // flora views on a LAT-block lattice
-  const latV = (i, j) => { const key = i * 65536 + j; let v = lat.get(key); if (v === undefined) { const f = opt.view ? opt.view(i * LAT, j * LAT) : gen._floraView(gen._compute(i * LAT, j * LAT)); v = { kind: effectiveKind(f.biome, f.climate), biome: f.biome, climate: f.climate, noTrees: f.noTrees, surfaceBlock: f.surfaceBlock, surfaceY: f.surfaceY, water: -1 }; lat.set(key, v); } return v; };
+  const CELL = !!opt.cells, ch = CELL ? LAT / 2 : 0;   // opt.cells: lattice CELLS (the far tile's texels), viewed at their centres; a tree takes its own cell
+  const latV = (i, j) => { const key = i * 65536 + j; let v = lat.get(key); if (v === undefined) { const f = opt.view ? opt.view(i * LAT + ch, j * LAT + ch) : gen._floraView(gen._compute(i * LAT, j * LAT)); v = { kind: effectiveKind(f.biome, f.climate), biome: f.biome, climate: f.climate, noTrees: f.noTrees, surfaceBlock: f.surfaceBlock, surfaceY: f.surfaceY, water: -1 }; lat.set(key, v); } return v; };
   const latKind = (i, j) => latV(i, j).kind;
   const one = (x, z, layer) => {
     const LY = LAYER[layer], salt = LY[0], MAX = LY[1], PR = LY[2], EXT = LY[3], giant = layer === 'g';
@@ -337,7 +339,7 @@ export function treesFar(gen, x0, z0, x1, z1, opt = {}) {
     // the 4 lattice corners' kinds bound the density from above: the exact column is computed only for the trees that can
     // pass (first without the noise fields: most candidates of open land stop here)
     const lx = Math.floor(x / LAT), lz = Math.floor(z / LAT);
-    const k0 = latKind(lx, lz), k1 = latKind(lx + 1, lz), k2 = latKind(lx, lz + 1), k3 = latKind(lx + 1, lz + 1);
+    const k0 = latKind(lx, lz), k1 = CELL ? k0 : latKind(lx + 1, lz), k2 = CELL ? k0 : latKind(lx, lz + 1), k3 = CELL ? k0 : latKind(lx + 1, lz + 1);
     const top = (k) => { const P = profile(k); return giant ? P.giant * GMAX : P.density * MAX * 1.45; };
     if (p >= Math.max(top(k0), top(k1), top(k2), top(k3))) return null;
     const clump = wnoise(x, z, 15, s + 9), lit = lane(x, z, s) ? 0.15 : 1;
@@ -345,7 +347,7 @@ export function treesFar(gen, x0, z0, x1, z1, opt = {}) {
     let ub = densOf(k0); if (k1 !== k0) ub = Math.max(ub, densOf(k1)); if (k2 !== k0) ub = Math.max(ub, densOf(k2)); if (k3 !== k0) ub = Math.max(ub, densOf(k3));
     if (p >= ub || beaten(x, z, p, salt, s, PR)) return null;
     let smp;
-    if (ground) { const y = ground(x + 0.5, z + 0.5); if (!(y === y)) return null; const v = latV(Math.round(x / LAT), Math.round(z / LAT)); if (v.noTrees) return null; smp = { biome: v.biome, climate: v.climate, surfaceBlock: v.surfaceBlock, surfaceY: y - 1, water: -1 }; }
+    if (ground) { const y = ground(x + 0.5, z + 0.5); if (!(y === y)) return null; const v = CELL ? latV(lx, lz) : latV(Math.round(x / LAT), Math.round(z / LAT)); if (v.noTrees) return null; smp = { biome: v.biome, climate: v.climate, surfaceBlock: v.surfaceBlock, surfaceY: y - 1, water: -1 }; }
     else { smp = view(x, z); if (smp.noTrees) return null; }
     const kind = effectiveKind(smp.biome, smp.climate), P = profile(kind), cov = cover(P, x, z, s);
     if (p >= densOf(kind)) return null;

@@ -542,7 +542,7 @@ export class WorldGen {
       const cover = Math.min(1, bd.dens * 9) * sstep(0.45, 0.15, c.sub);
       col = [lerp(col[0], tint[0], cover), lerp(col[1], tint[1], cover), lerp(col[2], tint[2], cover)];
     }
-    const out = { h: c.hf, r: col[0], g: col[1], b: col[2], water: c.water, biome: c.biome };
+    const out = { h: c.hf, r: col[0], g: col[1], b: col[2], water: c.water, biome: c.biome, top: s, c };   // top, c: the far forest's flora view of the texel (lodworker.js sampleSteps fv)
     if (c.water > c.h && BG.frozenWater(this, c)) out.ice = true;
     const lv = BLOCK_DEFS[s]?.light; if (lv) out.glow = lv;   // LOD: emissive ground (glow moss, magma) glows far off at night
     return out;

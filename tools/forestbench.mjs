@@ -1,9 +1,10 @@
 // Far forest bench (node): per far tile, how long tree placement takes, how many trees, and how well the far trees match
 // the real ones (flora treesIn, the exact chunk placement): precision (far trees on a real tree), recall (real trees with
-// a far tree), base height error. Usage: node tools/forestbench.mjs [seed] [--acc] [--cell 8|16] [--tiles N]
+// a far tree), base height error. Usage: node tools/forestbench.mjs [seed] [--acc] [--cell 8|16] [--tiles N] [--lat]
+// (--lat: biome lattice from terrain columns as before, else the tile's own texels; --warm: time a second pass)
 import { WorldGen } from '../src/worldgen.js';
 import { N, T, sampler, sampleTile } from '../src/lodworker.js';
-import { forestBlock, tileGround, FOREST_STRIDE } from '../src/lod/forestgen.js';
+import { forestBlock, tileGround, texelView, FOREST_STRIDE } from '../src/lod/forestgen.js';
 import { TreeLib } from '../src/lod/treelib.js';
 import { setupBlocks } from '../src/lod/farmesh.js';
 setupBlocks([], null);
@@ -16,9 +17,11 @@ let all = { ms: 0, n: 0, tp: 0, fp: 0, rn: 0, dy: [], same: 0, or: 0 };
 for (const [i, j] of offs) {
   const x0 = Math.floor((sx + i * 1100) / S) * S, z0 = Math.floor((sz + j * 1100) / S) * S;
   const tile = sampleTile(sampler(gen, 0), x0, z0, S, true, null), g = tileGround(tile.data, T, x0, z0, s, true);
+  const tv = !args.includes('--lat') && tile.fv ? texelView(tile.fv, T, x0, z0, s, true) : null;
   const t0 = performance.now(); let L = [];
-  for (let bz = 0; bz < S; bz += 64) for (let bx = 0; bx < S; bx += 64) { const r = forestBlock(gen, x0 + bx, z0 + bz, 64, g, s * 2, lib); if (r) L.push(r); }
-  const ms = performance.now() - t0, n = L.reduce((a, r) => a + r.length / FOREST_STRIDE, 0);
+  for (let bz = 0; bz < S; bz += 64) for (let bx = 0; bx < S; bx += 64) { const r = forestBlock(gen, x0 + bx, z0 + bz, 64, g, tv ? s : s * 2, lib, tv); if (r) L.push(r); }
+  let ms = performance.now() - t0; const n = L.reduce((a, r) => a + r.length / FOREST_STRIDE, 0);
+  if (args.includes('--warm')) { const t1 = performance.now(); for (let bz = 0; bz < S; bz += 64) for (let bx = 0; bx < S; bx += 64) forestBlock(gen, x0 + bx, z0 + bz, 64, g, tv ? s : s * 2, lib, tv); ms = performance.now() - t1; }
   all.ms += ms; all.n += n;
   const f = cell >= 16 ? 4 : 2, used = new Set(); for (const r of L) for (let k = 3; k < r.length; k += FOREST_STRIDE) used.add(r[k]);
   const ms0 = lib.ms; let q = 0; for (const id of used) q += lib.mesh(id, f)?.quads || 0;

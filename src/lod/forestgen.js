@@ -27,6 +27,15 @@ export function tileGround(d, T, x0, z0, s, box, W = 4) {   // W: floats per tex
   };
 }
 
+// the flora view at (x, z) from a far tile's own texels (lodworker.js sampleSteps fv: biome, climate, roads and
+// settlements, surface block of each texel's sample column): the nearest texel, no terrain evaluated
+export function texelView(fv, T, x0, z0, s, box) {
+  const off = box ? 0.5 : 0;
+  return (x, z) => {
+    const i = Math.max(0, Math.min(T - 1, Math.round((x - x0) / s + 1 - off))), j = Math.max(0, Math.min(T - 1, Math.round((z - z0) / s + 1 - off)));
+    return fv[j * T + i] || fv[Math.floor(T * T / 2)];
+  };
+}
 // the flora view of a lattice point from the terrain column alone (worldgen _floraView without the road plan, the
 // compositions and the castle glacis: those plan whole regions on first touch, seconds of worker time far away)
 const liteView = (gen) => (x, z) => {
@@ -37,11 +46,12 @@ const liteView = (gen) => (x, z) => {
 // the trees of [x0, x0 + B) x [z0, z0 + B) on a tile's ground, each as (library model, orientation): lib is the worker's
 // tree library (lod/treelib.js TreeLib); its model ids are local to the worker (the message carries their keys)
 // -> Float32Array [x, y (base), z (the anchor column's centre), model, rot + 4 * mirror]* or null
-export function forestBlock(gen, x0, z0, B, ground, lat, lib) {
+// view: the flora view at a lattice point (default: the terrain column alone, liteView); texelView: the far tile's own
+export function forestBlock(gen, x0, z0, B, ground, lat, lib, view = null) {
   const f = gen?.flora?.treesFar;
   if (typeof f !== 'function') return null;
   const S = 10;   // place.js FAR_STRIDE
-  const t = f(gen, x0, z0, x0 + B, z0 + B, { ground, lat, view: typeof gen._compute === 'function' ? liteView(gen) : null, lib: lib ? (k, cols) => lib.id(k, cols) : null });
+  const t = f(gen, x0, z0, x0 + B, z0 + B, { ground, lat, cells: !!view, view: view || (typeof gen._compute === 'function' ? liteView(gen) : null), lib: lib ? (k, cols) => lib.id(k, cols) : null });
   const n = t.length / S; if (!n) return null;
   const out = new Float32Array(n * FOREST_STRIDE);
   let m = 0;

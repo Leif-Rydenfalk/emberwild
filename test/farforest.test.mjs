@@ -5,7 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { WorldGen } from '../src/worldgen.js';
 import { N, T, sampler, sampleTile } from '../src/lodworker.js';
-import { forestBlock, tileGround, FOREST_STRIDE } from '../src/lod/forestgen.js';
+import { forestBlock, tileGround, texelView, FOREST_STRIDE } from '../src/lod/forestgen.js';
 import { TreeLib, meshModel, packMesh, VSTRIDE, vertexPos } from '../src/lod/treelib.js';
 import { setupBlocks } from '../src/lod/farmesh.js';
 
@@ -35,13 +35,14 @@ test('treesFar (exact columns) places the same trees, models and orientations as
   assert.equal(orient, same, `${orient} of ${same} far trees have the chunk's turn and mirror`);
 });
 
-test('forestBlock: library trees on the far tile ground, flat array', () => {
+for (const mode of ['texels', 'lattice']) test(`forestBlock (${mode}): library trees on the far tile ground, flat array`, () => {
   const S = 512, s = S / N, x0 = Math.floor((sx + 1500) / S) * S, z0 = Math.floor((sz + 2000) / S) * S;
   const tile = sampleTile(sampler(gen, 0), x0, z0, S, true, null), g = tileGround(tile.data, T, x0, z0, s, true);
-  const lib = new TreeLib();
+  assert.ok(tile.fv && tile.fv.length === T * T, 'a far forest tile carries its texels\' flora views');
+  const lib = new TreeLib(), tv = mode === 'texels' ? texelView(tile.fv, T, x0, z0, s, true) : null;
   let n = 0, wet = 0;
   for (let bz = 0; bz < S; bz += 64) for (let bx = 0; bx < S; bx += 64) {
-    const r = forestBlock(gen, x0 + bx, z0 + bz, 64, g, s * 2, lib); if (!r) continue;
+    const r = forestBlock(gen, x0 + bx, z0 + bz, 64, g, tv ? s : s * 2, lib, tv); if (!r) continue;
     assert.ok(r instanceof Float32Array && r.length % FOREST_STRIDE === 0);
     for (let i = 0; i < r.length; i += FOREST_STRIDE) {
       n++;
