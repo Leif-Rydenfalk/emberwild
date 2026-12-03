@@ -17,7 +17,7 @@ import { spawnXp } from './xporbs.js';
 import { canMerge, mixInto } from './magic/essence.js';   // similar ground items bundle, each keeps its essence
 import { arrowHit } from './content/alchemy.js';
 import { litAt, openLight, lightRGBAt } from './sky.js';
-const DROPFIX = /[?&]dropfix=1(&|$)/.test(globalThis.location?.search || '');   // round 15, unverified on a visible drop: default off
+const DROPFIX = !/[?&]dropfix=0(&|$)/.test(globalThis.location?.search || '');   // hue-keeping readable floor + torch breathing: on by default (Leif: drops were pink / purple); ?dropfix=0 is the old per-channel floor
 import { flicker, FK, flickerSeed } from './flicker.js';   // drops in torch light breathe like the terrain's light (round 15)
 import { rollLoot, beginDeath, deathTick } from './mobs/death.js';   // death by body type, loot where the body rests (README "Horror monsters")
 import { difficulty as diffOf } from './spawns.js';
@@ -173,6 +173,16 @@ function riseAhead(w, e, dx, dz) {
   const hw = (e.w || 0.6) / 2 - 0.02, x = e.pos.x + dx * 0.3, z = e.pos.z + dz * 0.3, y = e.pos.y, h = e.h || 1.8;
   if (boxFree(w, x - hw, y + 0.05, z - hw, x + hw, y + 1, z + hw)) return false;          // nothing in the way at the feet
   return boxFree(w, x - hw, y + 1.25, z - hw, x + hw, y + 1.25 + h, z + hw) && boxFree(w, e.pos.x - hw, y + h, e.pos.z - hw, e.pos.x + hw, y + h + 1.25, e.pos.z + hw);   // clear over it, and headroom to rise
+}
+// the light a dropped item is tinted with: the brighter of two cells per channel, lifted to a readable luminance floor.
+// keepHue: scale the colour (hue stays, so grey cobblestone is not tinted pink / purple under a blue night or a warm torch);
+// not keepHue: the old per-channel floor
+export function dropLight(A, B, fl, keepHue = true) {
+  let cr = Math.max(A[0], B[0]), cg = Math.max(A[1], B[1]), cb = Math.max(A[2], B[2]);
+  const lm = cr * 0.299 + cg * 0.587 + cb * 0.114;
+  if (!keepHue) return [Math.max(cr, fl), Math.max(cg, fl), Math.max(cb, fl)];
+  if (lm < fl) { if (lm > 0.02) { const k = Math.min(6, fl / lm); cr *= k; cg *= k; cb *= k; } else { cr = fl; cg = fl * 0.95; cb = fl * 0.85; } }
+  return [cr, cg, cb];
 }
 export class Entities {
   constructor(game) {
@@ -692,10 +702,7 @@ export class Entities {
           const fl = 0.4 / Math.max(0.05, w2.uniforms.exposure?.value || 0.4), glow = BLOCKS[d.id ?? d.stack?.id]?.light ? 3 : 1;
           // the readable floor keeps the HUE (round 15: a per-channel floor of ~1 under a warm 2.3 red read pink / purple):
           // lift the luminance to the floor by scaling, never by adding grey to the weak channels
-          let cr = Math.max(A[0], B2[0]), cg = Math.max(A[1], B2[1]), cb = Math.max(A[2], B2[2]);
-          const lm = cr * 0.299 + cg * 0.587 + cb * 0.114;
-          if (!DROPFIX) { cr = Math.max(cr, fl); cg = Math.max(cg, fl); cb = Math.max(cb, fl); }
-          else if (lm < fl) { if (lm > 0.02) { const k = Math.min(6, fl / lm); cr *= k; cg *= k; cb *= k; } else { cr = fl; cg = fl * 0.95; cb = fl * 0.85; } }
+          const [cr, cg, cb] = dropLight(A, B2, fl, DROPFIX);
           d.litRGB = [cr * glow, cg * glow, cb * glow];
           d.litWarm = Math.max(0, Math.min(1, (cr - cb) / Math.max(cr, 0.05) * 1.4)) * (d.litRGB[0] > 1.15 ? 1 : 0.4);
           d.mesh.material.color.setRGB(d.litRGB[0], d.litRGB[1], d.litRGB[2]); }
