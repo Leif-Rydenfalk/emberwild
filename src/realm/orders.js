@@ -30,7 +30,12 @@
 //              ingredients and bowls in the chests, a lit fire under the pot, seeds, room in the chests, the
 //              settlement's emeralds. Station strength (SERVICES.works.placePower at the station: what you built
 //              round it) speeds the work. Food made feeds your settlement in the world model every hour.
-// Quiet: no screen, no text; motes over the worker (gold: done, grey: wanting) and the classic sounds.
+//                build   (Leif's idea 2) a barn, well, balcony, granary, tower or bedroom, asked at the place it goes:
+//                        use the writ on a wall (it goes out from that face) or on the ground. The part is planned from
+//                        the land (structgen/additions.js: refused with the reason when it does not fit, the sigil kept),
+//                        a villager lays it block by block, paid from chests within ORD.chestR (logs 4 wood, planks 1,
+//                        stone 1); the order ends when it stands. Breaking the block asked on calls the builder off.
+// Quiet but for building (what it needs and when it is done): no screen, no text; motes over the worker (gold: done, grey: wanting) and the classic sounds.
 //   night      (round 4) workers sleep: from dusk to dawn (mobs/folk.js folkPhase 'sleep') the order waits, its worker
 //              goes back to the folk's own night (bed, home) and comes back to the same step in the morning; nobody is
 //              hired at night. The pot still cooks on its fire. Away, the averaged pace already counts whole days.
@@ -54,12 +59,14 @@ import { groupInputs } from '../kitchen/profile.js';
 import { cropStage } from '../villagers/work.js';
 import { dishJoins, joinDish } from '../stacking.js';
 import { folkPhase } from '../mobs/folk.js';
+import { planAddition, ADDITION_NAMES, isSoft, isNatural } from '../structgen/additions.js';
+import { stepsFromCells, advance, nextMat, canPay } from '../villagers/build.js';
 import { DECOR, dkey, markDirty } from '../decor.js';
 
 export const ORD = {
   every: 20, nearR: 96, hireR: 40, chestR: 10, fieldR: 4, farR: 24,
   arrive: 2.4, walkT: 600, rest: 120, waitT: 4800, minWill: 0.2,
-  carry: 64, water: 2, feastT: 600, feastMax: 4, tradeT: 500, tradeLot: 32,
+  carry: 64, water: 2, lay: 3, feastT: 600, feastMax: 4, tradeT: 500, tradeLot: 32,
   maxH: 72, max: 64, refresh: 1200, sleep: true,
   cycleT: { cook: 1600, feast: 2400, farm: 900, move: 500, trade: 1400 },   // ticks a cycle takes at a bare station (until measured)
   growH: 30,                                                                  // game hours a classic crop takes to ripen (away)
@@ -80,12 +87,18 @@ const words = t => new Set(String(t || '').toLowerCase().split(/[^a-z]+/).filter
 // ---------- pure: reading an order ----------
 // the order a sealed text asks for at a block (name) -> kind | null
 export function orderKind(text, block = null) {
+  if (buildOf(text)) return 'build';
   const w = words(text);
   for (const [k, L] of Object.entries(ORDER_WORDS)) if (L.some(x => w.has(x))) return k;
   if (!block) return null;
   if (/pot$/.test(block)) return 'cook';
   if (/^farmland|^rich_farmland|^(wheat|carrots|potatoes|beetroots)_\d$/.test(block)) return 'farm';
   return null;
+}
+// a house part the words ask for ("build me a barn", or just "a well"): its name, else null (Leif's idea 2)
+export function buildOf(text) {
+  const w = words(text), part = ADDITION_NAMES.find(n => w.has(n));
+  return part && (w.size <= 2 || ['build', 'add', 'raise', 'dig'].some(v => w.has(v))) ? part : null;
 }
 // the items an order names ("move the wheat and iron") -> Set of ids, or null for everything
 export function itemFilter(text) {
@@ -282,17 +295,63 @@ function strengthAt(g, x, y, z) {
   return +(1 + 0.6 * cl((pp?.power || 0) / 1)).toFixed(3);
 }
 // a new standing order at a block
+// the plan of an ordered house part at the block asked: the builder's job and what it needs from the chests
+function planBuild(g, part, hit) {
+  const w = g.world, get = (x, y, z) => w.get(x, y, z), p = g.player?.pos;
+  const r = planAddition(part, { get, at: [hit.x, hit.y, hit.z], face: hit.n || [0, 1, 0], from: p ? [p.x, p.y, p.z] : null });
+  if (r.why) return r;
+  const job = { id: `order:${part}:${hit.x},${hit.y},${hit.z}`, kind: 'order', box: r.box, y: r.box.y, steps: stepsFromCells(r.cells, get), i: 0, ap: 0, placed: 0, skipped: 0, scaffold: [], done: false, door: null, beds: 0 };
+  return { part, need: r.need, job, stock: { wood: 0, stone: 0, craft: 0 } };
+}
+const PAYS = { wood: [[/_log$/, 4], [/_planks$/, 1]], stone: [[/^(cobblestone|stone|stone_bricks|mossy_cobblestone|cobbled_duskstone|granite|andesite|diorite|tuff|sandstone)$/, 1]] };
+// one more thing from the chests into the builder's stock (fittings are paid in wood)
+function supply(o, chests, mat) {
+  for (const [re, worth] of PAYS[mat === 'stone' ? 'stone' : 'wood']) for (const c of chests) {
+    const st = c.items.find(s => s && s.n > 0 && !s.ench && !s.items && re.test(nameOf(s.id)));
+    if (st) { takeFrom([c], st.id, 1); o.stock[mat] = (o.stock[mat] || 0) + worth; return true; }
+  }
+  return false;
+}
+// the builder replaces only air, plants, leaves and plain ground: never anything built
+const bare = (w, x, y, z) => { const id = w.get(x, y, z); return isSoft(id) || isNatural(id); };
+const BUILD_CLAIMS = { player: (w, x, y, z) => !bare(w, x, y, z), free: bare, mark() {} };
+function inTheWay(g, x, y, z) {
+  const p = g.player?.pos;
+  return !!p && Math.abs(p.x - (x + 0.5)) < 0.8 && Math.abs(p.z - (z + 0.5)) < 0.8 && y + 1 > p.y && y < p.y + 1.8;
+}
+export function buildStep(g, o, e, chests) {
+  const job = o.job, w = g.world;
+  if (o.ph === 'start') { const n = o.face || [0, 0]; goTo(g, o, e, [o.x + n[0], o.y, o.z + n[1]], 'build'); return; }
+  if (!arrived(g, o, e)) return;
+  for (let k = 0; k < ORD.lay && !job.done; k++) {
+    const s = job.steps[job.ap];
+    if (s && s[3] && inTheWay(g, s[0], s[1], s[2])) return;   // never built into you: the builder waits
+    const mat = nextMat(job);
+    if (mat && job.ap >= job.i && !canPay(o.stock, mat) && !supply(o, chests, mat)) { if (!o.told) { o.told = true; g.ui?.toast?.(`The builder of your ${o.part} needs ${mat === 'stone' ? 'stone' : 'wood'} in a chest by the order`); } refresh(g, o); return want(g, o, e, mat); }
+    const before = job.ap;
+    advance(job, w, BUILD_CLAIMS, o.stock, 1);
+    if (job.ap === before && !job.done) break;
+  }
+  o.told = false; mote(g, o, e, true); e.attackAnim = 4;
+  if (!job.done) return;
+  g.ui?.toast?.(`Your ${o.part} is built${job.skipped ? ` (${job.skipped} blocks left out: something was there)` : ''}`);
+  g.events?.emit?.('realm', 'built', { id: o.id, part: o.part, x: o.x, y: o.y, z: o.z });
+  release(e); O.list.splice(O.list.indexOf(o), 1);
+}
 export function postOrder(g, o, hit) {
   const w = g.world, id = w.get(hit.x, hit.y, hit.z), block = nameOf(id);
   const k = orderKind(o.text, block); if (!k || k === 'follow') return null;
+  let build = null;
+  if (k === 'build') { build = planBuild(g, buildOf(o.text), hit); if (build.why) { g.ui?.toast?.(`Cannot build that here: ${build.why}`); return null; } }
   if (k === 'cook' && !BLOCKS[id]?.potKind) return null;
   if ((k === 'move' || k === 'trade') && !chestBlock(id)) return null;
   if (k === 'farm' && !isFarmland(id) && !cropStage(id) && !isFarmland(w.get(hit.x, hit.y - 1, hit.z))) return null;
   const at = k === 'farm' && cropStage(id) ? { x: hit.x, y: hit.y - 1, z: hit.z } : { x: hit.x, y: hit.y, z: hit.z };
   O.list = O.list.filter(q => { const same = q.x === at.x && q.y === at.y && q.z === at.z && q.dim === (w.dim | 0); if (same) unmarkOrder(g, q); return !same; });   // a new order at the same place replaces the old
-  const rec = { id: O.uid++, k, ...at, dim: w.dim | 0, a: o.a ?? 0.1, from: o.from || 'paper', by: o.by || pkeyOf(g), text: (o.text || '').slice(0, 200),
+  const rec = { id: O.uid++, k, face: hit.n ? [hit.n[0], hit.n[2]] : [0, 0], ...at, dim: w.dim | 0, a: o.a ?? 0.1, from: o.from || 'paper', by: o.by || pkeyOf(g), text: (o.text || '').slice(0, 200),
     items: k === 'move' ? (itemFilter(o.text) ? [...itemFilter(o.text)] : null) : null, dir: o.dir || null, fid: null,
     ph: 'idle', pt: 0, carry: [], made: {}, cycles: 0, cyc: 0, str: 1, away: null, food: 0, why: null, t0: g.ticks | 0 };
+  if (build) Object.assign(rec, build);
   if (O.list.length >= ORD.max) unmarkOrder(g, O.list.shift());
   O.list.push(rec);
   refresh(g, rec);
@@ -318,6 +377,7 @@ function stillThere(g, o) {
   const id = g.world.get(o.x, o.y, o.z); if (id < 0) return true;      // not loaded: it stands until we see otherwise
   if (o.k === 'cook' || o.k === 'feast') return !!BLOCKS[id]?.potKind || (o.k === 'feast' && id > 0);
   if (o.k === 'farm') return isFarmland(id) || fieldCells(g, o).length > 0;
+  if (o.k === 'build') return id > 0;   // breaking the block it was asked on calls the builder off
   return chestBlock(id);
 }
 
@@ -375,6 +435,7 @@ const beside = (c) => [c.x, c.y, c.z];
 // ---------- the marker: a banner of the realm beside the post ----------
 export const MARK_BANNER = { base: 'purple', layers: [['rune', 'yellow']] };
 export function markOrder(g, o) {
+  if (o.k === 'build') return null;   // a banner would stand in the builder's way
   const w = g.world; if (!w || B.decor_anchor_0 === undefined || B.banner === undefined || o.mark) return null;
   const air = (x, y, z) => w.get(x, y, z) === 0, ground = (x, y, z) => { const d = BLOCKS[w.get(x, y, z)]; return !!d?.solid && !d.liquid; };
   for (const dy of [0, 1]) for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, 1], [1, -1], [-1, -1]]) {
@@ -413,7 +474,7 @@ function step(g, o) {
   if (o.ph === 'night') wakeOrder(g, o);
   if (o.ph === 'rest' && t < o.pt) return;
   let e = workerOf(g, o);
-  if (!e) { e = hire(g, o); if (!e) { if (t - (o.lastWant || 0) > 1200) { o.lastWant = t; mote(g, o, null, false); } return; } o.ph = 'idle'; }
+  if (!e) { e = hire(g, o); if (!e) { if (o.k === 'build' && !o.toldNobody) { o.toldNobody = true; g.ui?.toast?.(`No villager is near to build your ${o.part}: bring one within ${ORD.hireR} blocks`); } if (t - (o.lastWant || 0) > 1200) { o.lastWant = t; mote(g, o, null, false); } return; } o.ph = 'idle'; }
   if (o.ph === 'rest' || o.ph === 'idle') o.ph = 'start';
   if (t - (o.rt || 0) > ORD.refresh) { o.rt = t; if (g.idle) g.idle(() => refresh(g, o), 'realm-order-' + o.id); else refresh(g, o); }   // (a pass over the block entities and placePower: idle time)
   const ch = chestsOf(g, o), w = g.world;
@@ -423,6 +484,7 @@ function step(g, o) {
     case 'farm': return farmStep(g, o, e, ch, w, t);
     case 'move': return moveStep(g, o, e, t);
     case 'trade': return tradeStep(g, o, e, ch, t);
+    case 'build': return buildStep(g, o, e, ch);
   }
 }
 function carryTo(g, o, e, chests) {
@@ -577,6 +639,7 @@ function tradeStep(g, o, e, ch, t) {
 
 // home again: each order catches up the hours it stood unwatched, cycle by cycle, with what the chests hold
 export function catchUpOrder(g, o, hours) {
+  if (o.k === 'build') return {};   // a builder works only while the place is there to build on
   const ch = chestsOf(g, o); if (!ch.length || !(hours > 0)) return {};
   const made = {};
   const add = m => { for (const id in m) made[id] = (made[id] || 0) + m[id]; };
@@ -596,7 +659,7 @@ export function catchUpOrder(g, o, hours) {
 // -> true when the order was taken as a standing order (or an oath to your army); false: talk.js carries it as a post
 export function orderByHand(g, e, st) {
   const o = sealedOf(st); if (!o || !e?.folk) return false;
-  const k = orderKind(o.text); if (!k) return false;
+  const k = orderKind(o.text); if (!k || k === 'build') return false;   // a house part is asked for at the house
   if (k !== 'follow' && (o.kind === 'law_book' || o.verbs?.length)) return false;    // a law, or a writ's deeds: carried to the settlement as before
   if (k === 'follow') {
     const r = recruit(g, e, Math.random, { paid: true, extra: Math.round(4 * (o.a || 0)) });

@@ -281,3 +281,36 @@ test('a march leaves a cold campfire and a banner on open ground, never near wha
   g2.world.set(300, 65, 300, B.cobblestone); recordEdit(g2.world, 300, 65, 300, B.cobblestone);
   assert.equal(placeTrace(g2, 300, 300, 65, () => 0.5), null, 'your build is near: no mark');
 });
+
+// ---------- house parts on order (idea 2) ----------
+test('a sealed writ asks for a house part: the builder takes wood and stone from a chest and builds it, block by block', () => {
+  assert.equal(OR.orderKind('Build me a barn'), 'build'); assert.equal(OR.buildOf('a well'), 'well');
+  assert.equal(OR.orderKind('cook well for the hall'), 'cook'); assert.equal(OR.buildOf('the harvest went well this year'), null);
+  OR.resetOrders(); HS.sids = ['own:1'];
+  const g = game(), w = g.world, said = []; g.ui.toast = (m) => said.push(m);
+  g.player.pos = vec(0.5, 65, -8.5);
+  w.set(4, 65, 0, B.chest); const ch = g.blockEntity(4, 65, 0, 'chest');
+  const e = folk(g, 1, -2);
+  const rec = OR.postOrder(g, { ...sealed('build a well').order }, { x: 0, y: 64, z: 0, n: [0, 1, 0] });
+  assert.ok(rec, said.join()); assert.equal(rec.part, 'well'); assert.ok(rec.need.stone > 10 && rec.need.wood > 5);
+  run(g, 10);
+  assert.ok(said.some(m => /needs (stone|wood)/.test(m)), said.join());
+  assert.equal(rec.job.done, false);
+  ch.items[0] = { id: B.cobblestone, n: 64 }; ch.items[1] = { id: B.oak_log, n: 16 };
+  run(g, 400);
+  assert.equal(OR.O.list.includes(rec), false, `built ${rec.job.ap}/${rec.job.steps.length} ${rec.why}`);
+  assert.equal(rec.job.skipped, 0);
+  assert.ok(said.some(m => /well is built/.test(m)), said.join());
+  let water = 0, cobble = 0; for (let x = -2; x <= 2; x++) for (let z = -1; z <= 5; z++) for (let y = 63; y <= 69; y++) { const id = w.get(x, y, z); if (id === B.water) water++; if (id === B.cobblestone) cobble++; }
+  assert.ok(water >= 1 && cobble >= 15, `water ${water} cobble ${cobble}`);
+  assert.ok(inChest(ch, 'cobblestone') < 64 && inChest(ch, 'cobblestone') > 20, 'paid for from the chest');
+  assert.equal(e.orderId, null);
+});
+test('a house part that does not fit is refused with the reason and the sigil is kept', () => {
+  OR.resetOrders();
+  const g = game(), said = []; g.ui.toast = (m) => said.push(m);
+  g.world.set(0, 64, 4, B.oak_planks);
+  assert.equal(OR.postOrder(g, { ...sealed('build a barn').order }, { x: 0, y: 64, z: 0, n: [0, 0, 1] }), null);
+  assert.match(said[0], /Cannot build that here: something is built there/);
+  assert.equal(OR.O.list.length, 0);
+});

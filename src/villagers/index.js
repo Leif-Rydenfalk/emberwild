@@ -23,6 +23,7 @@ import { fieldAt, rankPlaces, decideSettle, SETTLE_MIN, HAMLET_AT, survivorChanc
 import { Claims } from './claims.js';
 import { PathBudget, steerTo } from './path.js';
 import { stepsFromCells, planHouse, planWell, makeJob, beginSteps, stepSome, isPlanning, findSite, advance, damaged, groundAt, FOOT, pending, nextMat, canPay, pay } from './build.js';
+import { planGrowth } from './grow.js';
 import { fieldTask, countFieldWork, doField, fieldSiteOk, findTree, fellTree, findRock, quarry, darkSpot, isHearth, COOK_RAW, COOK_FOOD } from './work.js';
 import { coarseHour, catchUp, HOUR, MAX_HOURS, needOf } from './sim.js';
 import { prosperity, repBonus, restockBonus, giftFor, homeMood } from './trade.js';
@@ -267,6 +268,8 @@ function planNext(g, s) {
     g.events?.emit?.('folk', 'founded', s.id);
   }
   if (vx.kind === 'hamlet' && !vx.founded) return;
+  // the buildings grow with the family: a child, a good harvest, wealth (grow.js)
+  if (planGrowth(s, get, { claimed: (x, z) => VS.claims.claimed(w, x, z, 4, g.ticks), taken: taken(vx), ticks: g.ticks })) g.events?.emit?.('folk', 'grow', s.id);
   // fields: one per three folk (at most six), near the plaza
   if (vx.fields.length < Math.min(6, 1 + Math.floor(ad / 3))) {
     for (let k = 0; k < 6; k++) {
@@ -345,7 +348,7 @@ function upkeep(g, s) {
       g.events?.emit?.('folk', 'built', s.id, j.id);
     }
   }
-  if (vx.jobs.length > 40) vx.jobs = vx.jobs.filter(j => !j.done || j.kind === 'house');
+  if (vx.jobs.length > 40) vx.jobs = vx.jobs.filter(j => !j.done || j.kind === 'house' || j.kind === 'grow');
 }
 
 // ---------- store chests, the camp, roads ----------
