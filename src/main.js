@@ -35,6 +35,7 @@ import './mobs/individual.js'; // every mob an individual: stats around classic,
 import './mobs/ghost.js';     // ghosts: ruins, castles, tombs at night; skull face, fading, their own voices (README "Horror monsters")
 import './mobs/horror.js';     // the voidling family (Voidling, Gaunt, Watcher), the Nightfiend, rotten flesh, nausea (README "Horror monsters")
 import './systems/dreadtrap.js'; // the rift trap of deadly evil castles and their dread sounds (README "Horror monsters" 6)
+import './systems/shelfguard.js';   // haunted shelves defend their books (R349)
 import './pets/index.js';      // pets: stats, bond, home field, lineage, horse stats, cat gifts, portals
 import { Sky, litAt, openLight, lightRGBAt } from './sky.js';
 import { Particles } from './particles.js';   // pixel-sprite particles (2026-11-29): one instanced, alpha-tested renderer

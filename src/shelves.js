@@ -30,7 +30,7 @@ export function shelfBooks(game, x, y, z) {
 // A shelf stack that was emptied before it was broken places empty.
 export function placedShelf(game, x, y, z, stack = null) {
   const be = game.blockEntity(x, y, z, 'bookshelf');
-  be.items = Array.isArray(stack?.books) ? JSON.parse(JSON.stringify(stack.books)) : [{ id: B.book, n: 3 }]; be.filled = true;
+  be.items = Array.isArray(stack?.books) ? JSON.parse(JSON.stringify(stack.books)) : [{ id: B.book, n: 3 }]; be.filled = true; be.mine = true;   // yours: it never guards itself against you
   shelfLook(game, x, y, z);
 }
 // the plain shelf shows its books: 3 or more the full shelf, 1-2 the partly filled look, none the bare boards
