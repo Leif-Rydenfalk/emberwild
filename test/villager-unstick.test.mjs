@@ -22,3 +22,11 @@ test('a hidden obstacle on the only straight line is routed round, not butted ag
   }
   assert.ok(arrived, 'reached the goal, ended at ' + e.pos.x.toFixed(2) + ',' + e.pos.z.toFixed(2));
 });
+
+const K = (x, y, z) => ((x + 32768) * 65536 + (z + 32768)) * 512 + (y + 128);
+test('an avoided cell that is the only way (a 1-wide corridor) is still crossed, not made unreachable', async () => {
+  const { astar } = await import('../src/villagers/path.js');
+  const get = (x, y, z) => (y < 64 ? B.stone : (z !== 0 ? B.stone : 0));   // corridor along x at z=0
+  const p = astar(get, [0, 64, 0], [6, 64, 0], 600, 1.5, new Set([K(3, 64, 0), K(2, 64, 0)]));
+  assert.ok(p && !p.partial, 'path found through the avoided cell');
+});

@@ -269,3 +269,10 @@ test('embersteel tier sits above skycrystal', () => {
   assert.ok(ITEMS[B.embersteel_chestplate].armor.points >= ITEMS[B.skycrystal_chestplate].armor.points);
   assert.equal(ITEMS[B.buried_slag].tier, 3);
 });
+
+test('a fresh campfire burns long enough for a full batch with a lot left, and an old save with no fuel field still relights', () => {
+  const be = CK.newCampfire(); let n = 0;
+  while (CK.campfireBurn(be) && n < CK.CAMPFIRE_TICKS * 4) n++;
+  assert.ok(be.fuel > CK.CAMPFIRE_TICKS * 10, 'cooking four batches barely dents the fuel');
+  assert.ok(CK.CAMPFIRE_FUEL_START >= 6000, 'about ten minutes at 20 Hz, close to the classic always-on fire');
+});

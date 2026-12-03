@@ -28,8 +28,7 @@ export function astar(get, from, goal, max = 600, reach = 1.5, avoid = null) {
         const ny = y + dy;
         if (dy === 1 && blocks(get(x, y + 2, z))) continue;
         if (!standable(get, nx, ny, nz)) continue;
-        if (avoid && avoid.has(K(nx, ny, nz))) continue;   // a cell this walker already got stuck on: route round it
-        const k = K(nx, ny, nz), c = g0 + 1 + (dy ? 0.5 : 0);
+        const k = K(nx, ny, nz), c = g0 + 1 + (dy ? 0.5 : 0) + (avoid && avoid.has(k) ? 12 : 0);   // a cell it got stuck on is costly, not forbidden: round it when there is a way, through it when it is the only way
         if (c < (cost.get(k) ?? Infinity)) { cost.set(k, c); came.set(k, cur); push(c + h(nx, ny, nz), [nx, ny, nz]); }
         break;
       }
@@ -56,7 +55,7 @@ export function steerTo(g, e, goal, budget) {
   if (want && budget.take(g.ticks)) {
     // stuck: the cell it was walking at is blocked in a way the cell rules do not see (a torch on a stair, a fence post,
     // a half step): remember it for a while and path round it (Leif v0.53.134 "why did its pathfinding get stuck here")
-    if (ai.stuck > 30 && ai.path && ai.pi < ai.path.length) { if (!ai.avoid || g.ticks - (ai.avoidT ?? 0) > 600) ai.avoid = new Set(); ai.avoidT = g.ticks; ai.avoid.add(K(...ai.path[ai.pi])); }
+    if (ai.stuck > 30 && ai.path && ai.pi < ai.path.length) { if (!ai.avoid || g.ticks - (ai.avoidT ?? 0) > 600) { ai.avoid = new Set(); ai.avoidT = g.ticks; } ai.avoid.add(K(...ai.path[ai.pi])); }
     ai.pk = key; ai.stuck = 0; ai.pi = 0; ai.pt = g.ticks;
     ai.path = astar((x, y, z) => g.world.get(x, y, z), [Math.floor(e.pos.x), Math.floor(e.pos.y + 0.01), Math.floor(e.pos.z)], goal, budget.max, 1.5, ai.avoid);
   } else if (ai.pk !== key) { ai.path = null; }

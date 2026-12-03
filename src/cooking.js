@@ -96,7 +96,7 @@ export function takeXp(be, rnd = Math.random) {
 // ---- campfire: four slots, fuel burns down, 30 s per item, the cooked item pops out ----
 // Fuel (Leif 2026-11-29: "you throw wood or coal or fuel on it to light it and keep it burning"): a fire burns one fuel a tick,
 // wood and coal thrown on add burn time (a share of what the same item gives a kiln), and it goes out when the fuel is spent.
-export const CAMPFIRE_FUEL_START = 2400, CAMPFIRE_FUEL_MAX = 9600, CAMPFIRE_FUEL_SHARE = 0.75;
+export const CAMPFIRE_FUEL_START = 12000, CAMPFIRE_FUEL_MAX = 24000, CAMPFIRE_FUEL_SHARE = 0.75;
 export const newCampfire = () => ({ slots: [null, null, null, null], cook: [0, 0, 0, 0], fuel: CAMPFIRE_FUEL_START });
 // throw one item on the fire: the ticks it adds (0 when it does not burn or the fire is full)
 export function campfireFuel(be, id) {
