@@ -129,7 +129,8 @@ export class Emitters {
     for (const list of this.secs.values()) for (const e of list) { const dx = e.x - L.x, dy = e.y - L.y, dz = e.z - L.z, d = Math.sqrt(dx * dx + dy * dy + dz * dz); if (d < LIMITS.REACH) { e.d = d; all.push(e); } }   // no copies (no garbage each tick)
     this.n = all.length;
     // occlusion and the emitter's own room, a few per tick (amortised)
-    let probes = (A.probeT | 0) % 4 === 0 ? 1 : 0;   // the room probe (24 rays) is the costly part: one every 4 ticks at most (was every tick: audio.emitters 2.9 ms on Leif's M1; an emitter's room is kept once probed)
+    const nt = this.nTick = (this.nTick | 0) + 1;   // own counter: this system runs on a stride, so a shared probeT can alias with it (never true -> every emitter dry)
+    let probes = nt % 2 === 0 ? 1 : 0;   // the room probe (24 rays) is the costly part: one every 4 ticks at most (was every tick: audio.emitters 2.9 ms on Leif's M1; an emitter's room is kept once probed)
     for (let k = 0; k < 3 && all.length; k++) {
       const e = all[this.occK++ % all.length]; let m = this.meta.get(e.key); if (!m) { m = {}; this.meta.set(e.key, m); }
       try { m.occ = occlusion(w, L.x, L.y, L.z, e.x, e.y, e.z); if (m.wet === undefined && probes-- > 0) { const pr = probe(w, e.x, e.y + 0.5, e.z); m.wet = Math.min(0.5, pr.enclosure * (1 - pr.open) * (1 - pr.absorb) * 0.6); } } catch {}
@@ -137,7 +138,7 @@ export class Emitters {
     }
     for (const e of all) { const m = this.meta.get(e.key) || NO_META, sp = EMIT[e.kind], base = (sp.loop?.level || sp.shot?.vol || 0.05); e.occ = m.occ || 0; e.wet = m.wet || 0; e.score = base * A.att(e, LIMITS.REACH, e.d) * Math.max(0.08, Math.pow(0.55, e.occ)); }   // (= occluded(occ).gain)
     const pick = pickVoices(all); this.virtual = pick.virtual;
-    if (A.probeT % 5 === 0) this.loops(pick.loops);
+    if (nt % 3 === 0) this.loops(pick.loops);
     this.shots(game, pick.shots, dt);
   }
   // the loudest loops as positional beds (source, filter, gain, panner, own reverb send): fade in when they win

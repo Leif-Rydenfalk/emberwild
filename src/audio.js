@@ -109,7 +109,7 @@ export class Audio {
     this.irs = new Map(); this.irKey = null; this.irSlot = false; this.acoustic = null;
     this.muted = {}; this.muteQ = false; this.initErrors = []; this.deferred = []; this.flushQ = false;
     this.lastSet = null; this.brkAcc = null; this.jukeboxUntil = 0; this.lastTick = 0; this.paused = false;
-    this.mobSeen = new WeakMap(); this.armorIds = null; this.bowWas = 0; this.inWaterWas = false; this.chestOpen = null; this.sneakStep = -1; this.craftAt = 0; this.probeT = 0; this.foot = 0; this.hsWas = 0; this.footEvt = new WeakSet(); this.far = { n: 0, x: 0, y: 0, z: 0 };
+    this.mobSeen = new WeakMap(); this.armorIds = null; this.bowWas = 0; this.inWaterWas = false; this.chestOpen = null; this.sneakStep = -1; this.craftAt = 0; this.probeT = 0; try { if (typeof location !== 'undefined' && /[?&]audiofull\b/.test(location.search)) this.stagger = false; } catch {} this.foot = 0; this.hsWas = 0; this.footEvt = new WeakSet(); this.far = { n: 0, x: 0, y: 0, z: 0 };
   }
   start() {
     if (this.ctx) { try { this.ctx.resume?.(); } catch {} return; }

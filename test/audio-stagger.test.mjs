@@ -17,3 +17,18 @@ test('stag: every system runs once per stride; no tick carries all of them', () 
   assert.ok(Math.max(...perTick) <= 3, 'at most 3 of the 4 on one tick: ' + perTick);
   a.stagger = false; assert.ok(a.stag(1, 4) && a.stag(0, 4), 'stagger=false restores every-tick');
 });
+
+test('emitters: room probe and loops run on the stride, whatever parity probeT has', async () => {
+  const { Emitters } = await import('../src/audio/emitters.js');
+  for (const parity of [0, 1]) {
+    const A = { ctx: {}, probeT: parity, L: { x: 0, y: 0, z: 0 }, att: () => 1, now: () => 0 };
+    const em = new Emitters(A); let loops = 0;
+    em.scanStep = () => {}; em.shots = () => {}; em.loops = () => { loops++; };
+    em.secs.set('0,0,0', [{ x: 2.5, y: 0.5, z: 2.5, kind: 'fire', key: 'k' }]);
+    const game = { player: { pos: { x: 0, y: 0, z: 0 } }, world: { get: () => 0 } };
+    // the system runs on odd ticks only (stag(1,2)), so probeT moves by 2 per call: it keeps its parity
+    for (let i = 0; i < 12; i++) { A.probeT += 2; em.tick(game, 0.1); }
+    assert.ok(em.meta.get('k')?.wet !== undefined, 'emitter room probed (probeT parity ' + parity + ')');
+    assert.ok(loops >= 3, 'loops ran: ' + loops);
+  }
+});
