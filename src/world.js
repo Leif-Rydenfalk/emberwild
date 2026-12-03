@@ -3138,7 +3138,7 @@ export class World {
   // Plan ahead (handoff emberwild-diagnosis 2026-12-03, finding 1, fix c; Leif 2026-12-03: "currently the gameplay is shit
   // because of the lag"). Road tiles and scene regions are planned inside whichever worker job first touches them (0.1-9 s
   // in one call, that worker's whole queue frozen). Idle workers now plan where the player will be in ~4 s, sent again on
-  // every 512-block road tile the look-ahead point enters (only that tile and its 2048-block scene region, only while moving), so those calls happen before a job needs them. Plans are a pure
+  // every 512-block road tile the look-ahead point enters (its 3x3 road tiles and its one 2048-block scene region, only while moving), so those calls happen before a job needs them. Plans are a pure
   // function of (seed, position): blocks, saves and multiplayer do not change. Off with ?prewarm=0 (A/B).
   prewarmTick() {
     if (this.dim !== 0 || /[?&]prewarm=0(&|$)/.test(globalThis.location?.search || '')) return;
@@ -3148,7 +3148,7 @@ export class World {
     const v = pl.vel; if (!v || Math.hypot(v.x, v.z) * 20 < 1) return;
     const pt = prewarmPoint(p, v);
     if (pt.key === this._pwKey) return; this._pwKey = pt.key;
-    this.worker.postMessage({ t: 'prewarm', dim: 0, x: pt.x, z: pt.z, r: 0 });   // r 0: the road tile and scene region of that point only
+    this.worker.postMessage({ t: 'prewarm', dim: 0, x: pt.x, z: pt.z, sr: 0 });   // sr 0: the 3x3 road tiles around that point and its one scene region
     this.stats.prewarmSent = (this.stats.prewarmSent || 0) + 1;
   }
 

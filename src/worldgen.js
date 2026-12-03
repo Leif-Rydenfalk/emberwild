@@ -1030,12 +1030,12 @@ export class WorldGen {
   // nearest first, until budgetMs is spent; returns true while there is more to plan within radius tiles. Planning is
   // the slow part of a first visit (a road tile ~0.3-0.5 s, a scene region ~0.3 s); done ahead, chunk requests only
   // read finished plans. Deterministic: the same plans whenever they are made.
-  prewarm(x, z, budgetMs = 20, radius = 2) {
+  prewarm(x, z, budgetMs = 20, radius = 2, sceneR = 1) {
     const t0 = performance.now(), todo = [];
     const tx = Math.floor((x - 256) / 512), tz = Math.floor((z - 256) / 512);
     for (let i = -radius; i <= radius; i++) for (let j = -radius; j <= radius; j++) todo.push([i * i + j * j, 'routes', tx + i, tz + j]);
     const rx = Math.floor((x - 1024) / 2048), rz = Math.floor((z - 1024) / 2048);
-    const sr = Math.min(1, radius);   // radius 0 (the look-ahead point, World.prewarmTick): only the region it falls in
+    const sr = sceneR;   // 0 (the look-ahead point, World.prewarmTick): only the scene region it falls in
     for (let i = -sr; i <= sr; i++) for (let j = -sr; j <= sr; j++) todo.push([(i * i + j * j) * 16 + 1, 'scene', rx + i, rz + j]);
     todo.sort((a, b) => a[0] - b[0]);
     for (const [, kind, a, b] of todo) {

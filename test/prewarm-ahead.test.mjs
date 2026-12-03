@@ -32,7 +32,7 @@ test('after prewarm at the look-ahead point, the job there plans nothing new; co
     const cold = new WorldGen(seed); const c0 = plans(cold); const coldMs = column(cold, x, z);
     assert.ok(plans(cold) > c0, `seed ${seed}: a cold job at (${x},${z}) plans regions inline (${c0} -> ${plans(cold)})`);
     const warm = new WorldGen(seed);
-    const t0 = performance.now(); let n = 0; while (warm.prewarm(x, z, 4, 0)) n++;   // radius 0, as World.prewarmTick asks const warmPlanMs = performance.now() - t0;
+    const t0 = performance.now(); let n = 0; while (warm.prewarm(x, z, 4, 1, 0)) n++; const warmPlanMs = performance.now() - t0;   // as World.prewarmTick asks (sr 0)
     const w0 = plans(warm), jobMs = column(warm, x, z);
     assert.equal(plans(warm), w0, `seed ${seed}: the job after prewarm planned ${plans(warm) - w0} new road tiles / scene regions`);
     console.log(`seed ${seed} (${x},${z}): cold job ${coldMs.toFixed(0)} ms | idle prewarm ${warmPlanMs.toFixed(0)} ms in ${n + 1} slices of 4 ms budget | job after prewarm ${jobMs.toFixed(0)} ms`);
@@ -48,7 +48,7 @@ test('a prewarm message to an idle worker plans right away (no job needed to wak
   const list = [4, 5, 6];   // one small job so the worker has meshed (prewarm waits for the first mesh)
   send({ t: 'load', id: 1, dim: 0, cx: 0, cz: 0, p: 1, list, need: list, data: list, gen: 1, stream: true, vp: list.map(() => 0) });
   await until(() => out.some(m => m.id === 1 && (m.t === 'mesh' || m.t === 'skip') && !m.partial));
-  send({ t: 'prewarm', dim: 0, x: 1300, z: -2600, r: 0 });
+  send({ t: 'prewarm', dim: 0, x: 1300, z: -2600, sr: 0 });
   const stat = async () => { out.length = 0; send({ t: 'wstat' }); await until(() => out.some(m => m.t === 'wstat')); return out.find(m => m.t === 'wstat').s; };
   let s = await stat(); assert.equal(s.prewarm.got, 1);
   const t0 = Date.now(); while ((s = await stat()).prewarm.at) { if (Date.now() - t0 > 180000) throw new Error('prewarm never finished'); await new Promise(r => setTimeout(r, 100)); }

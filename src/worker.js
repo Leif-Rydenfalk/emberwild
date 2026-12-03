@@ -1287,7 +1287,7 @@ function idleWarm() {
     }
     // the region plan around the player, only after this worker's first mesh: one plan item can take seconds
     // (a town or capital), and it must never sit in front of the first ring (v0.51.1: first mesh 24 s on an M1)
-    if (warmAt && gen.prewarm && BOOT.firstMesh !== undefined) { try { more = gen.prewarm(warmAt.x, warmAt.z, 4, warmAt.r); } catch (e) { more = false; } if (!more) warmAt = null; more = true; }
+    if (warmAt && gen.prewarm && BOOT.firstMesh !== undefined) { try { more = gen.prewarm(warmAt.x, warmAt.z, 4, 1, warmAt.sr); } catch (e) { more = false; } if (!more) warmAt = null; more = true; }
     else if (gen.flora?.prewarmFlora) try { more = gen.flora.prewarmFlora(gen.seed, gen, 6, W.BIOMES); } catch (e) { more = false; }
     if (more) idleWarm();
   }, 2);
@@ -1438,7 +1438,7 @@ onmessage = (e) => {
     for (const [cx, cz, lo, hi] of m.list.slice(0, 48)) { const cys = []; for (let cy = lo; cy <= hi; cy++) if (!secs[m.dim].has(secKey(cx, cy, cz))) cys.push(cy); if (cys.length) pregenQ.push({ dim: m.dim, cx, cz, cys, k: 0 }); }
     if (!pending.length) idleWarm();
   } else if (m.t === 'prewarm') {
-    if (m.dim === 0) { warmAt = { x: m.x, z: m.z, r: m.r ?? 1 }; PREWARM.got++; if (!pending.length) idleWarm(); }   // planned once this worker has meshed its first job and its queue is empty (idleWarm)
+    if (m.dim === 0) { warmAt = { x: m.x, z: m.z, sr: m.sr ?? 1 }; PREWARM.got++; if (!pending.length) idleWarm(); }   // planned once this worker has meshed its first job and its queue is empty (idleWarm)
   } else if (m.t === 'dim') {
     curDim = m.dim;
     for (let d = 0; d < 3; d++) colLists[d].clear();   // main reloads everything after a realm change
