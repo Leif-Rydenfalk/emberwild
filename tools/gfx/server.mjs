@@ -14,7 +14,7 @@ const req = createRequire(path.join(os.homedir(), 'ewshot', 'package.json'));   
 const puppeteer = req('puppeteer-core');
 const CHROME = fs.existsSync('/usr/bin/google-chrome') ? '/usr/bin/google-chrome' : '/usr/bin/chromium';
 const ARGS = ['--no-sandbox', '--ignore-gpu-blocklist', '--enable-gpu', '--use-angle=gl-egl', '--enable-webgl', '--disable-background-timer-throttling',
-  '--disable-renderer-backgrounding', '--autoplay-policy=no-user-gesture-required'];
+  '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows', '--autoplay-policy=no-user-gesture-required'];
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.wasm': 'application/wasm',
   '.png': 'image/png', '.jpg': 'image/jpeg', '.ogg': 'audio/ogg', '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.woff2': 'font/woff2', '.otf': 'font/otf', '.txt': 'text/plain' };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -46,6 +46,12 @@ async function page(tree, w, h) {
     pg.on('console', (m) => { const t = m.text(); if (/EW-ERROR|error|Error|failed/.test(t) && P.log.length < 60) P.log.push(t.slice(0, 300)); });
     pg.on('pageerror', (e) => { if (P.log.length < 60) P.log.push('PAGEERROR ' + String(e.message || e).slice(0, 300)); });
   }
+  // at most two pages live (a lane's A and B): every open page runs a whole game, so pages of older trees (other lanes'
+  // runs, older refs) kept drawing on the one GPU, and a page that is not in front gets no animation frames: the fps
+  // probe timed out ("evaluate timed out") on whichever tree was not the newest tab (2026-12-03, four lanes shooting)
+  P.used = Date.now();
+  for (const [k, o] of [...pages].sort((a, b) => b[1].used - a[1].used).slice(2)) { pages.delete(k); o.page.close().catch(() => {}); }
+  await P.page.bringToFront().catch(() => {});
   await P.page.setViewport({ width: w, height: h, deviceScaleFactor: 1 });
   return P;
 }
@@ -70,7 +76,7 @@ async function shot(job) {
   }
   for (const cam of cams) {
     const s = { cam }, c0 = Date.now();
-    const pose = /^[a-z]+$/.test(cam) ? `{ cam: ${JSON.stringify(cam)} }` : (() => { const a = cam.split(','); return `{ x: ${+a[0]}, y: ${a[1] === '_' ? 'undefined' : +a[1]}, z: ${+a[2]}, yaw: ${+a[3]}, pitch: ${+a[4]}, time: ${a[5] != null ? +a[5] : 'undefined'} }`; })();
+    const pose = /^[a-z]+$/.test(cam) ? `{ cam: ${JSON.stringify(cam)} }` : (() => { const a = cam.split(','); return `{ x: ${+a[0]}, y: ${a[1] === '_' || a[1][0] === '+' ? 'undefined' : +a[1]}, above: ${a[1][0] === '+' ? +a[1].slice(1) : 'undefined'}, z: ${+a[2]}, yaw: ${+a[3]}, pitch: ${+a[4]}, time: ${a[5] != null ? +a[5] : 'undefined'} }`; })();
     try {
       s.pos = await ev(P.page, `return ewgfx.pose(${pose})`);
       s.ready = await ev(P.page, `return await ewgfx.ready({ near: ${job.near ?? 4}, maxMs: ${job.readyMs ?? 20000} })`, 30000);
@@ -93,6 +99,10 @@ let idleT = 0, jobs = 0;
 const idleLater = () => { clearTimeout(idleT); idleT = setTimeout(async () => { if (jobs) return; const b = browser; browser = null; pages.clear(); try { await b?.close(); log('idle: Chrome closed, permit released'); } catch {} process.exit(0); }, IDLE_MS); };
 idleLater();
 let busy = Promise.resolve();
+// a newer server.mjs (gfxshot rsyncs it before every run) takes over once no job is left: exit, the next gfxshot starts it
+const SELF = new URL(import.meta.url).pathname, SELF_MT = fs.statSync(SELF).mtimeMs;
+const stale = () => { try { return fs.statSync(SELF).mtimeMs !== SELF_MT; } catch { return false; } };
+const restartSoon = () => setTimeout(async () => { if (jobs) return; log('server.mjs changed: exiting for the new one'); const b = browser; browser = null; pages.clear(); try { await b?.close(); } catch {} process.exit(0); }, 1000);
 http.createServer(async (rq, res) => {
   if (rq.url === '/health') { res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ ok: true, pages: [...pages.keys()] })); return; }
   if (rq.method === 'GET' && serveFile(res, rq.url)) return;
@@ -101,7 +111,7 @@ http.createServer(async (rq, res) => {
     jobs++; clearTimeout(idleT);
     const run = busy.then(() => shot(JSON.parse(body || '{}')));   // one job at a time (one GPU)
     busy = run.catch(() => {});
-    run.finally(() => { if (--jobs === 0) idleLater(); }).catch(() => {});
+    run.finally(() => { if (--jobs === 0) { if (stale()) restartSoon(); else idleLater(); } }).catch(() => {});
     try { const r = await run; res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(r)); }
     catch (e) { res.writeHead(500, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: String(e.message || e) })); }
     return;

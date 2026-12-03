@@ -45,17 +45,20 @@ if (opt.tree) treeA = exportRef(opt.tree);
 // 2. the server (started once, kept running)
 t0 = Date.now();
 const up = () => { try { return ssh(`curl -sf --max-time 3 http://127.0.0.1:${PORT}/health`).includes('"ok"'); } catch { return false; } };
-if (!up()) {
+// (re)start the server when it is not up: it exits by itself when idle and when a newer server.mjs arrived (between A and B)
+const ensure = async () => {
+  if (up()) return;
   ssh(`cd ~/${REMOTE} && (nohup nice -n 5 node server.mjs --port ${PORT} --root ~/${REMOTE} >> server.log 2>&1 &) ; true`);
   for (let i = 0; i < 40 && !up(); i++) await new Promise((r) => setTimeout(r, 250));
   if (!up()) throw new Error('gfx server did not start: ' + ssh(`tail -5 ~/${REMOTE}/server.log`));
-}
+};
+await ensure();
 t('server', t0);
 
 // 3. the shots
 const job = (tree) => JSON.stringify({ tree, seed: opt.seed || '7', cams, w: +(opt.w || 1280), h: +(opt.h || 720), reload: !opt.keep, query: opt.query || '', fpsMs: +(opt.fpsMs || 2000) });
-const run = (tree) => { const s0 = Date.now(); const r = JSON.parse(ssh(`curl -s --max-time 600 -X POST --data-binary @- http://127.0.0.1:${PORT}/shot`, job(tree))); T['req:' + tree] = Date.now() - s0; if (r.error) throw new Error(tree + ': ' + r.error); return r; };
-const A = run(treeA), B = ref ? run(ref) : null;
+const run = async (tree) => { await ensure(); const s0 = Date.now(); const r = JSON.parse(ssh(`curl -s --max-time 600 -X POST --data-binary @- http://127.0.0.1:${PORT}/shot`, job(tree))); T['req:' + tree] = Date.now() - s0; if (r.error) throw new Error(tree + ': ' + r.error); return r; };
+const A = await run(treeA), B = ref ? await run(ref) : null;
 
 // 4. files and the report
 const label = opt.label || new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');

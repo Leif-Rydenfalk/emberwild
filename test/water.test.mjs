@@ -50,7 +50,10 @@ test('chunk shader water paths stay visible (split filter, copy-path body floor 
   const src = readFileSync(new URL('../src/world.js', import.meta.url), 'utf8');
   assert.match(src, /#ifdef WATERONLY\n\s*if \(!\(an > 1\.5 && an < 2\.5\)\) discard;/);
   assert.match(src, /#ifdef NOWATER\n\s*if \(an > 1\.5 && an < 2\.5\) discard;/);
-  assert.match(src, /wT = exp\([^;]*\) \* 0\.[3-6]\d*;/, 'transmittance keeps >= 40 % body colour');
+  // r15: the floor fades with thickness (mix(0.82, 0.55, ..)) and with distance (fog multiplier); the thick-water end must
+  // still keep >= 40 % so the floor shows through (Leif: "you should see the floor")
+  const wt = /wT = exp\([^;]*?\) \* (?:0\.(\d+)|mix\(0\.\d+, 0\.(\d+),)/.exec(src);
+  assert.ok(wt && +('0.' + (wt[1] || wt[2])) >= 0.4, 'transmittance keeps >= 40 % body colour');
   assert.match(src, /t\.a = clamp\(0\.5 /, 'blend path alpha never below half');
   assert.match(src, /if \(bz < -tv\.z - 0\.02\) thick = vWater\.y/, 'depth-less copy falls back to the column depth');
   assert.match(src, /gl\.getError\(\); if \(e !== gl\.NO_ERROR\) \{ this\.grabOff = true;/, 'a failed blit turns the copy off');
@@ -79,4 +82,18 @@ test('surface ring patches over a river carry the real water surface at every le
     assert.equal(anim, m.water.v, 'every ring water vertex has the water shading id');
     assert.ok(m.water.v / 4 < 3000, `merged: ${m.water.v / 4} quads`);
   }
+});
+
+// one water look near and far (Leif v0.53.112: "lod water needs the same water shader ... one material and shader"): the
+// LOD sea takes the chunk water's wave field (same wavelengths along the wind) and Fresnel law from src/lod/watershade.js
+test('the LOD sea uses the chunk water wave field and Fresnel (one look near and far)', async () => {
+  const world = readFileSync(new URL('../src/world.js', import.meta.url), 'utf8');
+  const lodSh = readFileSync(new URL('../src/lod/shaders.js', import.meta.url), 'utf8');
+  const { LOD_WATER_GLSL: W } = await import('../src/lod/watershade.js');
+  const lam = '7.0 / (1.0 + fi * 0.93 + fi * fi * 0.12)', fres = '0.05 + 0.95 * pow(1.0 - max(dot(';
+  assert.ok(world.includes(lam) && W.includes(lam), 'the same five wavelengths (7 .. 1.2 blocks) near and far');
+  assert.ok(world.includes(fres) && W.includes(fres), 'the same Fresnel law near and far');
+  assert.match(W, /uniform vec2 windDir; uniform float windStr;/, 'far waves run with the shared wind');
+  assert.ok((lodSh.match(/c = lodWater\(wb, V, vWorld\.xz, fw\);/g) || []).length === 2, 'both LOD water branches (tiles, sections) use it');
+  assert.ok(!/0\.06 \+ 0\.5 \* pow\(1\.0 - clamp\(-V\.y/.test(lodSh), 'the old LOD-only Fresnel is gone');
 });
