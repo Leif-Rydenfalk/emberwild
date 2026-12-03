@@ -4,6 +4,9 @@
 // modules on graded ground, every entrance joined by paths, trees cleared round the yard).
 // 3: village woodpiles are real store piles (src/storepile.js).
 // 4: crypt stairs to the Deep rise inside small churches, and the Deep's lamps change with depth (src/deep/depth.js).
+// 5: houses composed round their household, a room for each need (structgen/rooms.js: hearth, bedrooms with a bed for
+// everyone, pantry, workshop by trade, washroom, study, shrine, store, joined by doors); yard parts each serve a named need
+// (water, heat, food, waste) with a path to the house; village houses get their own small yard between the plots and lanes.
 // A leaf module with no imports: importing it never changes the order the block registrations load in.
 export const SITE_RULES = { v: 0 };
 // the rule a world made now gets (main.js, server-mp)

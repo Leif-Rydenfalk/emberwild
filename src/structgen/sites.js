@@ -14,6 +14,7 @@ import { wagon } from './economy.js';
 import { makeStyle } from './style.js';
 import { SITE_RULES } from '../siterules.js';
 import { composeYard, YARD_MIX, YARD_R } from './yard.js';
+import { household, composeHouse } from './rooms.js';
 
 export function planHomestead(site, T, seed) {
   const plan = new Plan(site, T), rng = new Rand(site.id, 7601, seed);
@@ -31,6 +32,8 @@ export function planHomestead(site, T, seed) {
   // a starter farmstead (near spawn) always shows the basics: a cold kiln with ore, a workbench, the plot
   if (site.starter) plan.forceTeach = ['cold_kiln', 'workbench'];
   const spec = houseSpec(rng.sub(3), role, P, story);
+  // worlds since siteRules 5: the house is composed round its household, a room for each need (rooms.js)
+  if (SITE_RULES.v >= 5) composeHouse(spec, household(rng.sub(31), { role, farm: true, trade: 'farmer' }), rng.sub(32));
   // the door faces the side whose land lies nearest the floor (Leif 2026-12-01: "how do they evne get up"), the draw breaks ties
   const door0 = rng.int(0, 3), hw0 = Math.max(spec.w, spec.d) >> 1, gy0 = T.ground(cx, cz);
   const door = [0, 1, 2, 3].map(d => { const [dx, dz] = DIRS[d]; let e = 0; for (let k = 3; k <= 7; k += 2) e += Math.abs(T.ground(cx + dx * (hw0 + k), cz + dz * (hw0 + k)) - gy0); return [e + (d === door0 ? -0.5 : 0), d]; }).sort((a, b) => a[0] - b[0])[0][1];

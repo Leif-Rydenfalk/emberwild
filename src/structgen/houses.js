@@ -7,6 +7,7 @@ import { roof, levelSite, DOOR, vines, tower } from './arch.js';
 import { furnish } from './interior.js';
 import { cellar, complex, connectDown } from './below.js';
 import { SITE_RULES } from '../siterules.js';
+import { layoutFloors, ROOMS } from './rooms.js';
 
 const ddxOf = d => DIRS[d][0], ddzOf = d => DIRS[d][1];
 // spec: { x0,z0,x1,z1, y, floors, fh, style, roof, axisX, door, chimney, jetty, rooms, work, P, D, story, porch, seed, ground,
@@ -215,16 +216,25 @@ export function house(plan, s) {
   // the cellar stair: from the inner corner (ix1, iz0) down along the wall toward -x (or -z), when the floor is long enough for a run
   // of 4 steps and a landing; its cells and the opening over it stay clear of furniture on the ground floor
   const cIn = [s.x0 + 1, s.z0 + 1, s.x1 - 1, s.z1 - 1], CD = 4;
+  // rooms with a purpose (rooms.js, worlds since siteRules 5): each storey cut into bays along the ridge, one room each, joined
+  // by doors in plank partitions; the stair (or ladder) and the cellar hatch in an end bay
+  let lay = null;
+  if (s.program && SITE_RULES.v >= 5) {
+    const LC = axisX ? cIn[3] - cIn[1] + 1 : cIn[2] - cIn[0] + 1, runs = nf > 1 && LC >= fh + 2;
+    const stairEnd = nf <= 1 ? -1 : runs ? (axisX ? (ddx > 0 ? 0 : 1) : (ddz > 0 ? 0 : 1)) : (axisX ? 0 : 1);
+    lay = layoutFloors(s.program, s.household || { n: 1 }, { ix0: cIn[0], iz0: cIn[1], ix1: cIn[2], iz1: cIn[3], axisX, dIn: axisX ? doorX - ddx : doorZ - ddz, stairEnd, cellarEnd: s.cellar ? (axisX ? 1 : 0) : -1, stairExtra: runs ? 2 : 1, fh, nf });
+  }
   let cRun = null;
   const runCells = r => Array.from({ length: CD + 1 }, (_, k) => [cIn[2] + r[0] * k, cIn[1] + r[1] * k]);
   const nearDoor = cs => cs.some(([a, b2]) => Math.abs(a - (doorX - ddx)) <= 1 && Math.abs(b2 - (doorZ - ddz)) <= 1);   // never the stairwell inside the door
   if (s.cellar && s.x1 - s.x0 >= 4 && s.z1 - s.z0 >= 4 && s.cellarType !== 'crypt') {
-    for (const r of [[-1, 0], [0, 1]]) if ((r[0] ? cIn[2] - cIn[0] : cIn[3] - cIn[1]) + 1 >= CD + 2 && !nearDoor(runCells(r))) { cRun = r; break; }
+    for (const r of lay ? [axisX ? [0, 1] : [-1, 0]] : [[-1, 0], [0, 1]]) if ((r[0] ? cIn[2] - cIn[0] : cIn[3] - cIn[1]) + 1 >= CD + 2 && !nearDoor(runCells(r))) { cRun = r; break; }
   }
   const cCells = cRun ? runCells(cRun) : [];
   let keepNext = [], doorsNext = [];
   // the dwelling record (architecture tests, villagers): the door, its facing, every room per storey
   const rec = { door: [doorX, y, doorZ], dir: doorD, x0: s.x0, z0: s.z0, x1: s.x1, z1: s.z1, y, floors: nf, fh, role: s.role || 'house', living: !!living, boarded: !!boarded, rooms: [] };
+  if (lay) { rec.household = s.household; rec.merged = lay.merged; rec.axisX = axisX; }
   (plan.dwellings || (plan.dwellings = [])).push(rec);
   s.rec = rec;
   for (let f = 0; f < nf; f++) {
@@ -234,13 +244,13 @@ export function house(plan, s) {
     const w1b = balc && jutDoor ? 1 : 0;
     const doors = (f === 0 ? [[doorX - ddx, doorZ - ddz]] : f === 1 && balc ? [[doorX + ddx * (w1b - 1), doorZ + ddz * (w1b - 1)]] : []).concat(doorsNext);
     const keep = keepNext.slice().concat(f === 0 ? cCells : []); keepNext = []; doorsNext = [];
-    const split = types.length > 1 && (axisX ? ix1 - ix0 : iz1 - iz0) >= 6;
+    const split = !lay && types.length > 1 && (axisX ? ix1 - ix0 : iz1 - iz0) >= 6;
     const ladder = [ix0, iz1];
     let run = null;
     if (f < nf - 1) {
       // the run: along the cross axis when the floor is split (so it stays in one half), else along the longer side; up the wall
       // away from the door, ascending away from the door's end
-      const Lx = ix1 - ix0 + 1, Lz = iz1 - iz0 + 1, alongX = split ? !axisX : (Lx >= Lz);
+      const Lx = ix1 - ix0 + 1, Lz = iz1 - iz0 + 1, alongX = split || lay ? !axisX : (Lx >= Lz);
       const L = alongX ? Lx : Lz;
       if (L >= fh + 2) {
         const wallZ = ddz > 0 ? iz0 : iz1, wallX = ddx > 0 ? ix0 : ix1;   // the wall opposite the door (or a side wall)
@@ -259,7 +269,27 @@ export function house(plan, s) {
       } else { doors.push(ladder); keepNext = [ladder]; doorsNext = [ladder]; }
     }
     if (f === 0 && s.cellar && ix1 - ix0 >= 2 && iz1 - iz0 >= 2) doors.push([ix1, iz0]);
-    if (split) {
+    if (lay) {
+      const L = lay.floors[f], cross = axisX ? ((iz0 + iz1) >> 1) : ((ix0 + ix1) >> 1), hh = s.household || { n: 1 };
+      const ways = [];
+      // the partitions: plank walls across the house, a door in each (open where nobody lives)
+      for (const wa of L.walls) {
+        const px0 = axisX ? wa : ix0, px1 = axisX ? wa : ix1, pz0 = axisX ? iz0 : wa, pz1 = axisX ? iz1 : wa;
+        plan.op(px0, fy + 1, pz0, px1, fy + fh - 1, pz1, c => c.box(px0, fy + 1, pz0, px1, fy + fh - 1, pz1, (x, yy, z) => {
+          const onDoor = (axisX ? z : x) === cross && yy <= fy + 2;
+          if (onDoor) return living ? DOOR(axisX ? 1 : 0, yy - fy - 1) : 0;
+          return (D && D.on && !D.keep(x, yy, z, 1e9, y)) ? 0 : P.plank(x, yy, z);
+        }));
+        ways.push(axisX ? [wa - 1, cross] : [cross, wa - 1], axisX ? [wa + 1, cross] : [cross, wa + 1]);
+      }
+      for (const r of L.rooms) {
+        const box2 = axisX ? { x0: r.a0, z0: iz0, x1: r.a1, z1: iz1 } : { x0: ix0, z0: r.a0, x1: ix1, z1: r.a1 };
+        const inR = ([x, z]) => x >= box2.x0 && x <= box2.x1 && z >= box2.z0 && z <= box2.z1;
+        const def = ROOMS[r.name], o = Object.assign({ clearWay: true, work: /hearth|living|workshop/.test(r.name) ? s.work : null, items: s.items, rich: s.rich }, def.opts(hh, r));
+        furnish(plan, P, s.rng, Object.assign({ y: fy, h: fh - 1, doors: doors.filter(inR).concat(ways.filter(inR)), keep }, box2), def.furnish, story, o);
+        rec.rooms.push(Object.assign({ y: fy, type: def.furnish, purpose: r.name, needs: r.needs, beds: r.beds, f }, box2));
+      }
+    } else if (split) {
       // split along the ridge axis with a plank partition and a doorway
       const mid = axisX ? ((ix0 + ix1) >> 1) + (H(seed, f, 1, 3) < 0.5 ? 0 : 1) : ((iz0 + iz1) >> 1);
       const cross = axisX ? ((iz0 + iz1) >> 1) : ((ix0 + ix1) >> 1);

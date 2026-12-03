@@ -47,7 +47,7 @@ export function furnish(plan, P, rng, room, type, story, o = {}) {
   const bed = (x, z, d) => {
     const bd = INTO_BED[d], [fx, , fz] = BED_DIRS[bd], foot = [x - fx, z - fz];
     if (!free(foot[0], foot[1]) || BED === undefined) return false;
-    units.push({ cells: [[x, z], foot] });
+    units.push({ cells: [[x, z], foot], rank: 0 });
     // an old bed: the bedding rotted away, a frame left (or nothing but straw); a lived-in house keeps its beds
     if (ruin) { const h = H(x, 6, z, sid); if (h < 0.3) { put(x, y + 1, z, b('straw_bale', P.W.slab)); return; } if (h < 0.85) { put(x, y + 1, z, P.W.slab); put(foot[0], y + 1, foot[1], P.W.slab); return; } }
     plan.mark(x, y + 1, z, { t: 'bed', dir: bd, kind: plan.kind });
@@ -63,13 +63,15 @@ export function furnish(plan, P, rng, room, type, story, o = {}) {
   const stId = (id, x, z) => { const n = BLOCKS[id]?.name; return n ? (station(plan, n, x, y + 1, z, { living }) ?? 0) : id; };
   const W = room.w ?? (x1 - x0 + 1), D = room.d ?? (z1 - z0 + 1), big = W * D > 40;
   // a teaching scene first (a still life of a mechanic in use), then the usual furniture around it
-  if (!o.noScene) {
+  // (rooms with a purpose, rooms.js: the room's own furniture first, the teaching scene in what is left)
+  const scene = () => { if (!o.noScene) {
     const sc = teachIn(plan, room, type, story || { living: false }, rng.sub(5), null, used, (a, b2, table) => {
       if (looted(a * 5 + b2)) return null;
       const blk = chestFor(story, H(a, y, b2, sid + 93)); units.push({ cells: [[a, b2]] }); plan.mark(a, y + 1, b2, { t: 'chest', table: 'scene:' + table, scene: table, kind: plan.kind, rotten: blk !== B.chest }); return blk;
     }, P);
     if (sc) for (const it of sc.items) items.push(it);
-  }
+  } };
+  if (!o.clearWay) scene();
   const ceil = y + h;          // first solid y above the room
   // a hanging light goes where nobody walks up a stair or through a door: the cell nearest the middle that is not kept
   const lightCell = () => {
@@ -118,7 +120,7 @@ export function furnish(plan, P, rng, room, type, story, o = {}) {
     put(x, y + 1, z, B.campfire); items.push([x, y + 2, z, stone]);
     for (const [sx, sz] of d < 2 ? [[0, 1], [0, -1]] : [[1, 0], [-1, 0]]) if (free(x + sx, z + sz)) put(x + sx, y + 1, z + sz, stone);
     used.add(key(fx, fz));
-    units.push({ cells: [[x, z]] });
+    units.push({ cells: [[x, z]], rank: 0 });
     plan.mark(x, y + 1, z, { t: 'hearth', dir: d, kind: plan.kind });
   };
   const longTable = (axisX) => {
@@ -146,11 +148,15 @@ export function furnish(plan, P, rng, room, type, story, o = {}) {
   switch (type) {
     case 'cottage': case 'house': {
       if (cozy) {   // the lived-in house: bed with its chest, hearth, table and chairs, shelves, a flower pot
-        take(1, (x, z, d) => bed(x, z, d));
-        if (W * D >= 30) take(1, (x, z, d) => bed(x, z, d));
-        if (W >= 4 && D >= 3) take(1, (x, z, d) => hearth(x, z, d));
-        if (o.work) take(1, (x, z) => put(x, y + 1, z, stId(o.work, x, z) || B.barrel));
-        tableSet(W * D >= 30 ? 3 : 2);
+        if (o.beds) {   // rooms.js: a bed for everyone who lives here, the fire, the table, then the work
+          take(o.beds, (x, z, d) => bed(x, z, d)); take(1, (x, z, d) => hearth(x, z, d)); tableSet(Math.min(4, Math.max(2, o.beds)));
+          if (o.work) take(1, (x, z) => put(x, y + 1, z, stId(o.work, x, z) || B.barrel));
+        } else {
+          take(1, (x, z, d) => bed(x, z, d)); if (W * D >= 30) take(1, (x, z, d) => bed(x, z, d));
+          if (W >= 4 && D >= 3) take(1, (x, z, d) => hearth(x, z, d));
+          if (o.work) take(1, (x, z) => put(x, y + 1, z, stId(o.work, x, z) || B.barrel));
+          tableSet(W * D >= 30 ? 3 : 2);
+        }
         take(1, (x, z) => chest(x, z, 'house'));
         take(1, (x, z) => put(x, y + 1, z, b('bookshelf')));
         take(rng.int(1, 2), (x, z) => put(x, y + 1, z, rng.pick([b('barrel'), st('crafting_table', x, z), b('flower_pot', 0), b('bookshelf')])));
@@ -165,9 +171,10 @@ export function furnish(plan, P, rng, room, type, story, o = {}) {
       if (free(cx, cz) && W >= 3 && D >= 3) { put(cx, y + 1, cz, P.W.planks); items.push([cx, y + 2, cz, b('candle', 'torch')]); if (free(cx + 1, cz)) put(cx + 1, y + 1, cz, stair(100, 1)); }
       light(); break;
     }
-    case 'bedroom': if (cozy) { take(Math.min(3, Math.max(1, (W * D) >> 4)), (x, z, d) => bed(x, z, d)); take(1, (x, z) => chest(x, z, 'bedroom')); take(1, (x, z) => put(x, y + 1, z, b('bookshelf'))); if (W >= 4 && D >= 4) tableSet(1); light(); break; }
+    case 'bedroom': if (cozy) { take(o.beds ?? Math.min(3, Math.max(1, (W * D) >> 4)), (x, z, d) => bed(x, z, d)); take(1, (x, z) => chest(x, z, 'bedroom')); take(1, (x, z) => put(x, y + 1, z, b('bookshelf'))); if (W >= 4 && D >= 4) tableSet(1); light(); break; }
       take(Math.min(3, Math.max(1, (W * D) >> 4)), (x, z, d) => bed(x, z, d)); take(1, (x, z) => chest(x, z, 'bedroom')); take(1, (x, z) => put(x, y + 1, z, b('bookshelf'))); take(1, (x, z) => { put(x, y + 1, z, P.W.planks); items.push([x, y + 2, z, b('candle', 'torch')]); }); light(); break;
-    case 'kitchen': { const k2 = [rng.pick(['smoke_oven', 'kiln']), rng.pick(['smoke_oven', 'kiln'])]; let ki = 0; take(2, (x, z) => put(x, y + 1, z, st(k2[ki++ & 1], x, z))); } take(rng.int(2, 4), (x, z) => put(x, y + 1, z, b('barrel'))); take(1, (x, z) => chest(x, z, 'kitchen')); take(1, (x, z) => put(x, y + 1, z, b('campfire', 'kiln'))); if (W >= 5 && D >= 5) longTable(ax); else if (cozy && W >= 3 && D >= 3) tableSet(2); light(); break;
+    case 'kitchen': if (o.hearth && cozy) { take(1, (x, z, d) => hearth(x, z, d)); tableSet(Math.min(4, Math.max(2, o.seats ?? 2))); } if (o.hearth && o.work) take(1, (x, z) => put(x, y + 1, z, stId(o.work, x, z) || B.barrel));   // rooms.js: the hearth room's fire, the trade's bench by it
+    { const k2 = [rng.pick(['smoke_oven', 'kiln']), rng.pick(['smoke_oven', 'kiln'])]; let ki = 0; take(2, (x, z) => put(x, y + 1, z, st(k2[ki++ & 1], x, z))); } take(rng.int(2, 4), (x, z) => put(x, y + 1, z, b('barrel'))); take(1, (x, z) => chest(x, z, 'kitchen')); take(1, (x, z) => put(x, y + 1, z, b('campfire', 'kiln'))); if (o.hearth && cozy) { /* its table is laid */ } else if (W >= 5 && D >= 5) longTable(ax); else if (cozy && W >= 3 && D >= 3) tableSet(2); light(); break;
     case 'hall': case 'great_hall': longTable(ax); if (W >= 7 || D >= 7) runner(!ax); light();
       if (big) { const cx = (x0 + x1) >> 1, cz = (z0 + z1) >> 1; for (const [dx, dz] of [[-3, 0], [3, 0]]) { const lx = ax ? cx + dx * 2 : cx, lz = ax ? cz : cz + dx * 2; void dz; if (lx > x0 && lx < x1 && lz > z0 && lz < z1) items.push([lx, ceil - 1, lz, P.chandelier]); } }
       break;
@@ -203,6 +210,13 @@ export function furnish(plan, P, rng, room, type, story, o = {}) {
       runner(ax); light();
       break;
     }
+    // rooms.js: a pantry (shelves of provisions, barrels, a sack of grain), a washroom (a basin of water, a tub, a towel
+    // rail), a shrine (a stone with candles and flowers, a lectern)
+    case 'pantry': take(1, (x, z) => put(x, y + 1, z, b('barrel'))); take(1, (x, z) => put(x, y + 1, z, b('straw_bale'))); if (W * D > 8) take(1, (x, z) => put(x, y + 1, z, b('barrel'))); light(); break;
+    case 'wash': take(1, (x, z) => put(x, y + 1, z, b('cauldron', 'barrel'))); take(1, (x, z) => put(x, y + 1, z, b('water_trough', 'barrel'))); take(1, (x, z) => put(x, y + 1, z, P.W.fence)); light(); break;
+    case 'shrine': take(1, (x, z) => { put(x, y + 1, z, P.trim(x, y + 1, z)); items.push([x, y + 2, z, b('candle', 'torch')]); }); take(1, (x, z) => put(x, y + 1, z, b('flower_pot', 0))); if (W * D > 6) take(1, (x, z) => put(x, y + 1, z, st('lectern', x, z) || b('bookshelf'))); light(); break;
+    case 'storeroom': take(1, (x, z) => chest(x, z, 'store')); take(1, (x, z) => put(x, y + 1, z, b('barrel')));   // rooms.js: a farm's store (and on, as a store)
+    // falls through
     case 'store': case 'cellar': take(Math.max(3, edge.length >> 1), (x, z) => { const r = H(x, 9, z, sid); put(x, y + 1, z, r < 0.4 ? b('barrel') : r < 0.6 ? b('straw_bale') : r < 0.8 ? P.W.planks : b('barrel')); if (r > 0.8 && h > 2) items.push([x, y + 2, z, b('barrel')]); }); take(1, (x, z) => chest(x, z, 'store')); break;
     case 'cell': take(1, (x, z) => put(x, y + 1, z, flags.bones !== undefined || ruin ? b('bone_pile', 'bone_block') : b('straw_bale'))); take(1, (x, z) => { items.push([x, y + h - 1, z, P.chain]); used.add(key(x, z)); }); if (H(sid, 2, 2, 9) < 0.3) take(1, (x, z) => chest(x, z, 'cell')); break;
     case 'smithy': take(1, (x, z) => put(x, y + 1, z, st('anvil', x, z) || b('barrel'))); take(1, (x, z) => put(x, y + 1, z, st('blast_kiln', x, z))); take(1, (x, z) => put(x, y + 1, z, st('grindstone', x, z) || b('barrel'))); take(2, (x, z) => put(x, y + 1, z, b('barrel'))); take(1, (x, z) => chest(x, z, 'smithy')); light(); break;
@@ -231,8 +245,9 @@ export function furnish(plan, P, rng, room, type, story, o = {}) {
     case 'ritual': { const cx = (x0 + x1) >> 1, cz = (z0 + z1) >> 1; put(cx, y + 1, cz, b('altar_stone', 'obsidian')); plan.mark(cx, y + 1, cz, { t: 'lore', kind: plan.kind, altar: true }); for (const [a, c] of [[-2, -2], [2, -2], [-2, 2], [2, 2]]) if (free(cx + a, cz + c)) { put(cx + a, y + 1, cz + c, b('candle', 'torch')); } take(2, (x, z) => put(x, y + 1, z, b('bone_pile', 'bone_block'))); break; }
     default: light();
   }
+  if (o.clearWay) scene();
   // a pantry shelf in kitchens, cellars and stores: the provisions in baskets and crates (structures.js pantryLoot)
-  if (B.pantry_shelf !== undefined && /kitchen|cellar|store/.test(type) && !looted(77)) take(1, (x, z) => { put(x, y + 1, z, B.pantry_shelf); plan.mark(x, y + 1, z, { t: 'chest', table: 'pantry', kind: plan.kind }); });
+  if (B.pantry_shelf !== undefined && /kitchen|cellar|store|pantry/.test(type) && !looted(77)) take(1, (x, z) => { put(x, y + 1, z, B.pantry_shelf); plan.mark(x, y + 1, z, { t: 'chest', table: 'pantry', kind: plan.kind }); });
   // a lived-in room is cozy (Leif: "carpets and cozy fireplaces and ovens cooking with food"): a patterned rug, a
   // lit oven with food cooking (its slots: structures.js stateAt), a pot on the table, hangings on the walls, a pet
   const extra = [];
@@ -247,7 +262,7 @@ export function furnish(plan, P, rng, room, type, story, o = {}) {
     const occ = new Set(items.filter(it => it[1] === y + 1).map(it => key(it[0], it[2]))), stairCells = new Set((room.keep || []).map(([a, c]) => key(a, c)));
     const rugOk = (x, z) => !occ.has(key(x, z)) && !stairCells.has(key(x, z)) && !(room.doors || []).some(([a, c]) => a === x && c === z);
     const CARPETS = ['red', 'blue', 'green', 'yellow', 'brown', 'cyan', 'purple', 'orange', 'light_blue', 'magenta'].map(c => B[c + '_carpet']).filter(v => v !== undefined);
-    if (CARPETS.length && W >= 3 && D >= 3 && type !== 'smithy' && type !== 'store' && type !== 'stable' && type !== 'cell') {
+    if (CARPETS.length && W >= 3 && D >= 3 && type !== 'smithy' && type !== 'store' && type !== 'storeroom' && type !== 'stable' && type !== 'cell') {
       const c1 = CARPETS[Math.floor(H(sid, 21, 1, 3) * CARPETS.length)], c2 = CARPETS[Math.floor(H(sid, 22, 1, 3) * CARPETS.length)];
       const rx0 = x0 + 1, rx1 = x1 - 1, rz0 = z0 + 1, rz1 = z1 - 1;
       for (let x = rx0; x <= rx1; x++) for (let z = rz0; z <= rz1; z++) if (rugOk(x, z)) { const border = x === rx0 || x === rx1 || z === rz0 || z === rz1; extra.push([x, y + 1, z, border ? c1 : ((x + z) % 3 === 0 ? c1 : c2)]); }
@@ -274,9 +289,9 @@ export function furnish(plan, P, rng, room, type, story, o = {}) {
   const solidAt = (blk) => { const d = BLOCKS[blk]; return !!d && d.solid !== false && !/carpet/.test(d.name || ''); };
   // door rings and stair runs stay clear of anything solid at walking height, whatever put it there (herbs, hangings, a hood)
   for (const arr of [items, extra]) for (let i = arr.length - 1; i >= 0; i--) { const it = arr[i]; if (it[1] > y && kept.has(key(it[0], it[2])) && (it[1] <= y + 2 ? solidAt(it[3]) : true)) arr.splice(i, 1); }   // any height: a painting over the ladder breaks the ladder
-  if (units.length && (room.doors?.length || room.keep?.length)) {
+  const walkRule = () => { if (units.length && (room.doors?.length || room.keep?.length)) {
     const blockedSet = () => { const s = new Set(); for (const arr of [items, extra]) for (const [x, yy, z, blk] of arr) if ((yy === y + 1 || yy === y + 2) && solidAt(blk)) s.add(key(x, z)); return s; };
-    for (let pass = 0; pass < 8; pass++) {
+    for (let pass = 0; pass < (o.clearWay ? 14 : 8); pass++) {
       const blocked = blockedSet(), seen = new Set(), q = [];
       const start = (x, z) => { const k = key(x, z); if (inRoom(x, z) && !blocked.has(k) && !seen.has(k)) { seen.add(k); q.push([x, z]); } };
       const d0 = (room.doors || [])[0] || (room.keep || [])[0];
@@ -286,7 +301,44 @@ export function furnish(plan, P, rng, room, type, story, o = {}) {
       if (!q.length) break;
       // every other door cell and stair cell must be reached from the first door: else clear the furniture on the shortest way to it
       const need = [...(room.doors || []).slice(1), ...(room.keep || [])].filter(([x, z]) => inRoom(x, z) && !seen.has(key(x, z)));
-      if (need.length) {
+      // the shortest way over every room cell from the reached ones (a free cell costs 0, a furnished one 1, under a kept unit
+      // `uc`) to a goal cell; returns the last cell or null
+      const prev = new Map();
+      const wayTo = (goal, own, uc) => {
+        const dist = new Map(), bk = [[...seen]]; for (const k of seen) dist.set(k, 0);
+        const unitAt = new Set(); if (uc > 1) for (const u of units) if (!u.dead) for (const [ux, uz] of u.cells) unitAt.add(key(ux, uz));
+        for (let w = 0; w < bk.length && w < 400; w++) for (let ci = 0; ci < (bk[w] || []).length; ci++) {
+          const k = bk[w][ci]; if (dist.get(k) !== w) continue;
+          const [x, z] = k.split(',').map(Number);
+          for (let i = 0; i < 4; i++) {
+            const nx = x + DX[i], nz = z + DZ[i], nk = key(nx, nz);
+            if (!inRoom(nx, nz) || (own && own.has(nk))) continue;
+            const nd = w + (blocked.has(nk) ? (unitAt.has(nk) ? uc : 1) : 0);
+            if (dist.has(nk) && dist.get(nk) <= nd) continue;
+            dist.set(nk, nd); prev.set(nk, k);
+            if (goal(nx, nz)) return nk;
+            (bk[nd] || (bk[nd] = [])).push(nk);
+          }
+        }
+        return null;
+      };
+      const clearWay = (found, why) => {
+        for (let k = found; k && !seen.has(k); k = prev.get(k)) {
+          const [x, z] = k.split(',').map(Number);
+          const cells = [[x, z]];
+          for (const u of units) if (!u.dead && u.cells.some(([ux, uz]) => ux === x && uz === z)) { u.dead = true; cells.push(...u.cells); }   // a bed goes whole
+          for (const [cx, cz] of cells) {
+            for (const arr of [items, extra]) for (let i = arr.length - 1; i >= 0; i--) if (arr[i][0] === cx && arr[i][2] === cz && (arr[i][1] === y + 1 || arr[i][1] === y + 2)) arr.splice(i, 1);
+            plan.markers.delete(cx + ',' + (y + 1) + ',' + cz);
+          }
+        }
+      };
+      if (need.length && o.clearWay) {
+        const [tx, tz] = need[0], found = wayTo((x, z) => x === tx && z === tz, null, 1);
+        if (found) { clearWay(found, 'door'); continue; }
+      }
+      // (as it always was: worlds made before keep their rooms)
+      if (need.length && !o.clearWay) {
         const [tx, tz] = need[0], dist = new Map(), prev = new Map(), dq = [];
         for (const k of seen) { dist.set(k, 0); dq.push(k); }
         // 0-1 BFS over every room cell: a free cell costs 0, a furnished one 1
@@ -321,6 +373,20 @@ export function furnish(plan, P, rng, room, type, story, o = {}) {
           continue;
         }
       }
+      // (rooms with a purpose, rooms.js) a bed or a hearth no one can reach: clear the furniture on the way to it (a chair, a
+      // barrel; another bed only where nothing else will do) rather than drop the thing the room is for
+      if (o.clearWay) {
+        const reachedU = u => u.cells.some(([x, z]) => seen.has(key(x, z)) || DX.some((_, k) => seen.has(key(x + DX[k], z + DZ[k]))));
+        const u = units.filter(q => !q.dead && !q.tried && !reachedU(q)).sort((a, b) => (a.rank ?? 1) - (b.rank ?? 1))[0];
+        if (u) {
+          u.tried = true;
+          const own = new Set(u.cells.map(([x, z]) => key(x, z)));
+          const rk = q => q.rank ?? 1, ui = units.indexOf(u);
+          units.forEach((q, i) => { if (q !== u && !q.dead && (rk(q) < rk(u) || (rk(q) === rk(u) && (rk(u) === 0 || i < ui)))) for (const [x, z] of q.cells) own.add(key(x, z)); });   // never through what the room is for more (beds and the hearth, then the first placed)
+          const found = wayTo((x, z) => !own.has(key(x, z)) && u.cells.some(([ux, uz]) => Math.abs(ux - x) + Math.abs(uz - z) === 1), own, 6);
+          if (found) { clearWay(found, 'unit'); continue; }
+        }
+      }
       let bad = -1;
       for (let i = units.length - 1; i >= 0 && bad < 0; i--) {
         const u = units[i]; if (u.dead) continue;
@@ -333,7 +399,10 @@ export function furnish(plan, P, rng, room, type, story, o = {}) {
         plan.markers.delete(x + ',' + (y + 1) + ',' + z);
       }
     }
-  }
+  } };
+  walkRule();
+  // (rooms with a purpose) a bed for everyone: a bed the rule had to drop is laid again where there is room, and walked again
+  if (o.clearWay && o.beds) { const live = units.filter(u => u.rank === 0 && u.cells.length === 2 && !u.dead).length; if (live < o.beds) { take(o.beds - live, (x, z, d) => bed(x, z, d)); walkRule(); } }
   const all = items.concat(extra);
   if (!all.length) return;
   let mx0 = 1e9, my0 = 1e9, mz0 = 1e9, mx1 = -1e9, my1 = -1e9, mz1 = -1e9;
