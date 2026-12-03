@@ -16,7 +16,12 @@ const diff = (a, b) => { let n = 0; for (let i = 0; i < a.length; i += 4) if (Ma
 for (let i = 0; i < 4; i++) g.render(0, 1);   // settle (fades, lazily made meshes)
 const out = { px: c2.width * c2.height };
 const near = (a, b, i) => Math.abs(a[i] - b[i]) <= 2 && Math.abs(a[i + 1] - b[i + 1]) <= 2 && Math.abs(a[i + 2] - b[i + 2]) <= 2;
-const ab = (on, off) => { const a1 = grab(); on(); const b = grab(); off(); const a2 = grab(); let only = 0, raw = 0; for (let i = 0; i < b.length; i += 4) { if (!near(a1, b, i)) { raw++; if (near(a1, a2, i)) only++; } } return { only, raw }; };
+// box: where the 'only' pixels are (x0, y0, x1, y1 from the top left), to tell a real difference from scattered noise
+const ab = (on, off) => {
+  const a1 = grab(); on(); const b = grab(); off(); const a2 = grab(), W = c2.width; let only = 0, raw = 0, x0 = 1e9, y0 = 1e9, x1 = -1, y1 = -1;
+  for (let i = 0; i < b.length; i += 4) if (!near(a1, b, i)) { raw++; if (near(a1, a2, i)) { only++; const p = i >> 2, x = p % W, y = (p - x) / W; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; } }
+  return { only, raw, box: only ? [x0, y0, x1, y1] : null };
+};
 const A = grab(); out.control = diff(A, grab());
 out.noise = ab(() => {}, () => {});   // nothing changed between A1, B, A2: the floor every path's 'only' is read against
 const gf = g.grassField; if (gf) { out.grassWin = ab(() => { gf.noWin = true; }, () => { gf.noWin = false; }); out.grassStats = gf.stats?.win; }

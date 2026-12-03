@@ -85,14 +85,14 @@ float vibShadow(vec2 ndc, float myDist){
   return wsum > 1e-4 ? acc / wsum : 1.0;
 }
 // the view window's bands (viewWindow; GRASS_BANDS of them): an instance id -> its lattice cell offset in the square
-vec2 bandCell(vec4 B[8], float id){
-  for (int i = 0; i < 8; i++) { vec4 b = B[i]; float n = b.z * b.w; if (id < n) return b.xy + vec2(mod(id, b.z), floor(id / b.z)); id -= n; }
+// integer math (review round 2): float mod / floor(id / w) could round k * w / w just below k on some GPUs
+vec2 bandCell(vec4 B[8], int id){
+  for (int i = 0; i < 8; i++) { ivec4 b = ivec4(B[i] + 0.5); int n = b.z * b.w; if (id < n) { int r = id / b.z; return vec2(b.xy + ivec2(id - r * b.z, r)); } id -= n; }
   return vec2(-1e6);
 }
 void main(){
-  float id = float(gl_InstanceID);
   float s = ring.x;
-  vec2 cc = floor(cameraPosition.xz / s) + bandCell(win, id) - ring.y;   // lattice cell (only the view's part of the square is drawn)
+  vec2 cc = floor(cameraPosition.xz / s) + bandCell(win, gl_InstanceID) - ring.y;   // lattice cell (only the view's part of the square is drawn)
   vec2 ctr = (cc + 0.5) * s, dxz = ctr - cameraPosition.xz;
   float cheb = max(abs(dxz.x), abs(dxz.y));
   // the cheap rejections first (most instances of the outer rings end here): outside this ring's band, no grass ground,
@@ -329,14 +329,15 @@ varying vec2 vF2; varying vec3 vLight, vTint; varying vec4 vX;   // vF2: tile uv
 flat varying float vTileP, vMf;
 vec4 hash42(vec2 p){ vec4 p4 = fract(vec4(p.xyxy) * vec4(0.1031, 0.1030, 0.0973, 0.1099)); p4 += dot(p4, p4.wzxy + 33.33); return fract((p4.xxyz + p4.yzzw) * p4.zywx); }
 // the view window's bands (viewWindow; GRASS_BANDS of them): an instance id -> its lattice cell offset in the square
-vec2 bandCell(vec4 B[8], float id){
-  for (int i = 0; i < 8; i++) { vec4 b = B[i]; float n = b.z * b.w; if (id < n) return b.xy + vec2(mod(id, b.z), floor(id / b.z)); id -= n; }
+// integer math (review round 2): float mod / floor(id / w) could round k * w / w just below k on some GPUs
+vec2 bandCell(vec4 B[8], int id){
+  for (int i = 0; i < 8; i++) { ivec4 b = ivec4(B[i] + 0.5); int n = b.z * b.w; if (id < n) { int r = id / b.z; return vec2(b.xy + ivec2(id - r * b.z, r)); } id -= n; }
   return vec2(-1e6);
 }
 void main(){
-  float id = float(gl_InstanceID), per = plantPer;   // plantWin: the view's bands of the 2 plantR square (viewWindow), plantPer their cells
-  float lv = floor(id / per), ci = id - lv * per;
-  vec2 cell = floor(cameraPosition.xz) + bandCell(plantWin, ci) - plantR;
+  int per = max(1, int(plantPer + 0.5)), lvi = gl_InstanceID / per;   // plantWin: the view's bands of the 2 plantR square (viewWindow), plantPer their cells
+  float lv = float(lvi);
+  vec2 cell = floor(cameraPosition.xz) + bandCell(plantWin, gl_InstanceID - lvi * per) - plantR;
   ivec2 pc = ivec2(mod(cell, surfS)) * ivec2(4, 1);
   bool hang = lv > 3.5; float k = hang ? lv - 4.0 : lv;
   vec4 P0 = floor(texelFetch(plantTex, pc + ivec2(hang ? 2 : 0, 0), 0) * 255.0 + 0.5);
@@ -457,7 +458,7 @@ export function viewWindow(cam, s, side, off, margin, out, bands = 1, ylo = -Inf
   if (ylo > -Infinity || yhi < Infinity) for (let a = 0; a < 8; a++) for (let bit = 1; bit < 8; bit <<= 1) {
     if (a & bit) continue;
     const b = a | bit, ya = _wc[a * 3 + 1], yb = _wc[b * 3 + 1];
-    for (const Y of [ylo, yhi]) if (Number.isFinite(Y) && (ya - Y) * (yb - Y) < 0) { const t = (Y - ya) / (yb - ya); _wp[n++] = _wc[a * 3] + (_wc[b * 3] - _wc[a * 3]) * t; _wp[n++] = _wc[a * 3 + 2] + (_wc[b * 3 + 2] - _wc[a * 3 + 2]) * t; }
+    for (let q = 0; q < 2; q++) { const Y = q ? yhi : ylo; if (Number.isFinite(Y) && (ya - Y) * (yb - Y) < 0) { const t = (Y - ya) / (yb - ya); _wp[n++] = _wc[a * 3] + (_wc[b * 3] - _wc[a * 3]) * t; _wp[n++] = _wc[a * 3 + 2] + (_wc[b * 3 + 2] - _wc[a * 3 + 2]) * t; } }   // no [ylo, yhi] array a frame
   }
   if (n < 2) { out[2] = 0; out[3] = 0; return 0; }
   // the square in world xz (cell edges), the hull of the 8 corners clipped to it, its bbox
@@ -488,11 +489,13 @@ export function viewWindow(cam, s, side, off, margin, out, bands = 1, ylo = -Inf
   return cells;
 }
 // convex hull (monotone chain) of the first np xz points in P
-const _hi = [], _hs = [];
+// (review round 2: the comparator and cross product are module functions over _hP, not two closures made every call)
+const _hi = [], _hs = []; let _hP = null;
+const _hcmp = (a, b) => _hP[a * 2] - _hP[b * 2] || _hP[a * 2 + 1] - _hP[b * 2 + 1];
+const cr = (o, a, b) => (_hP[a * 2] - _hP[o * 2]) * (_hP[b * 2 + 1] - _hP[o * 2 + 1]) - (_hP[a * 2 + 1] - _hP[o * 2 + 1]) * (_hP[b * 2] - _hP[o * 2]);
 function hullN(P, np) {
-  _hi.length = 0; for (let i = 0; i < np; i++) _hi.push(i);
-  _hi.sort((a, b) => P[a * 2] - P[b * 2] || P[a * 2 + 1] - P[b * 2 + 1]);
-  const cr = (o, a, b) => (P[a * 2] - P[o * 2]) * (P[b * 2 + 1] - P[o * 2 + 1]) - (P[a * 2 + 1] - P[o * 2 + 1]) * (P[b * 2] - P[o * 2]);
+  _hP = P; _hi.length = 0; for (let i = 0; i < np; i++) _hi.push(i);
+  _hi.sort(_hcmp);
   _hs.length = 0;
   if (np < 3) { for (const i of _hi) _hs.push(i); return _hs; }
   for (const i of _hi) { while (_hs.length >= 2 && cr(_hs[_hs.length - 2], _hs[_hs.length - 1], i) <= 0) _hs.pop(); _hs.push(i); }

@@ -149,7 +149,8 @@ test('FarForest (main thread): a worker message fills the library texture once, 
   const meshed = new Set(meshes.map(m => m.id)), drawn = Array.from({ length: nTrees }, (_, i) => inst[i * FOREST_STRIDE + 3]).filter(id => meshed.has(id)).length;
   assert.ok(drawn >= nTrees * 0.8, `${drawn} of ${nTrees} trees have a mesh at 2 blocks a voxel (a sapling can reduce to nothing)`);
   assert.equal(F.stats.trees, drawn, 'every tree with a mesh an instance');
-  assert.ok(F.stats.draws >= 1 && F.stats.draws <= 10, `${F.stats.draws} draws`);
+  assert.ok(F.stats.draws >= 1 && F.stats.draws <= 19, `${F.stats.draws} draws`);
+  console.log(`# far forest: ${F.stats.tris} tree triangles, ${F.stats.sent} submitted (${(F.stats.sent / F.stats.tris * 100).toFixed(0)} %), ${F.stats.draws} draws`);
   // each instance points at its own model's vertices in the texture
   const D = F.tex.image.data; let checked = 0;
   for (const me of F.meshes) {
@@ -157,6 +158,7 @@ test('FarForest (main thread): a worker message fills the library texture once, 
     const TI = me.geometry.attributes.ti.array, TM = me.geometry.attributes.tm.array, q = me.geometry.attributes.position.count / 6;
     for (let i = 0; i < me.geometry.instanceCount; i++) {
       assert.ok(TM[i * 2 + 1] <= q, 'the bucket holds the model');
+      assert.ok(q <= Math.max(8, Math.ceil(TM[i * 2 + 1] * 1.5)), `bucket of ${q} quads for a ${TM[i * 2 + 1]}-quad model: padded by at most half the model (two buckets an octave)`);
       const k = inst.findIndex((v, j) => j % FOREST_STRIDE === 0 && v === TI[i * 4] && inst[j + 2] === TI[i * 4 + 2]); assert.ok(k >= 0);
       const m = meshes.find(mm => mm.id === inst[k + 3]);
       assert.equal(D[TM[i * 2] * 4], m.v[0], 'first vertex of its model'); assert.equal(TM[i * 2 + 1], m.quads); checked++;

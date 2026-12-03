@@ -1,14 +1,15 @@
 // Rendering round 17: the grass rings and plants submit only the view's rectangle of their square (src/grassfield.js
-// viewWindow). Checked against brute force: every lattice cell whose root (any height within 40 blocks of the eye, plus
-// the blade's reach) can be on screen lies in the rectangle; and the rectangle is much smaller than the square when the
+// viewWindow). Checked against brute force on a SAMPLE of lattice cells (every cell when the square is <= 48 cells a
+// side, else every side/48-th cell in each axis; three fields of view and aspects): every sampled cell whose root (any
+// height within the ring's band, plus the blade's reach) can be on screen lies in the window; and the rectangle is much smaller than the square when the
 // camera looks along the ground.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 const THREE = await import('../vendor/three.module.js');
 const { viewWindow, TIERS, GRASS_BANDS } = await import('../src/grassfield.js');
 
-function cam(x, y, z, yaw, pitch) {
-  const c = new THREE.PerspectiveCamera(70, 720 / 389, 0.05, 4000);
+function cam(x, y, z, yaw, pitch, fov = 70, asp = 720 / 389) {
+  const c = new THREE.PerspectiveCamera(fov, asp, 0.05, 4000);
   c.position.set(x, y, z); c.rotation.order = 'YXZ'; c.rotation.set(pitch, yaw, 0);
   c.updateMatrixWorld(true); c.updateProjectionMatrix();
   return c;
@@ -21,7 +22,8 @@ test('viewWindow: conservative (every cell with an on-screen root is inside) and
   const W = new Array(GRASS_BANDS * 4).fill(0); let fracFlat = 0, nFlat = 0, tot = 0, sub = 0;
   for (let t = 0; t < 24; t++) {
     const flat = t < 12;
-    const c = cam(R() * 2000 - 1000, 60 + R() * 40, R() * 2000 - 1000, R() * Math.PI * 2, flat ? (R() - 0.5) * 0.4 : (R() - 0.5) * 3.1);
+    const [fov, asp] = [[70, 720 / 389], [50, 1], [100, 0.6]][t % 3];   // the game's fov, a narrow square view, a wide portrait one
+    const c = cam(R() * 2000 - 1000, 60 + R() * 40, R() * 2000 - 1000, R() * Math.PI * 2, flat ? (R() - 0.5) * 0.4 : (R() - 0.5) * 3.1, fov, asp);
     for (const [s, rad, , plant] of TIERS.full.rings.concat([[1, 24, 1, true]])) {
       const half = Math.ceil(rad / s), side = half * 2, margin = 3 + s, ey = c.position.y;
       // as drawn: the rings within their height slab (ground within 48 of the eye, blades up to 3 above), the plants without
@@ -39,7 +41,7 @@ test('viewWindow: conservative (every cell with an on-screen root is inside) and
         for (let dy = plant ? -60 : -48; dy <= (plant ? 60 : 51) && !vis; dy += 3) for (const [ax, az] of [[0, 0], [2.5, 0], [-2.5, 0], [0, 2.5], [0, -2.5]]) if (onScreen(c, x + ax, c.position.y + dy, z + az)) { vis = true; break; }
         if (vis) assert.ok(inside(i, j), `cell ${i},${j} on screen but outside [${W}] (ring ${s}, test ${t})`);
       }
-      if (flat) { tot += side * side; sub += cells; if (s === 1 / 4) { fracFlat += cells / (side * side); nFlat++; } }
+      if (flat) { tot += side * side; sub += cells; if (s === 1 / 4 && t % 3 === 0) { fracFlat += cells / (side * side); nFlat++; } }
     }
   }
   const mean = fracFlat / nFlat;

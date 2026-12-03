@@ -19,6 +19,11 @@ import { VSTRIDE } from './treelib.js';
 
 const TW = 512, VPL = TW * TW, L0 = 2, LMAX = 8;   // library texture: layers of 262144 vertices (4 MB), 2 at first, doubled when full, up to 8
 const B0 = 3, B1 = 12;                           // size buckets: models of up to 2^b quads, b = 3 .. 12
+// two buckets an octave (round 2 of the rendering work): capacities 2^b and 1.5 x 2^b, so a model is padded by at most a
+// third (on average ~15 %) instead of up to half (~30 % measured: vista 364k drawn for 256k real tree triangles, far
+// 553k for 380k). The padding's vertices exit early but are still vertex invocations and triangles for the tiler
+const NB = 2 * (B1 - B0) + 1, CAP = Array.from({ length: NB }, (_, i) => (i & 1 ? 3 : 2) << (B0 + (i >> 1) - 1));
+const bucketOf = (q) => { let i = 0; while (i < NB - 1 && CAP[i] < q) i++; return i; };
 const MAXI = 400000;                             // instances over all buckets
 const BORROW_SCAN = 60000;                       // parent trees scanned per refill for near tiles' borrowed lists
 
@@ -157,7 +162,7 @@ export class FarForest {
     let me = this.meshes[b];
     if (me) return me;
     const mat = this.material(); if (!mat) return null;
-    const q = 1 << b, g = new THREE.InstancedBufferGeometry();
+    const q = CAP[b], g = new THREE.InstancedBufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(q * 6 * 3), 3));   // count only (vertex pulling)
     g.setAttribute('ti', new THREE.InstancedBufferAttribute(new Float32Array(1024 * 4), 4).setUsage(THREE.DynamicDrawUsage));
     g.setAttribute('tm', new THREE.InstancedBufferAttribute(new Float32Array(1024 * 2), 2).setUsage(THREE.DynamicDrawUsage));
@@ -187,7 +192,7 @@ export class FarForest {
     if (!this.material()) { this.dirty = false; return; }
     this.dirty = false;
     const tiles = this.lod.tiles, key = (x, z, s) => s + ':' + x + ':' + z, SL = this.slotList;
-    const n = new Int32Array(B1 + 1), TI = this._ti || (this._ti = []), TM = this._tm || (this._tm = []);
+    const n = new Int32Array(NB), TI = this._ti || (this._ti = []), TM = this._tm || (this._tm = []);
     let total = 0, nt = 0, borrowed = 0, quads = 0;
     const put = (L, f, x0, z0, x1, z1, exact = false) => {
       for (let i = 0; i < L.length && total < MAXI; i += FOREST_STRIDE) {
@@ -195,8 +200,8 @@ export class FarForest {
         const y = L[i + 1];
         const s = SL[L[i + 3]]; if (!s) continue;
         const r = exact ? s.f[f] : s.f[f] || s.f[f === 2 ? 4 : 2]; if (!r) continue;   // exact (a near tile): never the coarse 4-block model up close
-        let b = B0; while ((1 << b) < r.quads && b < B1) b++;
         if (r.quads > 1 << B1) continue;
+        const b = bucketOf(r.quads);
         let A = TI[b], M = TM[b], k = n[b];
         if (!A || A.length < (k + 1) * 4) { const a2 = new Float32Array(Math.max(1024, (k + 1) * 2) * 4), m2 = new Float32Array(a2.length / 2); if (A) { a2.set(A); m2.set(M); } TI[b] = A = a2; TM[b] = M = m2; }
         A[k * 4] = x; A[k * 4 + 1] = y; A[k * 4 + 2] = z; A[k * 4 + 3] = L[i + 4];
@@ -242,8 +247,9 @@ export class FarForest {
       }
       if (!done) { const h = S / 2; for (const [a, b] of [[0, 0], [h, 0], [0, h], [h, h]]) { const c = tiles.get(key(t.x + a, t.z + b, h)); if (c?.forest) { put(c.forest, f, c.x, c.z, c.x + h, c.z + h); borrowed++; } } }
     }
-    let draws = 0;
-    for (let b = B0; b <= B1; b++) {
+    let draws = 0, sent = 0;
+    for (let b = 0; b < NB; b++) {
+      sent += n[b] * CAP[b] * 2;
       const k = n[b], me = k ? this.bucketMesh(b) : this.meshes[b];
       if (!me) continue;
       const g = me.geometry;
@@ -257,6 +263,6 @@ export class FarForest {
       }
       g.instanceCount = k; me.visible = k > 0;
     }
-    Object.assign(this.stats, { trees: total, tiles: nt, borrowed, tris: quads * 2, draws, culledTiles: culled });
+    Object.assign(this.stats, { trees: total, tiles: nt, borrowed, tris: quads * 2, sent, draws, culledTiles: culled });   // sent: triangles submitted, the buckets' padding included
   }
 }
