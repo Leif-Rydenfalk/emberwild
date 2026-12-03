@@ -53,10 +53,22 @@ function ashTuft(img, r) {
   }
   for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) { const i = (y * 16 + x) * 4; if (!img[i + 3]) img[i + 3] = 0; }
 }
+// Cold charcoal (Leif: "what material does this represent? i cant tell. it should be animated if its really burning and its
+// the wrong colors"): the old red dots read as embers that neither moved nor lit anything. Charred wood now is dead and
+// cold: the alligator skin of a burnt trunk (raised black plates, deep cracks, a silver sheen of ash on the lit edges).
 function charSide(img, r) {
-  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
-    const crack = (x * 5 + ((y >> 2) * 7)) % 6 === 0 || ((y % 4 === 0) && (x + (y >> 2)) % 3 === 0);
-    px(img, x, y, crack ? (r() < 0.25 ? hsl(18, 0.9, 0.42) : hsl(20, 0.2, 0.06)) : hsl(25, 0.08, 0.13 + r() * 0.08 + ((x + y) % 5 === 0 ? 0.06 : 0)));
+  const ASH = hsl(30, 0.05, 0.36), LIT = hsl(24, 0.07, 0.21), FACE = hsl(24, 0.09, 0.15), LOW = hsl(250, 0.08, 0.11), CRACK = hsl(260, 0.15, 0.045);
+  // three crevices of uneven spacing that wander a texel up and down the trunk; between them uneven plates
+  const base = [0, 5 + ((r() * 2) | 0), 10 + ((r() * 2) | 0)], lines = base.map((b) => { let o = 0; return Array.from({ length: 16 }, (_, y) => { if (y % 4 === 2) o = ((r() * 3) | 0) - 1; return b + (y > 13 ? 0 : o); }); });
+  for (let c = 0; c < 3; c++) {
+    const cuts = new Set(); for (let y = (r() * 6) | 0; y < 16; y += 6 + ((r() * 4) | 0)) cuts.add(y);
+    for (let y = 0; y < 16; y++) {
+      const x0 = lines[c][y], x1 = lines[(c + 1) % 3][y] + (c === 2 ? 16 : 0), cut = cuts.has(y), under = cuts.has((y + 15) % 16);
+      for (let x = x0; x < x1; x++) {
+        const col = x === x0 || (cut && x < x1 - 1) ? CRACK : under ? (r() < 0.3 ? ASH : LIT) : x === x0 + 1 ? LIT : x === x1 - 1 ? LOW : r() < 0.09 ? LOW : FACE;
+        px(img, (x + 16) % 16, y, col);
+      }
+    }
   }
 }
 function charTop(img, r) {
