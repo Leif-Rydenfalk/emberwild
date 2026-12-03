@@ -903,8 +903,8 @@ Object.assign(painters, {
   gravel: gravelP([R('#6a6c76', '#7a7c86', '#8a8c95', '#9a9ca4'), R('#6e6258', '#7e7166', '#8e8174', '#9e9084'), R('#5c5c66', '#686872', '#74747e', '#80808a')]),
   clay: (i, r) => {
     const rp = R('#6c7088', '#868ca4', '#a0a6bc', '#b8bdd0', '#d0d4e0');
-    const H = fbm(r, [[2, 2, 0.6], [4, 4, 0.4]]);
-    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) px(i, x, y, pick(rp, 0.38 + H[at(x, y)] * 0.3 + lightOf(H, x, y) * 1.2));
+    const H = fbm(r, [[2, 2, 0.15], [4, 4, 0.45], [8, 8, 0.4]]);   // 2026-12-03: smooth clay, the broad octave eased so the tile does not read as a repeat
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) px(i, x, y, pick(rp, 0.42 + (H[at(x, y)] - 0.5) * 0.34 + lightOf(H, x, y) * 0.3));
     for (let k = 0; k < 5; k++) { const x = (r() * 16) | 0, y = (r() * 16) | 0; pxw(i, x, y, rp[1]); pxw(i, x + 1, y, rp[1]); pxw(i, x, y - 1, rp[4]); }
   },
   sandstone: (i, r) => {
@@ -917,9 +917,9 @@ Object.assign(painters, {
     for (let k = 0; k < 5; k++) { const x = (r() * 16) | 0, y = 6 + ((r() * 4) | 0); px(i, x, y, rp[1]); }
   },
   sandstone_top: (i, r) => {
-    const rp = R('#c4a464', '#dcbe7c', '#ead096', '#f2dca4', '#f8e8bc');
-    const H = fbm(r, [[2, 2, 0.5], [4, 4, 0.5]]);
-    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) px(i, x, y, pick(rp, 0.25 + H[at(x, y)] * 0.55 + lightOf(H, x, y) * 1.5));
+    const rp = R('#c4a464', '#dcbe7c', '#ead096', '#f2dca4', '#f8e8bc');   // 2026-12-03: fine grain, no broad squiggles (they made the repeat obvious)
+    const H = fbm(r, [[2, 2, 0.08], [4, 4, 0.3], [8, 8, 0.62]]);
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) px(i, x, y, pick(rp, 0.42 + (H[at(x, y)] - 0.5) * 0.5 + lightOf(H, x, y) * 0.55 + (r() - 0.5) * 0.18));
   },
   bedrock: (i, r) => {
     const rp = R('#0c0c10', '#24242a', '#3c3c44', '#5c5c66', '#868690');
@@ -1529,8 +1529,8 @@ Object.assign(painters, {
   fired_clay: clayBand('#a46a48'), rust_clay: clayBand('#a84a2c'), cream_clay: clayBand('#dcc29a'), umber_clay: clayBand('#6a4a36'), rose_clay: clayBand('#c0766a'),
   mud: (i, r) => {
     const rp = R('#221a18', '#2e2420', '#3c302a', '#4a3e36', '#5e5046');
-    const H = fbm(r, [[2, 2, 0.5], [4, 4, 0.5]]);
-    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) px(i, x, y, pick(rp, 0.2 + H[at(x, y)] * 0.6 + lightOf(H, x, y) * 2.5));
+    const H = fbm(r, [[2, 2, 0.08], [4, 4, 0.3], [8, 8, 0.62]]);   // 2026-12-03: wet fine silt, a sheen on the odd ridge; no broad squiggles
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) px(i, x, y, pick(rp, 0.34 + (H[at(x, y)] - 0.5) * 0.5 + lightOf(H, x, y) * 1.1 + (r() - 0.5) * 0.2));
     for (let k = 0; k < 3; k++) { const x = (r() * 16) | 0, y = (r() * 16) | 0; pxw(i, x, y, rp[4]); pxw(i, x + 1, y, hex('#786a5c')); }
   },
   // moss (2026-11-30, Leif "moss should look better", report 142712; "it's too perfect", 142737): a carpet of rounded
