@@ -30,3 +30,8 @@ Then (loot and brewing):
 and brewery and rinks in the game made in coldrens and barrels to hold it. also wine. for trade. and grapes. and ther
 sohuld eb differnet levels of wealth and fdiffernet loot. and sohuld an abaondend houe have fresh bread? no of course
 not. it mustbe logica."
+
+Then (food and plants):
+"so all of them should hae their own plants and bushes and story around them. all of the different fruits and berries
+should ahve their own plants. add every featur and food from farmers delight mod all of the placable foods and beutiful
+edible looking graphics and even more"
