@@ -1099,8 +1099,8 @@ export class Sky {
       const k = dim === 0 ? 1 : 0.5;
       const wf = this._wetFog, storm = this.frontAt ? this.frontAt(this.game?.camera?.position.x ?? 0, this.game?.camera?.position.z ?? 0) : 0;
       const after = rain > 0.1 ? 0 : (this._after || 0);
-      wu.hfog.value = (0.0022 + 0.009 * mist * humid + 0.002 * night * humid + wf * (0.008 + 0.014 * Math.min(1, storm)) + 0.005 * after) * k;
-      wu.hfogH.value = dim === 0 ? (38 - 24 * mist) * (1 - after * 0.5) + wf * 60 : 60;
+      wu.hfog.value = (0.0022 + 0.009 * mist * humid + 0.002 * night * humid + wf * (0.008 + 0.014 * Math.min(1, storm)) + 0.005 * after + 0.016 * (this.weather.fog || 0)) * k;
+      wu.hfogH.value = dim === 0 ? (38 - 24 * mist) * (1 - after * 0.5) + wf * 60 + (this.weather.fog || 0) * 45 : 60;
     }
     if (wu.windOff) { wu.windOff.value.copy(u.windOff.value); wu.stormBias.value = u.stormBias.value; wu.cphase.value = u.cphase.value; }
     if (wu.cmask) { wu.cdrift.value = u.cdrift.value; wu.ccover.value = u.ccover.value; wu.cy.value = u.cy.value; wu.cshadow.value = u.cloudOn.value > 0.5 && this.cloudStyle !== 'off' ? 0.6 * (1 - 0.5 * (this.weather.rain || 0)) : 0;

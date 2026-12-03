@@ -4,6 +4,7 @@
 import { BLOCKS, BY_NAME as B } from './blocks.js';
 import { system } from './registry.js';
 import { ignite } from './fire.js';
+import { farTick, fogFor } from './farstorm.js';
 import { FAMILY } from './terrain/biomes.js';   // v9: biome variants inherit their parent's weather
 
 const DAY = 24000;
@@ -39,7 +40,7 @@ export class WeatherClock {
 }
 
 // ---------- shared weather state (one per game; overworld only) ----------
-export const W = { clock: null, seed: null, pending: null, day: 0, lastTime: null, vis: { rain: 0, thunder: 0, flash: 0 }, moonDrawn: -1 };
+export const W = { clock: null, seed: null, pending: null, day: 0, lastTime: null, vis: { rain: 0, thunder: 0, flash: 0, fog: 0 }, moonDrawn: -1 };
 function clockFor(game) {
   const seed = game.seed ?? game.gen?.seed ?? 1;
   if (!W.clock || W.seed !== seed) {
@@ -144,8 +145,9 @@ function hookSky(game) {
 }
 function towards(c, g, k) { c.r += (g - c.r) * k; c.g += (g - c.g) * k; c.b += (g - c.b) * k; }
 function shadeSky(sky, out) {
-  const r = W.vis.rain, t = W.vis.thunder, f = W.vis.flash;
-  if (r < 0.01 && f < 0.01) return;
+  const r = W.vis.rain, t = W.vis.thunder, f = W.vis.flash, mist = W.vis.fog;
+  if (r < 0.01 && f < 0.01 && mist < 0.01) return;
+  if (mist > 0.01) { const pale = 0.42 * (0.15 + out.daylight); towards(out.fog, pale, mist * 0.7); towards(sky.u.horizon.value, pale, mist * 0.6); }
   const dark = r * 0.5 + t * 0.3, u = sky.u;
   out.daylight *= 1 - dark * 0.55;
   out.skyLight.multiplyScalar(1 - dark * 0.5);
@@ -216,10 +218,12 @@ export const Weather = system({
     const dim = typeof game.world?.dim === 'number' ? game.world.dim : 0;
     const want = dim === 0 && clock.rain ? 1 : 0, wantT = dim === 0 && clock.thunder && clock.rain ? 1 : 0;
     W.vis.rain += (want - W.vis.rain) * 0.01; W.vis.thunder += (wantT - W.vis.thunder) * 0.01; W.vis.flash *= 0.85;
-    game.weather = { state: clock.state, rain: W.vis.rain, thunder: W.vis.thunder, moon: moonPhase(game), set: (s, t) => clock.set(s, t) };
+    W.vis.fog += ((dim === 0 ? fogFor(W.clock && typeof W.seed === 'number' ? W.seed : hashStr(String(W.seed)), W.day, game.time) : 0) - W.vis.fog) * 0.01;
+    if (dim === 0) farTick(game, clock.thunder && clock.rain, clock.rain, (k) => { W.vis.flash = Math.max(W.vis.flash, k); });
+    game.weather = { state: clock.state, fog: W.vis.fog, rain: W.vis.rain, thunder: W.vis.thunder, moon: moonPhase(game), set: (s, t) => clock.set(s, t) };
     if (game.sky) {
       hookSky(game); drawMoon(game);
-      if (typeof game.sky.setWeather === 'function') game.sky.setWeather({ rain: W.vis.rain, thunder: W.vis.thunder, flash: W.vis.flash, moon: moonPhase(game) });
+      if (typeof game.sky.setWeather === 'function') game.sky.setWeather({ fog: W.vis.fog, rain: W.vis.rain, thunder: W.vis.thunder, flash: W.vis.flash, moon: moonPhase(game) });
     }
     precipFx(game);
     // lightning near the player during a storm
@@ -236,5 +240,5 @@ export const Weather = system({
   },
   save() { return { clock: W.clock?.serialize(), day: W.day }; },
   // the saved clock is applied the first time the seed is known (clockFor)
-  load(o) { W.clock = null; W.lastTime = null; W.moonDrawn = -1; W.day = o?.day || 0; W.vis.rain = W.vis.thunder = W.vis.flash = 0; W.pending = o?.clock || null; },
+  load(o) { W.clock = null; W.lastTime = null; W.moonDrawn = -1; W.day = o?.day || 0; W.vis.rain = W.vis.thunder = W.vis.flash = W.vis.fog = 0; W.pending = o?.clock || null; },
 });
