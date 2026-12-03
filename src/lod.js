@@ -657,6 +657,7 @@ export class Lod {
         if (nl !== t.layer) { this.fadingOut.push({ t: Object.assign({}, t, { boxes: null }), since: now, freeLayer: t.layer }); t.fadeIn = now; }
       } else this.stats.pending = Math.max(0, this.stats.pending - 1);
       t.layer = nl; t.minY = m.minY; t.maxY = m.maxY; t.ready = true; t.preview = !!m.preview;
+      t.hv = (t.hv | 0) + 1;                            // its heights changed (lod/farforest.js re-grounds what it lends)
       if (!m.preview && this.forest && t.size / N <= 4) this.forest.dirty = true;   // a near tile's own heights: the forest re-grounds the trees it lends it (lod/farforest.js)
       { let wet = false; const md = m.data; for (let i = 1; i < md.length; i += 4) if (md[i] > 0) { wet = true; break; } t.wet = wet; }   // round 11: any water cell (covered(): the ring leaves its water to the LOD)
       if (m.preview) { this.stats.previews++; if (this.stats.tPreview === null) this.stats.tPreview = Math.round(performance.now() - (this.t0 || 0)); }

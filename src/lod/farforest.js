@@ -20,6 +20,21 @@ import { VSTRIDE } from './treelib.js';
 const TW = 512, VPL = TW * TW, L0 = 2, LMAX = 8;   // library texture: layers of 262144 vertices (4 MB), 2 at first, doubled when full, up to 8
 const B0 = 3, B1 = 12;                           // size buckets: models of up to 2^b quads, b = 3 .. 12
 const MAXI = 400000;                             // instances over all buckets
+const BORROW_SCAN = 60000;                       // parent trees scanned per refill for near tiles' borrowed lists
+
+// the trees of a forest list inside [x0, x1) x [z0, z1), each re-grounded by gr (NaN: water or a cliff there: dropped)
+export function borrowList(L, x0, z0, x1, z1, gr) {
+  let n = 0;
+  for (let i = 0; i < L.length; i += FOREST_STRIDE) if (L[i] >= x0 && L[i] < x1 && L[i + 2] >= z0 && L[i + 2] < z1) n++;
+  const out = new Float32Array(n * FOREST_STRIDE); let o = 0;
+  for (let i = 0; i < L.length && o < out.length; i += FOREST_STRIDE) {
+    const x = L[i], z = L[i + 2]; if (x < x0 || x >= x1 || z < z0 || z >= z1) continue;
+    const y = gr(x, z); if (!(y === y)) continue;
+    for (let k = 0; k < FOREST_STRIDE; k++) out[o + k] = L[i + k];
+    out[o + 1] = y; o += FOREST_STRIDE;
+  }
+  return o < out.length ? out.slice(0, o) : out;
+}
 
 export const TREE_DECL = `
 uniform highp usampler2DArray treeVox;
@@ -33,15 +48,15 @@ export const TREE_PULL = `
   int tk = tMir ? (tc == 1 ? 2 : tc == 2 ? 1 : tc == 4 ? 3 : tc == 5 ? 2 : 0) : (tc == 3 ? 0 : tc == 4 ? 2 : tc == 5 ? 3 : tc);   // mirrored: reversed winding
   // a bucket's spare vertices (models are padded to the bucket's power of two: up to half the invocations) stop before
   // any matrix work; the rest take the per-tree view test
-  tDead = float(tq) >= tm.y || dot(ti.xz - cameraPosition.xz, ti.xz - cameraPosition.xz) < 1600.0;   // never within 40 blocks: a 2-block voxel tree there is a wall of giant leaf blocks (the chunks bring the real tree)
+  tDead = float(tq) >= tm.y;
   if (!tDead) {
     vec4 tcp = lodProj * (viewMatrix * vec4(ti.xyz + vec3(0.0, 8.0, 0.0), 1.0));
     float tmg = 22.0 * max(abs(lodProj[0][0]), abs(lodProj[1][1]));
     tDead = tcp.w < -22.0 || abs(tcp.x) > tcp.w + tmg || abs(tcp.y) > tcp.w + tmg;
   }
   if (tDead) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }   // a culled tree or a bucket's spare vertices: no fetch, no chunk vertex work
-  uvec4 td = uvec4(512u << 22 | 1024u << 10 | 512u, 0u, 0u, 0u);
-  if (!tDead) { int tv = int(tm.x + 0.5) + tq * 4 + tk; td = texelFetch(treeVox, ivec3(tv & 511, (tv >> 9) & 511, tv >> 18), 0); }
+  int tv = int(tm.x + 0.5) + tq * 4 + tk;
+  uvec4 td = texelFetch(treeVox, ivec3(tv & 511, (tv >> 9) & 511, tv >> 18), 0);
   vec3 tp = vec3(float(td.r & 1023u) - 512.0, float((td.r >> 10) & 4095u) - 1024.0, float(td.r >> 22) - 512.0) * 0.5 - vec3(0.5, 0.0, 0.5);
   if (tMir) tp.z = -tp.z;
   vec2 tr = tRot == 0 ? tp.xz : tRot == 1 ? vec2(-tp.z, tp.x) : tRot == 2 ? -tp.xz : vec2(tp.z, -tp.x);
@@ -174,12 +189,12 @@ export class FarForest {
     const tiles = this.lod.tiles, key = (x, z, s) => s + ':' + x + ':' + z, SL = this.slotList;
     const n = new Int32Array(B1 + 1), TI = this._ti || (this._ti = []), TM = this._tm || (this._tm = []);
     let total = 0, nt = 0, borrowed = 0, quads = 0;
-    const put = (L, f, x0, z0, x1, z1, gr = null) => {
+    const put = (L, f, x0, z0, x1, z1, exact = false) => {
       for (let i = 0; i < L.length && total < MAXI; i += FOREST_STRIDE) {
         const x = L[i], z = L[i + 2]; if (x < x0 || x >= x1 || z < z0 || z >= z1) continue;
-        const y = gr ? gr(x, z) : L[i + 1]; if (!(y === y)) continue;   // re-grounded: water or a cliff on the finer tile
+        const y = L[i + 1];
         const s = SL[L[i + 3]]; if (!s) continue;
-        const r = s.f[f] || s.f[f === 2 ? 4 : 2]; if (!r) continue;
+        const r = exact ? s.f[f] : s.f[f] || s.f[f === 2 ? 4 : 2]; if (!r) continue;   // exact (a near tile): never the coarse 4-block model up close
         let b = B0; while ((1 << b) < r.quads && b < B1) b++;
         if (r.quads > 1 << B1) continue;
         let A = TI[b], M = TM[b], k = n[b];
@@ -196,20 +211,27 @@ export class FarForest {
       let da = Math.abs(Math.atan2(cz, cx) - V.a); if (da > Math.PI) da = 2 * Math.PI - da;
       return da <= V.half + Math.asin(Math.min(1, r / d));
     };
-    let culled = 0;
+    let culled = 0, budget = BORROW_SCAN;
     for (const t of picked) {
       if (!t.ready || t.ph) continue;
       if (!seen(t)) { culled++; continue; }
       const S = t.size, x1 = t.x + S, z1 = t.z + S, cell = S / 64, f = cell >= 16 ? 4 : 2;
       if (t.forest) { put(t.forest, t.forestF || f, t.x, t.z, x1, z1); nt++; continue; }
       if (cell <= 4) {   // a near tile: sprites once they are in, until then the forest's trees on this tile's ground
-        if (t.trees || t.preview || !(t.layer >= 0) || t.layer === this.lod.PH) continue;
-        const H = this.lod.hmap?.image, T = H?.width; if (!T) continue;
-        const gr = tileGround(H.data.subarray(t.layer * T * T * 4, (t.layer + 1) * T * T * 4), T, t.x, t.z, cell, t.box !== false, 4);
-        for (let P = S * 2; P <= S * 8; P *= 2) {
-          const p = tiles.get(key(Math.floor(t.x / P) * P, Math.floor(t.z / P) * P, P));
-          if (p?.forest) { put(p.forest, 2, t.x, t.z, x1, z1, gr); borrowed++; break; }
+        if (t.trees || t.preview || !(t.layer >= 0) || t.layer === this.lod.PH) { t.forestBorrow = null; continue; }
+        let p = null;
+        for (let P = S * 2; P <= S * 8 && !p; P *= 2) { const q = tiles.get(key(Math.floor(t.x / P) * P, Math.floor(t.z / P) * P, P)); if (q?.forest) p = q; }
+        if (!p) continue;
+        // the trees of its square on its ground, kept per tile (scanned once per parent forest / height layer, not every
+        // refill: a refill is cheap however many near tiles wait); new scans are budgeted per refill (the rest next frame)
+        let B = t.forestBorrow;
+        if (!B || B.src !== p.forest || B.layer !== t.layer || B.hv !== t.hv) {
+          if (budget <= 0) { this.dirty = true; continue; }
+          budget -= p.forest.length / FOREST_STRIDE;
+          const H = this.lod.hmap?.image, T = H?.width; if (!T) continue;
+          B = t.forestBorrow = { src: p.forest, layer: t.layer, hv: t.hv, L: borrowList(p.forest, t.x, t.z, x1, z1, tileGround(H.data.subarray(t.layer * T * T * 4, (t.layer + 1) * T * T * 4), T, t.x, t.z, cell, t.box !== false, 4)) };
         }
+        put(B.L, 2, t.x, t.z, x1, z1, true); borrowed++;
         continue;
       }
       if (cell > 16) continue;

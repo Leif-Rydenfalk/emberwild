@@ -173,6 +173,10 @@ test('FarForest (main thread): a worker message fills the library texture once, 
   F.dirty = true; F.fill([near]);
   assert.equal(F.stats.trees, inNear, 'the near tile shows every tree of its square');
   assert.equal(F.stats.borrowed, 1);
+  const B0 = near.forestBorrow; assert.ok(B0 && B0.L.length >= inNear * FOREST_STRIDE, 'the borrowed trees kept on the tile');
+  F.dirty = true; F.fill([near]); assert.equal(near.forestBorrow, B0, 'a refill reuses them (no rescan of the parent forest)');
+  assert.equal(F.stats.trees, inNear);
+  near.hv = 1; F.dirty = true; F.fill([near]); assert.notEqual(near.forestBorrow, B0, 'new heights: re-grounded');
   for (const me of F.meshes) if (me) for (let i = 0; i < me.geometry.instanceCount; i++) assert.equal(me.geometry.attributes.ti.array[i * 4 + 1], 77, 'on the near ground');
   near.preview = true; F.dirty = true; F.fill([near]);
   assert.equal(F.stats.trees, 0, 'a preview tile lends nothing (its heights are not the final ground)');

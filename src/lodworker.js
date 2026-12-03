@@ -373,7 +373,8 @@ if (IS_WORKER) {
     try { const r = treeSprites(gen, j.x + bx * B, j.z + bz * B, B, treeSent, gen.flora.treesIn); if (r) { c.inst.push(r.inst); c.sprites.push(...r.sprites); } } catch { /* a block that fails shows no trees */ }
     if (++c.i < n * n) return true;
     curTree = null;
-    const len = c.inst.reduce((a, b) => a + b.length, 0); if (!len) return true;
+    const len = c.inst.reduce((a, b) => a + b.length, 0);
+    if (!len) { post({ t: 'trees', key: j.key, epoch: j.epoch, inst: new Float32Array(0), sprites: [] }); return true; }   // no trees here: said, so the far forest stops lending this tile trees
     const inst = new Float32Array(len); let o = 0; for (const a of c.inst) { inst.set(a, o); o += a.length; }
     post({ t: 'trees', key: j.key, epoch: j.epoch, inst, sprites: c.sprites }, [inst.buffer, ...c.sprites.map(q => q.data.buffer)]);
     return true;
