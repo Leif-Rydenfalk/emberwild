@@ -8,13 +8,17 @@ import fs from 'fs';
 import path from 'path';
 import zlib from 'zlib';
 import { promisify } from 'util';
+import { genInputs, fingerprint } from '../tools/genfp.mjs';
 
 const root = path.resolve(new URL('..', import.meta.url).pathname);
 const i = process.argv.indexOf('--out'), out = path.resolve(root, i > 0 ? process.argv[i + 1] : 'dist');
 const t0 = performance.now();
 fs.mkdirSync(path.join(out, 'pkg'), { recursive: true });
 for (const f of fs.readdirSync(out)) if (f.startsWith('chunk-')) fs.rmSync(path.join(out, f));   // stale hashed chunks
+// the generator's fingerprint keys the generation cache (tools/genfp.mjs, src/world.js init)
+const GENFP = fingerprint(await genInputs());
 const r = await esbuild.build({
+  define: { __EW_GENFP__: JSON.stringify(GENFP) },
   absWorkingDir: root,
   entryPoints: ['src/main.js', 'src/worker.js', 'src/backupworker.js', 'src/lodworker.js', 'src/mcimportworker.js', 'src/synthworker.js', 'src/sitesworker.js', 'src/mobpaintworker.js', 'src/audio/acousticsworker.js', 'vendor/three.module.js'].filter(f => fs.existsSync(path.join(root, f))),
   bundle: true, splitting: true, format: 'esm', minify: true, sourcemap: true, target: 'es2022',

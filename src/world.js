@@ -1521,8 +1521,10 @@ export class World {
     this.seed = seed;
     // generation cache (src/gencache.js): seed + GEN_VERSION + build, LRU 300 MB desktop / 100 MB phone; ?gencache=0 off
     const gcOff = /[?&]gencache=0/.test(globalThis.location?.search || '');
-    // keyed by build too: worldgen changes ship without a GEN_VERSION bump, and a stale cache would hide them
-    const genCache = gcOff ? null : { key: seed + '|' + (W.GEN_VERSION ?? 0) + '|' + (this.game.version || ''), cap: this.game.mobile ? 100e6 : 300e6 };
+    // keyed by the generator's fingerprint (built in by server/build.mjs, tools/genfp.mjs): worldgen changes ship without a
+    // GEN_VERSION bump, so a code change must miss; keying by the build emptied the cache on every 20-minute release
+    // (Leif's M1, v0.53.134: 0 hits in 1281 lookups). Unbundled dev pages have no fingerprint and key by the version.
+    const genCache = gcOff ? null : { key: seed + '|' + (W.GEN_VERSION ?? 0) + '|' + (typeof __EW_GENFP__ === 'string' ? 'g' + __EW_GENFP__ : this.game.version || ''), cap: this.game.mobile ? 100e6 : 300e6 };
     // gencore: the Rust/WASM generator is on by default (Leif 2026-11-29: no shared world to keep identical yet); ?gencore=0 = JS
     this._initMsg = { t: 'init', texNames: [...TEX.names], seed, extraBlocks, core: this.coreMode, lv: this.lvOn, share: this.share, maxSecs: this.game.mobile?.maxSecs, maxBytes: this.game.mobile ? 0 : Math.min(160e6, 1000e6 / this.workers.length), imported, genCache, gencore: !/[?&]gencore=0(&|$)/.test(globalThis.location?.search || '') && this.game.settings?.gencore !== false, wasmModule: this.coreMode === 'wasm' ? this.wasmModule : null };
     const lt = this._replay.get('leaftiles'); this._replay.clear(); if (lt) this._replay.set('leaftiles', lt);
