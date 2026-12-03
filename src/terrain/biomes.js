@@ -18,6 +18,7 @@
 // Basalt Scar, Cinder Wastes, end biomes -> Void Heart / Highlands / Midlands / Barrens / Shards).
 import { Simplex, hash3 } from '../noise.js';
 import { BY_NAME as B, BLOCKS } from '../blocks.js';
+import { SITE_RULES } from '../siterules.js';
 import '../content/biome_blocks.js';
 import { PROFILES, addKindRule } from '../flora/species.js';
 import { FLOWERS } from '../flora/plants.js';
@@ -257,13 +258,13 @@ export function surface(g, c, slope) {
     const p = N(g).fl.n2(c.x / 26, c.z / 26), deep = h < SEA - 28;
     if (name === 'warm_ocean') return p < -0.7 ? B.gravel : B.sand;
     if (name.includes('lukewarm')) return p > 0.6 ? B.clay : p < -0.6 ? B.gravel : deep && p < 0 ? B.gravel : B.sand;
-    if (name.includes('frozen') || name.includes('cold')) return p > 0.55 ? B.sand : p < -0.65 ? B.clay : B.gravel;
+    if (name.includes('frozen') || name.includes('cold')) return p > 0.55 && !SITE_RULES.v ? B.sand : p < -0.65 ? B.clay : B.gravel;
     return p > 0.6 ? B.clay : p < -0.55 ? B.sand : deep ? B.gravel : (h > SEA - 12 ? B.sand : B.gravel);
   }
   if (c.road) return undefined;
   const R = r01(g, c.x, c.z, 1);
   switch (name) {
-    case 'snowy_beach': return B.sand;
+    case 'snowy_beach': return !SITE_RULES.v ? B.sand : h <= SEA ? B.gravel : B.snow_block;   // R177: cold shores are snow down to a gravel waterline, no sand
     case 'stony_shore': return slope > 1 || R < 0.7 ? B.stone : B.gravel;
     case 'frost_spires': return N(g).ice.n2(c.x / 18, c.z / 18) > 0.25 ? B.packed_ice : B.snow_block;
     case 'snowy_taiga': return slope > 3 ? B.stone : B.snowy_grass;
@@ -292,7 +293,7 @@ export function filler(c, top, slope) {
   if (name === 'wooded_badlands') return [B.coarse_dirt, 2];
   if (top === B.podzol || top === B.coarse_dirt) return [B.dirt, 3];
   if (top === B.calcite) return [B.calcite, 2];
-  if (name === 'snowy_beach') return [B.sand, 3];
+  if (name === 'snowy_beach' && !SITE_RULES.v) return [B.sand, 3];
   if (name === 'stony_shore' && top === B.gravel) return [B.stone, 0];
   return null;
 }
