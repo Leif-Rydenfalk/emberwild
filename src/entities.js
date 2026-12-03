@@ -20,7 +20,7 @@ import { litAt, openLight, lightRGBAt } from './sky.js';
 const DROPFIX = !/[?&]dropfix=0(&|$)/.test(globalThis.location?.search || '');   // hue-keeping readable floor + torch breathing: on by default (Leif: drops were pink / purple); ?dropfix=0 is the old per-channel floor
 import { flicker, FK, flickerSeed } from './flicker.js';   // drops in torch light breathe like the terrain's light (round 15)
 import { rollLoot, beginDeath, deathTick } from './mobs/death.js';   // death by body type, loot where the body rests (README "Horror monsters")
-import { difficulty as diffOf } from './spawns.js';
+import { difficulty as diffOf, deepShade } from './spawns.js';
 
 // render plug-ins: mobBatch(group) -> { update(list) } draws the art mobs instanced (src/mobs/art/batch.js)
 export const RENDER_HOOKS = { mobBatch: null };
@@ -256,6 +256,12 @@ export class Entities {
   }
   remove(e) { this.group.remove(e.mesh); this.list.splice(this.list.indexOf(e), 1); }
 
+  // in a ravine's shadow the sun does not reach the undead that rose there (spawns.js deepShade; asked once per column)
+  walledIn(e) {
+    const x = Math.floor(e.pos.x), y = Math.floor(e.pos.y), z = Math.floor(e.pos.z), k = x + ',' + y + ',' + z;
+    if (e._shadeAt !== k) { e._shadeAt = k; e._shade = deepShade(this.game.world, x, y, z); }
+    return e._shade;
+  }
   damage(e, amount, from, knock = 0.4, fire = 0) {
     if (e.hurt > 0 || e.dead) return false;
     if (from && from === this.game.player?.pos) e.playerHitAt = this.game.ticks ?? 0;   // melee by the player
@@ -338,7 +344,7 @@ export class Entities {
       const yaw0 = e.yaw;
       if (Math.random() < 0.004) { const ts = performance.now(); g.audio.mob(e.type, 'idle', dist); TB['ent.sound'] = (TB['ent.sound'] || 0) + performance.now() - ts; }   // (its own bucket: a voice may be synthesized)
       // burning in daylight
-      if (def.burns && day && g.world.dim === 0 && w.skyExposed(e.pos.x, e.pos.y + 1.8, e.pos.z) && !this.inWater(e)) e.burn = Math.max(e.burn, 40);
+      if (def.burns && day && g.world.dim === 0 && w.skyExposed(e.pos.x, e.pos.y + 1.8, e.pos.z) && !this.inWater(e) && !this.walledIn(e)) e.burn = Math.max(e.burn, 40);
       if (e.burn > 0) { e.burn--; if (e.burn % 20 === 0 && !def.fireproof) this.damage(e, 1, null, 0); if (Math.random() < 0.3) { if (g.particles.flame) g.particles.flame(e.pos.x + (Math.random() - 0.5) * (e.w || 0.6) * 0.6, e.pos.y + Math.random() * (e.h || 1), e.pos.z + (Math.random() - 0.5) * (e.w || 0.6) * 0.6, 1, 0.8); else g.particles.spark(e.pos.x, e.pos.y + Math.random() * e.h, e.pos.z, 0xff8020); } }
       if (def.ai === 'passive' && !AI.passive) {   // AI.passive (src/systems/parity/ai/brain.js) takes over when present
         if (ai.flee > 0) { ai.flee--; mx = -dx; mz = -dz; face(mx, mz); }

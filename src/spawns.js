@@ -12,6 +12,26 @@ import { FAMILY, SPAWN_ROWS as BIOME_ROWS, EMBER_SPAWN_ROWS, EMBER_QUIET } from 
 
 export const SEA = 120;
 export const DEEP_SHADE = 4;   // sky light at or under this is dark even at noon (light, not height, keeps monsters away)
+export const SHADE_OPEN = 0.45;   // a floor seeing less than this share of the sky lies in shadow: ravines, gorges, pits
+const WALL_MIN = 8;               // only walls this much above the floor shade it (houses, trees and bumps do not)
+const SHADE_DIRS = [[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1]].map(([x, z]) => { const l = Math.hypot(x, z); return [x / l, z / l]; });
+// Sky light in the voxel world falls straight down, so a ravine floor reads 15 although it lies in shadow (Leif
+// v0.53.60, standing in one: "there should spawn monsters here ... light fights evil and darkness"). This asks how
+// much of the sky the floor at (x, y, z) sees past the walls round it: true = walled in, as dark as night.
+export function deepShade(w, x, y, z) {
+  let open = 0;
+  const need = SHADE_OPEN * SHADE_DIRS.length;
+  for (const [dx, dz] of SHADE_DIRS) {
+    let slope = 0;
+    for (const d of [2, 4, 7, 11, 16, 23]) {
+      const h = topWithin(w, Math.floor(x + dx * d), Math.floor(z + dz * d), y + 64, y + WALL_MIN) - y;
+      if (h >= WALL_MIN && h / d > slope) slope = h / d;
+    }
+    open += 1 - slope / Math.hypot(1, slope);
+    if (open > need) return false;
+  }
+  return true;
+}
 export const MOON_FULL = [1, 0.75, 0.5, 0.25, 0, 0.25, 0.5, 0.75];   // phase 0 = full moon, 4 = new moon
 const SNOWY = ['snowy_tundra', 'snowy_peaks'];
 const WATERS = ['ocean', 'deep_ocean', 'river'];
@@ -173,9 +193,12 @@ export function spotLight(g, x, z, spot) {
   // classic (1.18+): monsters only where block light is 0; the light engine's value when it has one, else torches nearby
   if (dim === 0) {
     // Leif: "there should spawn monsters here, not up and down like in Minecraft; here it's based on light": deep
-    // daytime shade (a cliff's foot, a ravine, thick canopy) is as dark as night; any torch there clears it
-    const sl = spot.cave || night || spot.water ? 0 : (w.skyLightAt ? w.skyLightAt(x, spot.y + 1, z) : -1);
-    if (!(spot.cave || night || spot.water || (sl >= 0 && sl <= DEEP_SHADE))) ctx.dark = false;
+    // daytime shade (a roofed floor's low sky light, or a ravine floor walled in: deepShade) is as dark as night;
+    // any torch there clears it
+    const dayside = !(spot.cave || night || spot.water);
+    const sl = dayside && w.skyLightAt ? w.skyLightAt(x, spot.y + 1, z) : -1;
+    const shade = dayside && ((sl >= 0 && sl <= DEEP_SHADE) || (spot.solid && (w.column || w.top) && deepShade(w, x, spot.y + 1, z)));
+    if (dayside && !shade) ctx.dark = false;
     else {
       const bl = w.blockLightAt ? w.blockLightAt(x, spot.y + 1, z) : -1;
       const lit = bl >= 0 ? bl > SPAWN_MAX_BLOCK_LIGHT : !!(w.lightNear?.(x, spot.y + 1, z, 6));
