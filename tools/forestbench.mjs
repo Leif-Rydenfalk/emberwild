@@ -7,9 +7,9 @@ import { N, T, sampler, sampleTile } from '../src/lodworker.js';
 import { forestBlock, tileGround, texelView, FOREST_STRIDE } from '../src/lod/forestgen.js';
 import { TreeLib } from '../src/lod/treelib.js';
 import { setupBlocks } from '../src/lod/farmesh.js';
-setupBlocks([], null);
 const lib = new TreeLib();
 const args = process.argv.slice(2), num = (k, d) => { const i = args.indexOf(k); return i >= 0 ? +args[i + 1] : d; };
+setupBlocks([], null, !args.includes('--nolv'));   // LV: the tile-encoded, greedy-merged faces the desktop far pass uses
 const seed = +(args.find(a => /^\d+$/.test(a)) ?? 7), acc = args.includes('--acc'), cell = num('--cell', 8), ntiles = num('--tiles', 4);
 const gen = new WorldGen(seed), [sx, sz] = gen._spawnXZ(), S = cell * N, s = cell;
 const offs = [[1, 0], [0, 1], [-1, 1], [1, 1], [2, 0], [0, 2], [-2, 1], [2, 2]].slice(0, ntiles);

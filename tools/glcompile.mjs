@@ -42,8 +42,9 @@ let fail = 1;
 try {
   if (!url) throw new Error('chromium did not start');
   const ws = new WebSocket(url); await new Promise((r) => ws.addEventListener('open', r));
-  await sleep(500);
-  const r = await new Promise((res) => { ws.addEventListener('message', (e) => { const m = JSON.parse(e.data); if (m.id === 1) res(m); }); ws.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: { expression: `run(${JSON.stringify(progs)})`, returnByValue: true } })); });
+  let n = 0; const call = (expression) => new Promise((res) => { const i = ++n; const h = (e) => { const m = JSON.parse(e.data); if (m.id === i) { ws.removeEventListener('message', h); res(m); } }; ws.addEventListener('message', h); ws.send(JSON.stringify({ id: i, method: 'Runtime.evaluate', params: { expression, returnByValue: true } })); });
+  for (let i = 0; i < 100 && (await call('typeof run')).result?.result?.value !== 'function'; i++) await sleep(200);   // the page's script is in
+  const r = await call(`run(${JSON.stringify(progs)})`);
   const out = r.result?.result?.value || [];
   fail = out.length ? 0 : 1;
   for (const o of out) {

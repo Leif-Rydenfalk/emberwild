@@ -45,6 +45,7 @@ export const TREE_PULL = `
   vec2 fx = vec2(float(td.a & 255u), float((td.a >> 8) & 255u));
   float tile = float(td.a >> 16);
   fc = floor(ti.xz / 16.0);
+  if (tDead) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }   // a culled tree or a bucket's spare vertices: no chunk vertex work
 `;
 const GP = 'gl_Position = farHidden() ? vec4(2.0, 2.0, 2.0, 1.0) : lodProj * mv;';
 const HOLE = '#ifndef EW_SOLID\n  // The opaque material';
@@ -151,7 +152,17 @@ export class FarForest {
   // trees: placement does not depend on the tile), so a level switch never takes the forest away. Near tiles (cells of
   // 2-4: their sprite trees, lod/fartrees.js) never borrow: a far tile's trees stand on its coarse ground.
   fill(picked) {
-    if (!this.on || !this.dirty) return;
+    if (!this.on) return;
+    // the view: tiles outside a widened view cone are not submitted at all (their trees would only be culled vertex by
+    // vertex); refilled when the camera turns or moves enough to bring new tiles in
+    const cam = this.lod.game.camera, V = this._view || (this._view = { x: 0, z: 0, a: 0, half: Math.PI });
+    if (cam) {
+      const e = cam.matrixWorld.elements, fx = -e[8], fz = -e[10], a = Math.atan2(fz, fx), cp = cam.position;
+      const half = Math.min(Math.PI, Math.atan(Math.tan((cam.fov || 70) * Math.PI / 360) * (cam.aspect || 1.8)) + 0.45);   // half horizontal fov + ~26 degrees
+      let da = Math.abs(a - V.a); if (da > Math.PI) da = 2 * Math.PI - da;
+      if (da > 0.2 || Math.hypot(cp.x - V.x, cp.z - V.z) > 96 || Math.abs(half - V.half) > 0.05 || (fx * fx + fz * fz < 0.04) !== V.down) { V.x = cp.x; V.z = cp.z; V.a = a; V.half = half; V.down = fx * fx + fz * fz < 0.04; this.dirty = true; }
+    }
+    if (!this.dirty) return;
     if (!this.material()) { this.dirty = false; return; }
     this.dirty = false;
     const tiles = this.lod.tiles, key = (x, z, s) => s + ':' + x + ':' + z, SL = this.slotList;
@@ -171,8 +182,17 @@ export class FarForest {
         n[b] = k + 1; total++; quads += r.quads;
       }
     };
+    const seen = (t) => {   // the tile's square within the view cone (looking down: all)
+      if (!V || V.down || V.half >= Math.PI) return true;
+      const cx = t.x + t.size / 2 - V.x, cz = t.z + t.size / 2 - V.z, d = Math.hypot(cx, cz), r = t.size * 0.75 + 32;
+      if (d <= r) return true;
+      let da = Math.abs(Math.atan2(cz, cx) - V.a); if (da > Math.PI) da = 2 * Math.PI - da;
+      return da <= V.half + Math.asin(Math.min(1, r / d));
+    };
+    let culled = 0;
     for (const t of picked) {
       if (!t.ready || t.ph) continue;
+      if (!seen(t)) { culled++; continue; }
       const S = t.size, x1 = t.x + S, z1 = t.z + S, cell = S / 64, f = cell >= 16 ? 4 : 2;
       if (t.forest) { put(t.forest, t.forestF || f, t.x, t.z, x1, z1); nt++; continue; }
       if (cell > 16 || cell <= 4) continue;
@@ -198,6 +218,6 @@ export class FarForest {
       }
       g.instanceCount = k; me.visible = k > 0;
     }
-    Object.assign(this.stats, { trees: total, tiles: nt, borrowed, tris: quads * 2, draws });
+    Object.assign(this.stats, { trees: total, tiles: nt, borrowed, tris: quads * 2, draws, culledTiles: culled });
   }
 }
