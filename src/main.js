@@ -2065,6 +2065,7 @@ class Game {
     this.ui.death(msg, score);
   }
   respawn() {
+    this.player.chill = 0;
     const p = this.player;
     Object.assign(p, { dead: false, health: 20, food: 20, saturation: 5, air: 300, fallStart: null });
     p.vel.set(0, 0, 0);
