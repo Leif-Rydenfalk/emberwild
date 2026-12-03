@@ -21,8 +21,9 @@ export class GenCache {
     this.mem = new Map(); this.fetched = new Map(); this.q = []; this.touch = new Map(); this.pf = new Map();   // pf: column -> its read in flight
     this.putBytes = 0;   // bytes written since the last trim's count
     this.db = null; this.dbP = null; this.timer = 0;
-    this.stats = { hits: 0, miss: 0, puts: 0, fetches: 0, fetchMs: 0, evicted: 0, bytes: null, err: 0 };
-    if (this.on) { this.open().then(() => this.trimLater(2000), () => { this.on = false; }); }
+    this.stats = { hits: 0, miss: 0, puts: 0, fetches: 0, fetchMs: 0, evicted: 0, bytes: null, err: 0, why: null, offs: 0 };
+    this.errRun = 0;   // errors since the last success
+    if (this.on) { this.open().then(() => this.trimLater(2000), (e) => this.pause('open: ' + (e?.name || e?.message || e))); }
   }
   open() {
     if (this.dbP) return this.dbP;
@@ -34,12 +35,21 @@ export class GenCache {
         if (!db.objectStoreNames.contains('lru')) db.createObjectStore('lru').createIndex('t', 't');
         if (!db.objectStoreNames.contains('town')) db.createObjectStore('town').createIndex('k', 'k');
       };
-      rq.onsuccess = () => { this.db = rq.result; this.db.onversionchange = () => { this.db.close(); this.on = false; }; res(this.db); };
+      // another tab deletes or upgrades the database (?reset=all, a newer build): let it go, then come back (Leif's M1,
+      // v0.53.151 19:20: the cache went off for the rest of the session and every section was generated again)
+      rq.onsuccess = () => { const db = this.db = rq.result; db.onversionchange = () => { db.close(); this.pause('versionchange'); }; res(db); };
       rq.onerror = () => rej(rq.error);
       rq.onblocked = () => rej(new Error('gencache blocked'));
     });
     return this.dbP;
   }
+  // off for a while (not for the session): the reason kept for the perf rows; back after `ms` with a fresh connection
+  pause(why, ms = 30000) {
+    this.on = false; this.stats.why = why; this.stats.offs++; this.db = null; this.dbP = null; this.errRun = 0;
+    if (this.stats.offs > 5) return;   // it keeps failing: off for good
+    const t = setTimeout(() => this.open().then(() => { this.on = true; }, (e) => this.pause('open: ' + (e?.name || e?.message || e), ms * 2)), ms); t.unref?.();
+  }
+  fail(e) { this.stats.err++; this.stats.lastErr = String(e?.name || e?.message || e).slice(0, 60); if (++this.errRun > 20) this.pause('errors: ' + this.stats.lastErr); }
   col(dim, cx, cz) { return this.key + '|' + dim + '|' + cx + '|' + cz; }
   ready(dim, cx, cz) {
     if (!this.on) return true;
@@ -66,7 +76,8 @@ export class GenCache {
           }
           tx.oncomplete = res; tx.onerror = () => rej(tx.error); tx.onabort = () => rej(tx.error);
         });
-      } catch (e) { this.stats.err++; if (this.stats.err > 20) this.on = false; }
+        this.errRun = 0;
+      } catch (e) { this.fail(e); }
       for (const c of want) { this.fetched.set(c, 1); this.pf.delete(c); }
     })();
     for (const c of want) this.pf.set(c, read);
@@ -101,7 +112,8 @@ export class GenCache {
       for (const [c, y, m, b] of q) { const k = c + '|' + y; S.put({ c, y, m, b }, k); L.put({ t: now, b }, k); }
       for (const [k, b] of touch) L.put({ t: now, b }, k);
       await new Promise((res, rej) => { tx.oncomplete = res; tx.onerror = () => rej(tx.error); tx.onabort = () => rej(tx.error); });
-    } catch (e) { this.stats.err++; if (this.stats.err > 20) this.on = false; }
+      this.errRun = 0;
+    } catch (e) { this.fail(e); }
   }
   // town records (structgen/town.js onTownPlan -> main structures.js): planned as a side effect of generating, so a
   // cached town would never send its record; they are kept here and replayed when a worker starts

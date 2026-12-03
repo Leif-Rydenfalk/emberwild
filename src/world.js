@@ -1718,7 +1718,8 @@ export class World {
     }
     for (const k in split) split[k] = gens ? +(split[k] / gens).toFixed(2) : 0;
     if (visit.first) visit.firstMs = +(visit.firstMs / visit.first).toFixed(1); if (visit.re) visit.reMs = +(visit.reMs / visit.re).toFixed(1);
-    const cache = { hits: 0, miss: 0, bytes: null }; for (const w of ws) if (w?.cache) { cache.hits += w.cache.hits; cache.miss += w.cache.miss; if (w.cache.bytes != null) cache.bytes = w.cache.bytes; cache.on = w.cache.on; }
+    const cache = { hits: 0, miss: 0, bytes: null, onW: 0, err: 0, why: null }; for (const w of ws) if (w?.cache) { cache.hits += w.cache.hits; cache.miss += w.cache.miss; if (w.cache.bytes != null) cache.bytes = w.cache.bytes; cache.onW += w.cache.on ? 1 : 0; cache.err += w.cache.err || 0; if (w.cache.why) cache.why = w.cache.why; }
+    cache.on = cache.onW > 0;   // workers with the cache on (onW) and the last reason one went off (why)
     return { per, split, gens, cache, plan: { calls: plan.calls, reuse: plan.calls ? +(1 - plan.fresh / plan.calls).toFixed(3) : null }, visit, fillMs: this.stats.fillMs ?? null, fillMax: this.stats.fillMax ?? null };
   }
   // F3 lines (src/ui.js debug overlay)
