@@ -11,6 +11,8 @@ pub mod cull;
 pub mod fields;
 pub mod fluids;
 pub mod light;
+pub mod loregen;
+pub mod magic;
 pub mod mesh;
 pub mod mixer;
 pub mod nav;

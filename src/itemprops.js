@@ -220,3 +220,47 @@ export function drawMark(g, mark, size = 32) {
   for (const [x, y, c] of m.px) { g.fillStyle = c; g.fillRect(x * s, y * s, 2 * s, 2 * s); }
   g.restore();
 }
+
+// ---------------------------------------------------------------- deep properties (Rust: core/src/loregen.rs)
+// A second, procedural layer riding on stack.dp (array of small ids 0..55): provenance, scars, tempers, blessings,
+// curses, school affinities and oddities. Folding happens in WASM; the result is per-axis multipliers used by combat,
+// crafting, enchanting, trade and villager code. Needs `await core.ready()`; every function returns a neutral result
+// otherwise so callers never branch. Names live here (presentation); numbers live in Rust.
+import { rawExports } from './core/core.js';
+export const DEEP_CATS = ['provenance', 'scar', 'temper', 'blessing', 'curse', 'affinity', 'oddity'];
+export const DEEP_NAMES = [
+  'War-forged', 'Royal-made', 'Grave-wrought', "Pilgrim's", 'Smuggled', 'Heirloom', 'Tribute', 'Salvaged',
+  'Cracked', 'Charred', 'Bloodstained', 'Rust-eaten', 'Frostbitten', 'Gnawed', 'Soot-black', 'Notched',
+  'Keen', 'Stout', 'Supple', 'Hard-tempered', 'Quicksilver', 'Heavy', 'Balanced', 'Hungering',
+  'Hallowed', 'Dawn-kissed', 'Oathbound', 'Gentle-handed', 'Hearth-warm', "Saint's-marked", 'Lucky', 'Pilgrim-borne',
+  'Hungering-dark', 'Whispering', 'Widow-made', 'Rotten-hearted', "Betrayer's", 'Cold-gripped', 'Blood-indebted', 'Hollow',
+  'Bone-kin', 'Blood-kin', 'Hex-kin', 'Umbral-kin', 'Pyre-kin', 'Rime-kin', 'Verdant-kin', 'Void-kin',
+  'Weeping', 'Silvered', 'Warm-to-touch', 'Humming', 'Ash-sweet', 'Sleepless', 'Feather-light', 'Grave-heavy'];
+export const DEEP_AXES = ['damage', 'defence', 'craft', 'enchantCapacity', 'tradeValue', 'villagerRegard', 'durability'];
+export const DEEP_CONTEXT = { combat: 0, craft: 1, enchant: 2, trade: 3, villager: 4 };
+export const deepCat = (id) => DEEP_CATS[id >> 3];
+export const deepName = (id) => DEEP_NAMES[id] || '?';
+export const isDeepBlessing = (id) => id >= 24 && id < 32;
+export const isDeepCurse = (id) => id >= 32 && id < 40;
+const NEUTRAL = Object.freeze({ mul: Object.freeze({ damage: 1, defence: 1, craft: 1, enchantCapacity: 1, tradeValue: 1, villagerRegard: 1, durability: 1 }), enchantBonus: 0, score: 1 });
+const rdLore = (n) => { const x = rawExports(); return new Float32Array(x.memory.buffer, x.lore_out(), n).slice(); };
+/** fold a stack's (or id list's) deep properties; `school` 0..7 amplifies a matching affinity */
+export function foldDeep(stackOrIds, { school = 255, context = 'combat' } = {}) {
+  const ids = Array.isArray(stackOrIds) ? stackOrIds : stackOrIds?.dp;
+  const x = rawExports();
+  if (!ids?.length || !x?.lore_props_fold) return NEUTRAL;
+  const n = Math.min(64, ids.length), p = new Uint8Array(x.memory.buffer, x.lore_in(), n); p.set(ids.slice(0, n));
+  x.lore_props_fold(n, school, DEEP_CONTEXT[context] ?? 0);
+  const o = rdLore(9), mul = {}; DEEP_AXES.forEach((k, i) => { mul[k] = +o[i].toFixed(4); });
+  return { mul, enchantBonus: +o[7].toFixed(4), score: +o[8].toFixed(4) };
+}
+/** roll a coherent loot property set: align -1 (dark) .. 1 (holy), wear 0..1 (chance of a scar) */
+export function rollDeep(worldSeed, itemSeed, { align = 0, wear = 0.3 } = {}) {
+  const x = rawExports(); if (!x?.lore_props_roll) return [];
+  const n = x.lore_props_roll(worldSeed >>> 0, itemSeed >>> 0, align, wear);
+  return Array.from(rdLore(1 + n).subarray(1));
+}
+export const attachDeep = (stack, ids) => { if (stack && ids?.length) stack.dp = ids.slice(0, 6); return stack; };
+export const deepWords = (stackOrIds) => (Array.isArray(stackOrIds) ? stackOrIds : stackOrIds?.dp || []).map(deepName).join(' ');
+/** price a trade value through the deep trade axis; villager regard scales how willing a villager is to deal */
+export const deepPrice = (base, stackOrIds, villagerMood = 0) => { const f = foldDeep(stackOrIds, { context: 'trade' }); return Math.max(1, Math.round(base * f.mul.tradeValue * (1 + 0.1 * villagerMood * (f.mul.villagerRegard - 1)))); };
