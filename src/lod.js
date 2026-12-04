@@ -912,7 +912,8 @@ export class Lod {
     try { renderer.render(this.farScene, cam); }
     finally { if (!this.taa.on) LP.copy(P0); if (this.taa.on) { const Pj = (this._pj ||= new THREE.Matrix4()).copy(LP); LP.copy(P0); this.taa.resolve(renderer, this.farRT, P0, cam.matrixWorldInverse, Pj); } }
     const FU = this.farQuad.material.uniforms;
-    FU.farTex.value = this.taa.on ? this.taa.output : this.farRT.texture; FU.farFull.value = this.taa.on ? 0 : 1;   // no separate 2 x 2 pass (round 2): the composite averages the full-resolution target itself (fartaa.js COMPOSE_FRAG) FU.farDep.value = this.farRT.depthTexture; FU.pxInfo.value.set(2, cam.far, PX4_D);
+    FU.farTex.value = this.taa.on ? this.taa.output : this.farRT.texture; FU.farFull.value = this.taa.on ? 0 : 1;   // no separate 2 x 2 pass (round 2): the composite averages the full-resolution target itself (fartaa.js COMPOSE_FRAG)
+    FU.farDep.value = this.farRT.depthTexture; FU.pxInfo.value.set(2, cam.far, PX4_D);
     renderer.setRenderTarget(prev); renderer.setClearColor(pc, pa); renderer.autoClear = ac;
   }
   horizon(cam) {
