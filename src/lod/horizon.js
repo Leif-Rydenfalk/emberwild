@@ -18,6 +18,9 @@ export const DIST = (() => { const a = []; for (let d = 12; d < 2400; d *= 1.06)
 export const K = DIST.length;
 export const R_EYE = 6;                    // the table holds for any eye within this many blocks of where it was made
 const CELL = 8, MARGIN = 3;
+const TWO_PI = Math.PI * 2, INV_TWO_PI_AZ = AZ / TWO_PI;
+const COS = new Float64Array(AZ), SIN = new Float64Array(AZ);
+for (let a = 0; a < AZ; a++) { const t = a / AZ * TWO_PI; COS[a] = Math.cos(t); SIN[a] = Math.sin(t); }
 
 // a cached ground-height function over 8-block cells: the lowest of the cell's 4 corners (minus a margin)
 export function cellHeights(colH, cap = 400000) {
@@ -40,7 +43,7 @@ export function computeHorizon(hAt, ex, ey, ez, R = R_EYE) {
   const ray = new Float32Array(K);
   const first = new Float32Array(K), prev = new Float32Array(K), out = new Float32Array(AZ * K);
   for (let a = 0; a <= AZ; a++) {
-    const t = (a % AZ) / AZ * Math.PI * 2, dx = Math.cos(t), dz = Math.sin(t);
+    const ai = a === AZ ? 0 : a, dx = COS[ai], dz = SIN[ai];
     let mx = -1e9;
     for (let k = 0; k < K; k++) {
       const d = DIST[k], h = hAt(ex + dx * d, ez + dz * d);
@@ -58,17 +61,21 @@ export function computeHorizon(hAt, ex, ey, ez, R = R_EYE) {
 // is the box (x0..x1, z0..z1, top ytop) under the horizon H made at (ex, ey, ez)? Boxes that contain or touch the eye's
 // surroundings, or reach past the table's range, are never hidden
 export function boxHidden(H, ex, ey, ez, x0, z0, x1, z1, ytop, R = R_EYE) {
-  const nx = Math.max(x0 - ex, 0, ex - x1), nz = Math.max(z0 - ez, 0, ez - z1), dmin = Math.hypot(nx, nz);
+  const nx = Math.max(x0 - ex, 0, ex - x1), nz = Math.max(z0 - ez, 0, ez - z1), dmin = Math.sqrt(nx * nx + nz * nz);
   if (dmin < 24 + R) return false;
   const reach = dmin - R;                                          // ground nearer than the box (from anywhere in the ball)
-  let k = -1; for (let i = K - 1; i >= 0; i--) if (DIST[i] + R <= reach) { k = i; break; }   // occluders whose whole cell lies before it
+  let loI = 0, hiI = K - 1, k = -1;                                // binary search largest k with DIST[k] + R <= reach (O(log K), zero scan)
+  while (loI <= hiI) { const m = (loI + hiI) >> 1; if (DIST[m] + R <= reach) { k = m; loI = m + 1; } else hiI = m - 1; }
   if (k < 0) return false;
-  const tanBox = (ytop - ey + R) / Math.max(dmin - R, 1);
-  // the bins the box spans (its four corners' azimuths; a box never wraps more than half a turn at dmin >= 30)
-  const angs = [Math.atan2(z0 - ez, x0 - ex), Math.atan2(z0 - ez, x1 - ex), Math.atan2(z1 - ez, x0 - ex), Math.atan2(z1 - ez, x1 - ex)];
-  let lo = angs[0], hi = angs[0];
-  for (const g of angs) { let v = g; while (v - angs[0] > Math.PI) v -= Math.PI * 2; while (angs[0] - v > Math.PI) v += Math.PI * 2; if (v < lo) lo = v; if (v > hi) hi = v; }
-  const b0 = Math.floor(lo / (Math.PI * 2) * AZ), b1 = Math.floor(hi / (Math.PI * 2) * AZ);
+  const tanBox = (ytop - ey + R) / Math.max(reach, 1);
+  // the bins the box spans (its four corners' azimuths; scalar unrolled, zero per-call array allocation)
+  const dx0 = x0 - ex, dx1 = x1 - ex, dz0 = z0 - ez, dz1 = z1 - ez;
+  const a0 = Math.atan2(dz0, dx0);
+  let lo = a0, hi = a0;
+  let v = Math.atan2(dz0, dx1); if (v - a0 > Math.PI) v -= TWO_PI; else if (a0 - v > Math.PI) v += TWO_PI; if (v < lo) lo = v; if (v > hi) hi = v;
+  v = Math.atan2(dz1, dx0); if (v - a0 > Math.PI) v -= TWO_PI; else if (a0 - v > Math.PI) v += TWO_PI; if (v < lo) lo = v; if (v > hi) hi = v;
+  v = Math.atan2(dz1, dx1); if (v - a0 > Math.PI) v -= TWO_PI; else if (a0 - v > Math.PI) v += TWO_PI; if (v < lo) lo = v; if (v > hi) hi = v;
+  const b0 = Math.floor(lo * INV_TWO_PI_AZ), b1 = Math.floor(hi * INV_TWO_PI_AZ);
   for (let b = b0; b <= b1; b++) {
     const bi = ((b % AZ) + AZ) % AZ;
     if (!(tanBox < H[bi * K + k])) return false;

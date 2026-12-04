@@ -694,6 +694,12 @@ if (IS_WORKER) {
     try { did = await runTile(true); } catch { did = false; }
     if (did) return next();
     if (pause.all) { try { did = await runExact(); } catch { did = false; } if (did) return next(); busy = false; return; }   // not playing yet: terrain only
+    // hero-landmark fast-track: deliver the nearest in-view castle/settlement before getting stuck behind 80 surface-ring patches
+    if (!pause.near && !pause.struct && siteWant && (curSite || sent.size < 2)) {
+      phase = 'site'; beat('site');
+      try { did = await runSite(); } catch { did = false; }
+      if (did) return next();
+    }
     const rot = pause.near ? ROT_NEAR : pause.struct ? ROT_BUSY : ROT_CALM;
     for (let n = 0; n < rot.length; n++) {
       const run = rot[turn++ % rot.length];

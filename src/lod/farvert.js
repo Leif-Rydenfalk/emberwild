@@ -43,3 +43,18 @@ export function farFragment(fs) {
   if (!fs.includes(F)) return null;
   return fs.replace(F, OUT + F);
 }
+const SKY_DECL = `uniform sampler2D farSkyTex; uniform float farSkyOn;
+vec3 farSkyAt(vec3 d) {
+  if (farSkyOn > 0.5) {
+    vec3 u = normalize(vec3(d.x, max(d.y, 0.0), d.z));
+    return texture2D(farSkyTex, vec2(atan(u.z, u.x) / 6.2831853 + 0.5, asin(clamp(u.y, -1.0, 1.0)) / 3.14159265 + 0.5)).rgb;
+  }
+  return skyAtW(d);
+}
+`;
+const SKY_A = 'fc = mix(fc, skyAtW(V), fogSky);';
+// -> opaque / cutout fragment source sampling baked skyTex for horizon fog (matches LOD mountains at dusk/dawn)
+export function farSkyFragment(fs) {
+  if (!fs.includes(SKY_A) || !fs.includes('void main()')) return fs;
+  return fs.replace('void main()', SKY_DECL + 'void main()').replace(SKY_A, 'fc = mix(fc, farSkyAt(V), fogSky);');
+}

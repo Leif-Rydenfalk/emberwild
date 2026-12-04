@@ -8,7 +8,7 @@
 // - hand-over: the old version stays until the new one is uploaded, then the two cross-fade (complementary dither)
 //   over FADE_S and the old one is freed. Nothing ever disappears before its replacement is there.
 import * as THREE from '../../vendor/three.module.js';
-import { farVertex, farFragment } from './farvert.js';
+import { farVertex, farFragment, farSkyFragment } from './farvert.js';
 // round 12 (perf builder: Math.hypot allocates on every call in V8, 24-46 MB/s of garbage in flight): sqrt in the per-frame paths
 const hypR = (a, b, c = 0) => Math.sqrt(a * a + b * b + c * c);
 
@@ -39,8 +39,10 @@ export class FarDraw {
     const W = this.lod.game.world, L = this.lod.uniforms;
     try {
       const mk = (src, under, fade) => {
-        const vs = farVertex(src.vertexShader), fs = fade ? farFragment(src.fragmentShader) : src.fragmentShader;
+        const vs = farVertex(src.vertexShader);
+        let fs = fade ? farFragment(src.fragmentShader) : src.fragmentShader;
         if (!vs || !fs) throw new Error('chunk shader changed');
+        if (src !== W.mats.water) fs = farSkyFragment(fs);   // 1:1 castles & surface ring fog toward baked skyTex like LOD terrain
         const defines = Object.assign({}, src.defines); if (!this.lod.farTiles) delete defines.LV; delete defines.DEPTHONLY;   // LV kept: tile-encoded faces (farmesh.js), vertex-lit (vSh > 0 skips the volume)
         if (fade) { delete defines.EW_SOLID; defines.FADE = ''; }
         if (under) defines.FAR_UNDER_SURF = '';
@@ -50,7 +52,7 @@ export class FarDraw {
         // keys on it), so every ring patch and far site beyond 64 blocks (all of them) composited as empty over its own depth:
         // the near-white sheets where the ring stood (the sky / haze colour), the white sea stacks, castles lost in the haze.
         // The far pass has its own pixel-art filter (lod.js renderFar).
-        const m = new THREE.ShaderMaterial({ uniforms: Object.assign({}, src.uniforms, { lodProj: L.lodProj, farMask: L.mask, farMaskInfo: L.maskInfo, farFade: { value: 0 }, pxNear: { value: 1e9 }, farLeaf: FAR_LEAF }),
+        const m = new THREE.ShaderMaterial({ uniforms: Object.assign({}, src.uniforms, { lodProj: L.lodProj, farMask: L.mask, farMaskInfo: L.maskInfo, farFade: { value: 0 }, pxNear: { value: 1e9 }, farLeaf: FAR_LEAF, farSkyTex: L.skyTex, farSkyOn: L.skyTexOn }),
           vertexShader: vs, fragmentShader: fs, defines, side: src.side, transparent: src.transparent, depthWrite: src.depthWrite });
         if (src === W.mats.water) {
           // the ring's water (farmesh.js): the same screen copy as the chunk water (World.grabScene, once a frame), its
@@ -61,6 +63,7 @@ export class FarDraw {
           // the ring's seas, lakes and sea stacks drawn near-white (debian, 30+ patches). Its own sceneOn = 0: the ring water blends
           m.uniforms.sceneZ = { value: new THREE.Vector2() };
           m.uniforms.sceneOn = { value: 0 };
+          m.uniforms.skyPr = L.skyTex; m.uniforms.skyPrOn = L.skyTexOn;
           m.onBeforeRender = () => { const e = L.lodProj.value.elements; m.uniforms.sceneZ.value.set(e[10], e[14]); };
         }
         if (fade) { m.polygonOffset = true; m.polygonOffsetFactor = -1; m.polygonOffsetUnits = -4; }

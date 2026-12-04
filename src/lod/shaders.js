@@ -123,6 +123,7 @@ varying vec3 vNrm;                                    // smooth normal of the bl
 varying float vSm;                                    // 0 cubes, 1 smooth surface
 varying float vCs;                                    // this tile's column size (blocks): the smooth zone shades one flat cell per column
 varying float vAO;                                    // valley darkening: the corner below the ring of cells round it
+varying float vSpread;                                // corner height spread (max - min of the 4 touching columns): flat plains skip COLRAY
 flat varying vec4 vTl;                                // round 10 (COLRAY): the tile (x0, z0, column size, layer) for the fragment's column march
 uniform float colRay;                                 // 1: beyond ~300 blocks the fragment marches the real block columns (BOX_FRAG COLRAY)
 ${COMMON}
@@ -207,6 +208,9 @@ void main() {
   { float hr = 0.25 * (smoothTop(cellM(gi - 2, gj - 1)) + smoothTop(cellM(gi + 1, gj)) + smoothTop(cellM(gi - 1, gj + 1)) + smoothTop(cellM(gi, gj - 2)));
     vAO = 1.0 - 0.38 * smoothstep(0.0, 1.0, (hr - cy) / (cs * 1.5 + 3.0)); }
   vTl = vec4(tile.xy, cs, tile.w);
+  float t00 = topOf(n00), t10 = topOf(n10), t01 = topOf(n01), t11 = topOf(n11);
+  float tMax = max(max(t00, t10), max(t01, t11)), tMin = min(min(t00, t10), min(t01, t11));
+  vSpread = tMax - tMin;
   if (sm > 0.0) {
     float w0, w1, w2, w3;
     vec3 c00 = colOf(n00, w0), c10 = colOf(n10, w1), c01 = colOf(n01, w2), c11 = colOf(n11, w3);
@@ -218,7 +222,7 @@ void main() {
     // lies on the columns' envelope (the highest of the 4 floored tops at each corner: never under a column) and the fragment
     // shader marches the view ray down through the real columns from it (BOX_FRAG COLRAY): stepped tops and sides, the same
     // triangles. Every corner vertex still computes its height from the corner alone (no cracks)
-    if (colRay > 0.5) cy = max(max(topOf(n00), topOf(n10)), max(topOf(n01), topOf(n11)));
+    if (colRay > 0.5) cy = tMax;
     y = mix(y, cy, sm);
     vCol = mix(vCol, cc, sm);
     wet = mix(wet, cw, sm);
@@ -428,7 +432,7 @@ void main() {
   // miss is at most a pixel or two, so 8 / 16 steps; 24 only where a column is 2+ pixels
   float colPx = vTl.z * pxScale / max(vDist, 1.0);
   int maxK = colPx >= 2.0 ? 24 : colPx >= 1.0 ? 16 : 8;
-  if (colRay > 0.5 && vSm > 0.0 && vWet < 0.99 && colPx > 0.25) {
+  if (colRay > 0.5 && vSm > 0.0 && vWet < 0.99 && colPx > 0.25 && vSpread > 0.05 && fogS < 0.94) {
     float cs = vTl.z; int lay = int(abs(vTl.w) + 0.5) - (vTl.w < 0.0 ? 1 : 0);
     vec3 D = normalize(vWorld - cameraPosition), Pq = vWorld;
     vec2 g = (Pq.xz - vTl.xy) / cs, Dg = D.xz / cs;
@@ -528,6 +532,7 @@ const COLRAY_HEAD = `#define COLRAY
 #define STRIDE 1
 #endif
 const int NCR = ${N};
+varying float vSpread;
 flat varying vec4 vTl;
 uniform float colRay;
 uniform float pxScale;

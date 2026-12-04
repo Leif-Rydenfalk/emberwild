@@ -40,3 +40,31 @@ test('conservative for every eye within R_EYE: no visible point of a box marked 
   }
   assert.ok(hiddenN > 10, 'the test exercised hidden boxes: ' + hiddenN);
 });
+
+test('boxHidden O(1) binary search matches linear DIST scan 1:1 across 2000 random boxes', async () => {
+  const { AZ, DIST, K } = await import('../src/lod/horizon.js');
+  const refHidden = (H, ex, ey, ez, x0, z0, x1, z1, ytop, R = R_EYE) => {
+    const nx = Math.max(x0 - ex, 0, ex - x1), nz = Math.max(z0 - ez, 0, ez - z1), dmin = Math.hypot(nx, nz);
+    if (dmin < 24 + R) return false;
+    const reach = dmin - R;
+    let k = -1; for (let i = K - 1; i >= 0; i--) if (DIST[i] + R <= reach) { k = i; break; }
+    if (k < 0) return false;
+    const tanBox = (ytop - ey + R) / Math.max(dmin - R, 1);
+    const angs = [Math.atan2(z0 - ez, x0 - ex), Math.atan2(z0 - ez, x1 - ex), Math.atan2(z1 - ez, x0 - ex), Math.atan2(z1 - ez, x1 - ex)];
+    let lo = angs[0], hi = angs[0];
+    for (const g of angs) { let v = g; while (v - angs[0] > Math.PI) v -= Math.PI * 2; while (angs[0] - v > Math.PI) v += Math.PI * 2; if (v < lo) lo = v; if (v > hi) hi = v; }
+    const b0 = Math.floor(lo / (Math.PI * 2) * AZ), b1 = Math.floor(hi / (Math.PI * 2) * AZ);
+    for (let b = b0; b <= b1; b++) { const bi = ((b % AZ) + AZ) % AZ; if (!(tanBox < H[bi * K + k])) return false; }
+    return true;
+  };
+  let rnd = 42, hid = 0;
+  const R = () => (rnd = (rnd * 16807) % 2147483647) / 2147483647;
+  for (let i = 0; i < 2000; i++) {
+    const a = R() * Math.PI * 2, d = 10 + R() * 2600, cx = Math.cos(a) * d, cz = Math.sin(a) * d, s = 4 + R() * 120, top = 80 + R() * 120;
+    const got = boxHidden(H, ...eye, cx, cz, cx + s, cz + s, top);
+    const exp = refHidden(H, ...eye, cx, cz, cx + s, cz + s, top);
+    assert.equal(got, exp, `box ${i} mismatch at d=${d.toFixed(1)}`);
+    if (got) hid++;
+  }
+  assert.ok(hid > 50, 'parity checked hidden boxes: ' + hid);
+});

@@ -65,4 +65,15 @@ test('lodworker queues near tree sprites from runTile with deduplication', () =>
   const wk = read('src/lodworker.js');
   assert.match(wk, /const treeSent = new Set\(\), treeDone = new Set\(\);/, 'lodworker tracks completed tree tiles');
   assert.ok((wk.match(/postTrees\(job\);/g) || []).length >= 2, 'runTile queues postTrees on cached and fresh exact tiles');
+  assert.match(wk, /if \(!pause\.near && !pause\.struct && siteWant && \(curSite \|\| sent\.size < 2\)\)/, 'lodworker fast-tracks first visible landmarks');
+});
+
+test('FarDraw matches skyTex horizon fog and COLRAY skips flat plains and heavy fog', () => {
+  const fv = read('src/lod/farvert.js');
+  const fd = read('src/lod/fardraw.js');
+  const sh = read('src/lod/shaders.js');
+  assert.match(fv, /export function farSkyFragment\(fs\)/, 'farvert exports farSkyFragment');
+  assert.match(fd, /farSkyTex: L\.skyTex, farSkyOn: L\.skyTexOn/, 'fardraw binds baked skyTex uniforms');
+  assert.match(fd, /m\.uniforms\.skyPr = L\.skyTex; m\.uniforms\.skyPrOn = L\.skyTexOn;/, 'fardraw binds skyPr on ring water');
+  assert.match(sh, /vSpread > 0\.05 && fogS < 0\.94/, 'COLRAY skips flat terrain and heavy horizon fog');
 });
