@@ -6,7 +6,7 @@ const ctx = new Proxy({}, { get: (t, k) => (k === 'createRadialGradient' ? () =>
 globalThis.document ||= { createElement: () => ({ width: 0, height: 0, getContext: () => ctx, style: {} }) };
 globalThis.window ||= { devicePixelRatio: 1 };
 const THREE = await import('../vendor/three.module.js');
-const { Sky } = await import('../src/sky.js');
+const { Sky, SKY_N, CONSTELLATIONS, CONSTELLATION_GLSL, computeStarMood, shouldBakeSky } = await import('../src/sky.js');
 
 const make = () => { const sky = new Sky(new THREE.Scene()); const cam = new THREE.PerspectiveCamera(); cam.position.set(0, 80, 0); return { sky, cam }; };
 const lit = (sky) => { const c = sky.u.cloudLit.value; return [c.r, c.g, c.b]; };
@@ -92,4 +92,60 @@ test('celestial skyRot stays orthogonal and rotates the sky pixel grid with the 
   assert.equal(sky.sun.material.blendSrcAlpha, THREE.ZeroFactor);
   assert.equal(sky.sun.material.blendDstAlpha, THREE.OneFactor);
   assert.equal(sky.u.starFade, sky.starU.fade, 'SKY_DOME_F starFade shares starU.fade');
+});
+
+test('folklore constellations sit strictly inside seam-safe celestial cells and compile to GLSL', () => {
+  assert.ok(CONSTELLATIONS.length >= 6, 'at least 6 named constellations');
+  const seen = new Set();
+  const limit = SKY_N / 2 - 2;
+  for (const c of CONSTELLATIONS) {
+    assert.ok(c.name && c.face >= 0 && c.face <= 5 && c.stars.length >= 5, c.name);
+    for (const [x, y, big, col] of c.stars) {
+      assert.ok(Number.isInteger(x) && Number.isInteger(y), `integer cell ${x},${y}`);
+      assert.ok(Math.abs(x) <= limit && Math.abs(y) <= limit, `seam-safe cell ${x},${y} within ±${limit}`);
+      assert.ok(big === 0 || big === 1);
+      assert.equal(col.length, 3);
+      for (const ch of col) assert.ok(ch > 0.3 && ch <= 1.3);
+      const key = `${c.face}:${x}:${y}`;
+      assert.ok(!seen.has(key), 'unique constellation cell ' + key);
+      seen.add(key);
+    }
+  }
+  assert.ok(CONSTELLATION_GLSL.includes('bool loreStar(int fc, ivec2 ic'), 'generates loreStar GLSL');
+});
+
+test('rare-night star mood leaves ordinary nights untouched and tints red/green/silver nights cleanly', () => {
+  assert.deepEqual(computeStarMood(null, 1), [1, 1, 1, 1]);
+  assert.deepEqual(computeStarMood({ tint: [1.5, 0.32, 0.24], bright: 1.1 }, 0), [1, 1, 1, 1]);
+  const red = computeStarMood({ tint: [1.5, 0.32, 0.24], bright: 1.1 }, 1);
+  assert.ok(red[0] > red[2] && red[3] < 0.85, 'red moon warms tint and mutes faint stars: ' + red);
+  const green = computeStarMood({ tint: [0.7, 1.25, 0.85], bright: 1.0 }, 1);
+  assert.ok(green[1] > green[0] && green[1] > green[2], 'green fire leans jade: ' + green);
+  const silver = computeStarMood({ tint: [1.15, 1.2, 1.3], bright: 1.6 }, 1);
+  assert.ok(silver[2] > silver[0] && silver[3] > 1.15, 'silver night boosts crisp stars: ' + silver);
+});
+
+test('adaptive skyRT bake cadence skips steady frames and bakes immediately on changes', () => {
+  const base = { dim: 0, sunY: 0.7, rain: 0, storm: 0, haze: 0.25, moodK: 0, aurora: 0, rainbow: 0, flash: 0, camX: 0, camZ: 0 };
+  assert.equal(shouldBakeSky(null, base, 0, false), true, 'first frame always bakes');
+  assert.equal(shouldBakeSky(base, base, 1, false), false, 'steady frame 1 skips');
+  assert.equal(shouldBakeSky(base, base, 5, false), false, 'steady frame 5 skips');
+  assert.equal(shouldBakeSky(base, base, 6, false), true, 'steady frame 6 refreshes');
+  assert.equal(shouldBakeSky(base, { ...base, aurora: 0.4 }, 3, false), true, 'animated aurora bakes at cadence 3');
+  assert.equal(shouldBakeSky(base, { ...base, flash: 0.5 }, 1, false), true, 'lightning flash bakes immediately');
+  assert.equal(shouldBakeSky(base, { ...base, dim: 1 }, 1, false), true, 'realm switch bakes immediately');
+  assert.equal(shouldBakeSky(base, { ...base, sunY: 0.71 }, 1, false), true, 'sun angle shift bakes immediately');
+  assert.equal(shouldBakeSky(base, { ...base, camX: 40 }, 1, false), true, 'large camera move bakes immediately');
+});
+
+test('multi-frame celestial unison: locked star cells stay invariant under skyRot across 16 steps', () => {
+  const { sky, cam } = make();
+  const v = new THREE.Vector3(0.41, 0.72, -0.56).normalize();
+  for (let step = 0; step < 16; step++) {
+    sky.update(18000 + step * 15, 0, cam, true);
+    const R = new THREE.Matrix4().makeRotationFromEuler(sky.stars.rotation);
+    const worldDir = v.clone().applyMatrix4(R);
+    const backLocal = worldDir.clone().applyMatrix3(sky.u.skyRot.value);
+    assert.ok(backLocal.distanceTo(v) < 1e-5, `step ${step}: locked celestial dir drifted ${backLocal.distanceTo(v)}`);
+  }
 });

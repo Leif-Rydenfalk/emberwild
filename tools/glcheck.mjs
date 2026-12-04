@@ -67,7 +67,7 @@ function check(name, src, stage, defines = {}) {
   else if (sc.n > 14) console.log(`   warn ${name} ${stage} ${JSON.stringify(defines)}: ${sc.n} samplers (limit 16): ${sc.names.join(' ')}`);
 }
 const S = literals(fs.readFileSync(path.join(root, 'src/sky.js'), 'utf8'));
-const skyF = (n, d) => check('sky.' + n, fill(S[n], { SKY_AT: S.SKY_AT, TONE_GLSL: sky.TONE_GLSL }), 'f', d);
+const skyF = (n, d) => check('sky.' + n, fill(S[n], { SKY_AT: S.SKY_AT, TONE_GLSL: sky.TONE_GLSL, SKY_N: sky.SKY_N, CONSTELLATION_GLSL: sky.CONSTELLATION_GLSL }), 'f', d);
 check('sky.SKY_V', fill(S.SKY_V), 'v');
 skyF('SKY_DOME_F'); skyF('DECK_F'); skyF('VOL_F'); skyF('WX_F'); skyF('NOISE_F');   // the GPU weather bake (clouds builder)
 if (S.DECK_V) check('sky.DECK_V', fill(S.DECK_V), 'v');

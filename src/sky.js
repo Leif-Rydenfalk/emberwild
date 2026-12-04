@@ -406,12 +406,7 @@ void main(){
       vec3 ac = mix(vec3(0.15, 1.2, 0.55), vec3(0.75, 0.3, 1.0), smoothstep(hem + 0.12, 0.58, d.y));
       c += ac * curtain * rays * breathe * aurora * night * 0.35;
     }
-    if (meteorP >= 0.0) {
-      vec3 hd = normalize(mix(meteorA, meteorB, meteorP)), tl = normalize(mix(meteorA, meteorB, max(0.0, meteorP - 0.18)));
-      vec3 ab = hd - tl; float u = clamp(dot(d - tl, ab) / max(dot(ab, ab), 1e-6), 0.0, 1.0);
-      float dist = length(d - (tl + ab * u));
-      c += vec3(1.4, 1.3, 1.1) * step(dist, 0.0022) * u * u * night * 2.0;
-    }
+    // Meteors render per-frame on SKY_DOME_F's rotating pixel-art grid (zero 3-frame bake stutter; cuts skyRT re-bakes)
   }
   // realms: the Ember Realm smoulders below and ash drifts; the Void has slow nebula veils
   if (realm > 0.5 && realm < 1.5) {
@@ -429,21 +424,91 @@ void main(){
 // pixels a bake instead of every screen pixel every frame (the dome is drawn first, so it shaded the whole
 // screen: 13.8 ms on Leif's M1 at v0.29).
 // Performance / Classic sky: a plain gradient with the sun's glow and disc, per pixel, no bake, no extras
+// Curated folklore constellations on the rotating SKY_N = 224 celestial cube grid (Gemini 4 Neon, Idea #5):
+// Each star is welded permanently to an integer (fc, ix, iy) cell strictly inside the face-edge safe zone ([-108, 108])
+// so recognizable dark-fantasy asterisms rotate in 100% lockstep unison with the sky pixel filter and never split on seams.
+export const SKY_N = 224;
+export const CONSTELLATIONS = [
+  { name: 'The Fallen Crown', face: 0, stars: [
+    [-18, 22, 1, [1.08, 0.94, 0.72]], [-10, 16, 0, [1.0, 0.98, 0.95]], [-2, 24, 1, [0.82, 0.90, 1.12]],
+    [6, 16, 0, [1.0, 0.98, 0.95]], [14, 22, 1, [1.08, 0.94, 0.72]], [-2, 12, 0, [1.10, 0.72, 0.56]],
+  ] },
+  { name: 'The Broken Bell', face: 2, stars: [
+    [12, 38, 1, [1.10, 0.90, 0.60]], [6, 30, 0, [0.96, 0.98, 1.04]], [18, 30, 0, [0.96, 0.98, 1.04]],
+    [2, 20, 1, [0.80, 0.88, 1.12]], [22, 20, 0, [1.0, 0.96, 0.92]], [12, 16, 1, [1.12, 0.64, 0.48]],
+  ] },
+  { name: 'The Hound', face: 3, stars: [
+    [-26, 28, 1, [0.78, 0.88, 1.12]], [-18, 24, 0, [1.0, 1.0, 1.0]], [-8, 26, 0, [1.0, 0.98, 0.94]],
+    [0, 34, 1, [1.08, 0.90, 0.64]], [-14, 16, 0, [0.92, 0.96, 1.06]],
+  ] },
+  { name: 'The Lantern Bearer', face: 4, stars: [
+    [-12, 42, 1, [1.12, 0.88, 0.54]], [-12, 32, 0, [1.0, 0.98, 0.94]], [-12, 20, 0, [0.96, 0.98, 1.04]],
+    [-4, 34, 0, [1.0, 0.98, 0.95]], [4, 38, 1, [1.12, 0.92, 0.62]], [4, 28, 0, [0.80, 0.88, 1.12]],
+  ] },
+  { name: 'The Pale Stag', face: 5, stars: [
+    [16, 44, 1, [0.80, 0.90, 1.14]], [8, 38, 0, [0.96, 0.98, 1.04]], [24, 38, 0, [0.96, 0.98, 1.04]],
+    [16, 30, 1, [1.04, 0.98, 0.90]], [10, 20, 0, [1.0, 1.0, 1.0]], [22, 20, 0, [1.0, 1.0, 1.0]],
+  ] },
+  { name: 'The Weeping Spire', face: 0, stars: [
+    [34, -22, 1, [0.76, 0.88, 1.14]], [34, -32, 0, [1.0, 0.98, 0.96]], [34, -42, 0, [0.94, 0.96, 1.06]],
+    [26, -34, 0, [1.08, 0.90, 0.64]], [42, -34, 0, [1.08, 0.90, 0.64]],
+  ] },
+];
+export const CONSTELLATION_GLSL = (() => {
+  const byFace = new Map();
+  for (const c of CONSTELLATIONS) {
+    if (!byFace.has(c.face)) byFace.set(c.face, []);
+    byFace.get(c.face).push(...c.stars);
+  }
+  const branches = [...byFace.entries()].map(([f, list]) => {
+    const checks = list.map(([x, y, big, col]) =>
+      `if (ic == ivec2(${x}, ${y})) { col = vec3(${col[0]}, ${col[1]}, ${col[2]}); big = ${big ? 'true' : 'false'}; return true; }`
+    ).join('\n    ');
+    return `  if (fc == ${f}) {\n    ${checks}\n  }`;
+  }).join('\n');
+  return `bool loreStar(int fc, ivec2 ic, out vec3 col, out bool big){\n${branches}\n  return false;\n}`;
+})();
+
+// Rare-night star tint and density cohesion (Idea #8): bit-for-bit [1,1,1,1] on ordinary nights.
+export function computeStarMood(mood, moodK) {
+  if (!mood?.tint || !(moodK > 0.005)) return [1, 1, 1, 1];
+  const k = Math.min(1, moodK), t = mood.tint, b = mood.bright ?? 1;
+  let target = [1, 1, 1, 1];
+  if (t[0] > t[2] * 1.3) target = [1.08, 0.86, 0.82, 0.72];       // red moon: ember cast, muted faint stars
+  else if (t[1] > t[0] * 1.15) target = [0.88, 1.06, 0.96, 0.95]; // green fire: pale jade-silver starlight
+  else if (b >= 1.3) target = [0.94, 0.98, 1.12, 1.22];           // silver night: crisp luminous silver-blue
+  return target.map((v) => 1 + (v - 1) * k);
+}
+
+// Adaptive skyRT bake cadence (Idea #9): cuts steady-state M1 tile-memory writes in half with zero visual drift.
+export function shouldBakeSky(prevSig, curSig, framesSince, forced = false) {
+  if (forced || !prevSig) return true;
+  if (curSig.dim !== prevSig.dim) return true;
+  if (curSig.flash > 0.01) return true;
+  if (Math.abs(curSig.sunY - prevSig.sunY) > 0.0025) return true;
+  if (Math.abs(curSig.rain - prevSig.rain) > 0.005 || Math.abs(curSig.storm - prevSig.storm) > 0.005) return true;
+  if (Math.abs(curSig.haze - prevSig.haze) > 0.008 || Math.abs(curSig.moodK - prevSig.moodK) > 0.01) return true;
+  if (Math.abs(curSig.aurora - prevSig.aurora) > 0.01 || Math.abs(curSig.rainbow - prevSig.rainbow) > 0.01) return true;
+  if (Math.hypot(curSig.camX - prevSig.camX, curSig.camZ - prevSig.camZ) > 24) return true;
+  const maxCadence = (curSig.aurora > 0.05 || curSig.rainbow > 0.05) ? 3 : 6;
+  return framesSince >= maxCadence;
+}
+
 const SKY_BAKE_V = `varying vec2 vUv; varying vec3 vDir; void main(){ vUv = position.xy * 0.5 + 0.5; vDir = vec3(0.0, 1.0, 0.0); gl_Position = vec4(position.xy, 0.0, 1.0); }`;
 const SKY_DOME_F = `
-uniform sampler2D skyTex, volTex; uniform vec3 sunDir, sunCol; uniform float volOn, deckOn, starFade, time; uniform vec2 volRes, volTexel;
+uniform sampler2D skyTex, volTex; uniform vec3 sunDir, sunCol, meteorA, meteorB; uniform float volOn, deckOn, starFade, time, moonK, night, meteorP; uniform vec2 volRes, volTexel; uniform vec4 starMood;
 uniform mat4 projectionMatrix; uniform mat3 skyRot;
 varying vec3 vDir;
 ${TONE_GLSL}
 // procedural pixel art (Leif 2026-11-29 + 2026-12-04: "the pixel filter and the sky shoudl rotate with eachtoehr"):
 // the equi-angular cube-map pixel grid (SKY_N = 224 cells per 90-degree face, matching SKY_PX 220 at default FOV and
-// invariant to sprint/spyglass FOV changes) rotates WITH the celestial sky (skyRot). Every star lives permanently inside
-// its own rotating cell (fc, ic), so the pixel-art sky grid, Bayer dither, and crisp pixel-art stars rotate together in
-// 100% locked unison with zero popcorn hopping, zero sub-pixel blur, and zero pxArt alpha corruption.
-const float SKY_N = 224.0;
+// invariant to sprint/spyglass FOV changes) rotates WITH the celestial sky (skyRot). Every star, curated folklore
+// constellation, and meteor cell lives permanently on this rotating grid in 100% locked unison.
+const float SKY_N = ${SKY_N}.0;
 float bay4(ivec2 q){ q &= 3; int i = q.x + q.y * 4;
   return (float(i == 0 ? 0 : i == 1 ? 8 : i == 2 ? 2 : i == 3 ? 10 : i == 4 ? 12 : i == 5 ? 4 : i == 6 ? 14 : i == 7 ? 6 : i == 8 ? 3 : i == 9 ? 11 : i == 10 ? 1 : i == 11 ? 9 : i == 12 ? 15 : i == 13 ? 7 : i == 14 ? 13 : 5) + 0.5) / 16.0; }
 float sh1(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
+${CONSTELLATION_GLSL}
 void main(){
   vec3 d = normalize(vDir);
   // Rotate ray into celestial sky space so the pixel-art cube grid rotates in unison with the sky itself
@@ -454,7 +519,9 @@ void main(){
   else { fc = dr.z > 0.0 ? 4 : 5; fu = dr.xy / a3.z; }
   float cq = 1.5707963 / SKY_N;
   vec2 gf = atan(fu) / cq;
-  vec2 ic = floor(gf), fuv = fract(gf), uc = tan((ic + 0.5) * cq);
+  // Idea #4: clamp ic strictly to [-SKY_N/2, SKY_N/2 - 1] so cube-face edges never overflow or double-hash
+  vec2 ic = clamp(floor(gf), vec2(-SKY_N * 0.5), vec2(SKY_N * 0.5 - 1.0));
+  vec2 fuv = fract(gf), uc = tan((ic + 0.5) * cq);
   vec3 drc = normalize(fc == 0 ? vec3(uc.x, 1.0, uc.y) : fc == 1 ? vec3(uc.x, -1.0, uc.y) : fc == 2 ? vec3(1.0, uc.y, uc.x) : fc == 3 ? vec3(-1.0, uc.y, uc.x) : fc == 4 ? vec3(uc.x, uc.y, 1.0) : vec3(uc.x, uc.y, -1.0));
   // Rotate quantized cell centre back to world space (skyRot is orthogonal, so drc * skyRot == R * drc)
   vec3 dc = normalize(drc * skyRot);
@@ -471,34 +538,57 @@ void main(){
   if (below > 0.0) { vec3 hz = texture2D(skyTex, vec2(uv.x, 0.5)).rgb; c = mix(c, hz * mix(1.0, 0.4, clamp(-dc.y * 3.0, 0.0, 1.0)), below); }
   float s = max(dot(dc, sunDir), 0.0) * (1.0 - below);
   c += sunCol * (pow(s, 64.0) * 0.8 + pow(s, 600.0) * 4.0);
+  float skyL = dot(c, vec3(0.299, 0.587, 0.114));
   // light bands: quarter stops, dithered (the gradient steps like a painted sky)
-  { float L = log2(max(dot(c, vec3(0.299, 0.587, 0.114)), 1e-6)); c *= exp2(floor(L * 4.0 + th) * 0.25 - L); }
-  // crisp pixel-art stars locked permanently to the rotating celestial pixel grid (zero hopping, zero blur, 100% unison)
+  { float L = log2(max(skyL, 1e-6)); c *= exp2(floor(L * 4.0 + th) * 0.25 - L); }
+  // crisp pixel-art stars + curated folklore constellations locked permanently to the rotating celestial pixel grid
   if (starFade > 0.005 && dc.y > -0.02) {
-    vec2 sid = ic + vec2(float(fc) * 257.0, float(fc) * 131.0);
-    float h0 = sh1(sid);
-    // denser along the Milky Way band (same plane as SKY_F) and subtle natural clusters (coarse 8-cell clusters)
-    float gz = dot(drc, normalize(vec3(0.35, 0.5, 0.79)));
-    float mw = exp(-pow(gz / 0.19, 2.0));
-    float clus = smoothstep(0.84, 0.99, sh1(floor(ic / 9.0) + vec2(float(fc) * 41.0, 17.0)));
-    float prob = 0.0095 + 0.022 * mw + 0.028 * clus;
-    if (h0 < prob) {
-      float h1 = sh1(sid + 19.7), h2 = sh1(sid + 53.3), h3 = sh1(sid + 89.1);
-      bool big = h1 > 0.93;
-      // Big star fills its rotating sky cell; regular star uses a rotation-symmetric core scaled by fwidth(gf)
-      // (>= 0.74 buffer px radius) so it never blinks out or splits diagonally at oblique celestial angles
+    ivec2 ici = ivec2(ic);
+    vec3 lCol = vec3(1.0); bool lBig = false;
+    bool isLore = loreStar(fc, ici, lCol, lBig);
+    // Idea #4: edge-cell seam guard prevents procedural stars from splitting/double-drawing on the 12 cube edges
+    bool seamSafe = all(lessThan(abs(ic + 0.5), vec2(SKY_N * 0.5 - 1.5)));
+    bool drawStar = isLore;
+    bool big = lBig;
+    vec3 sc = lCol;
+    float b = 1.02, tw = 1.0;
+    if (!isLore && seamSafe) {
+      vec2 sid = ic + vec2(float(fc) * 257.0, float(fc) * 131.0);
+      float h0 = sh1(sid);
+      float gz = dot(drc, normalize(vec3(0.35, 0.5, 0.79)));
+      float mw = exp(-pow(gz / 0.19, 2.0));
+      float clus = smoothstep(0.84, 0.99, sh1(floor(ic / 9.0) + vec2(float(fc) * 41.0, 17.0)));
+      float prob = (0.0095 + 0.022 * mw + 0.028 * clus) * starMood.a;
+      if (h0 < prob) {
+        float h1 = sh1(sid + 19.7), h2 = sh1(sid + 53.3), h3 = sh1(sid + 89.1);
+        drawStar = true;
+        big = h1 > 0.93;
+        b = 0.34 + pow(h2, 3.6) * 0.86;
+        sc = h3 < 0.12 ? vec3(0.72, 0.84, 1.1) : h3 < 0.19 ? vec3(1.1, 0.88, 0.55) : h3 < 0.22 ? vec3(1.1, 0.55, 0.45) : vec3(1.0);
+        tw = big ? 1.0 : 1.0 + 0.06 * sin(time * (0.8 + 1.2 * h3) + h3 * 6.2832);
+      }
+    }
+    if (drawStar) {
       float pxStep = max(length(dFdx(gf)), length(dFdy(gf)));
       bool hit = big ? (all(greaterThanEqual(fuv, vec2(0.04))) && all(lessThanEqual(fuv, vec2(0.96))))
                      : (length(fuv - 0.5) <= min(0.49, max(0.35, pxStep * 0.74)));
       if (hit) {
-        float b = 0.34 + pow(h2, 3.6) * 0.86;
-        vec3 sc = h3 < 0.12 ? vec3(0.72, 0.84, 1.1) : h3 < 0.19 ? vec3(1.1, 0.88, 0.55) : h3 < 0.22 ? vec3(1.1, 0.55, 0.45) : vec3(1.0);
-        float tw = big ? 1.0 : 1.0 + 0.06 * sin(time * (0.8 + 1.2 * h3) + h3 * 6.2832);
-        vec3 stCol = sc * (b * tw);
+        // Idea #7: gentle lunar glare & bright cirrus/aurora dimming (hero/lore stars resist stronger than faint dust)
+        float sm = max(dot(dc, -sunDir), 0.0);
+        float glare = (1.0 - (isLore ? 0.42 : 0.68) * pow(sm, 10.0) * moonK) / (1.0 + skyL * (isLore ? 0.55 : 1.35));
+        // Idea #8: rare-night star cohesion (bit-for-bit neutral 1.0 on ordinary nights)
+        vec3 stCol = sc * starMood.rgb * (b * tw);
         float hz = smoothstep(-0.02, 0.04, dc.y);
-        c = mix(c, stCol * stCol * 4.6, starFade * hz);
+        c = mix(c, stCol * stCol * 4.6, clamp(starFade * hz * glare, 0.0, 1.0));
       }
     }
+  }
+  // Idea #6: shooting stars rendered per-frame directly on the quantized rotating sky cells (lockstep unison, zero bake stutter)
+  if (meteorP >= 0.0 && night > 0.01 && dc.y > 0.0) {
+    vec3 hd = normalize(mix(meteorA, meteorB, meteorP)), tl = normalize(mix(meteorA, meteorB, max(0.0, meteorP - 0.18)));
+    vec3 ab = hd - tl; float u = clamp(dot(dc - tl, ab) / max(dot(ab, ab), 1e-6), 0.0, 1.0);
+    float dist = length(dc - (tl + ab * u));
+    c += vec3(1.4, 1.3, 1.1) * step(dist, 0.0045) * u * u * night * 2.2;
   }
   if (volOn > 0.5 && deckOn < 0.5) {   // when deckOn > 0.5, DECK_F owns the whole cloud layer so there is never a horizon seam or double-draw
     vec4 cl = projectionMatrix * vec4(mat3(viewMatrix) * dc, 0.0);   // the cell centre's screen point in the cloud target
@@ -648,7 +738,7 @@ void main(){
   // the cloud veil at this sprite pixel's centre on screen (one value per sprite pixel, never per screen pixel)
   vec2 du = dFdx(vUv), dv = dFdy(vUv); float det = du.x * dv.y - du.y * dv.x; vec2 d = cu - vUv;
   vec2 off = abs(det) > 1e-12 ? vec2(d.x * dv.y - d.y * dv.x, du.x * d.y - du.y * d.x) / det : vec2(0.0);
-  float cl = volOn > 0.5 ? texture2D(volTex, (gl_FragCoord.xy + off) * volRes).a : 0.0;
+  float cl = volOn > 0.5 ? texture2D(volTex, clamp((gl_FragCoord.xy + off) * volRes, vec2(0.001), vec2(0.999))).a : 0.0;
   gl_FragColor = vec4(ewOut(col), 1.0 - smoothstep(0.25, 0.9, cl) * 0.88);   // a hard pixel edge; thin veils let the disc shine through, thick cloud hides it
 }`;
 // the corona: a soft cold glow round the disc (blooms), a faint 22-degree ring, the aureole of thin cloud in front
@@ -670,7 +760,7 @@ const lerpc = (A, B, t) => [A[0] + (B[0] - A[0]) * t, A[1] + (B[1] - A[1]) * t, 
 export class Sky {
   constructor(scene) {
     this.u = { top: { value: new THREE.Color() }, horizon: { value: new THREE.Color() }, sunDir: { value: new THREE.Vector3(0, 1, 0) },
-      sunCol: { value: new THREE.Color(1, 0.9, 0.7) }, stars: { value: 0 }, starFade: { value: 0 }, skyRot: { value: new THREE.Matrix3() }, time: { value: 0 },
+      sunCol: { value: new THREE.Color(1, 0.9, 0.7) }, stars: { value: 0 }, starFade: { value: 0 }, starMood: { value: new THREE.Vector4(1, 1, 1, 1) }, skyRot: { value: new THREE.Matrix3() }, time: { value: 0 },
       camPos: { value: new THREE.Vector3() }, cloudLit: { value: new THREE.Color(1, 1, 1) }, cloudShade: { value: new THREE.Color(0.5, 0.55, 0.65) },
       cloudOn: { value: 1 }, rain: { value: 0 },
       cloudSteps: { value: 0 },   // unused since the box clouds (perf.js / mobile.js still write it)
@@ -941,13 +1031,19 @@ export class Sky {
     if (deck) { u.deckVP.value.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse); u.camFwd.value.set(0, 0, -1).applyQuaternion(cam.quaternion); }
     this._prevVP.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse); this._vpInit = true;
   }
-  // (main.js calls this before the frame) bake the sky texture every 3rd frame
+  // (main.js calls this before the frame) adaptive skyRT bake cadence (Idea #9): cuts steady-state M1 tile writes in half
   renderClouds(renderer, cam) {
     if (!this.dome.visible || !renderer) return;
     this.bakeWeather(renderer);
     this.renderVolume(renderer, cam);
-    if (this.bakeN-- > 0) return;
-    this.bakeN = 2;
+    const u = this.u;
+    const sig = { dim: u.realm.value, sunY: u.sunDir.value.y, rain: u.rain.value, storm: u.stormBias.value, haze: u.haze.value,
+      moodK: this._moodK || 0, aurora: u.aurora.value, rainbow: u.rainbow.value, flash: u.flash.value, camX: u.camPos.value.x, camZ: u.camPos.value.z };
+    const forced = !this._skyBaked || this.bakeN <= 0 && !this._skySig;
+    this._skyFrames = (this._skyFrames || 0) + 1;
+    if (!shouldBakeSky(this._skySig, sig, this._skyFrames, forced)) { this.skyBakeSkipped = (this.skyBakeSkipped || 0) + 1; return; }
+    this._skySig = sig; this._skyFrames = 0; this.bakeN = 2;
+    this.skyBakeCount = (this.skyBakeCount || 0) + 1;
     const prev = renderer.getRenderTarget(); renderer.setRenderTarget(this.skyRT); renderer.render(this.bakeScene, this.bakeCam); renderer.setRenderTarget(prev);
     this._skyBaked = true;
   }
@@ -1161,6 +1257,8 @@ export class Sky {
     // a rare night's own moon (a full face); eased here, coloured in placeMoon, which sets tint and brightness anew each frame
     if (this.mood) { this._mood = this.mood; this.moonU.phase.value = 0; }
     this._moodK = (this._moodK || 0) + ((this.mood ? 1 : 0) - (this._moodK || 0)) * Math.min(1, dt * 0.5);
+    const smd = computeStarMood(this._mood, this._moodK * night);
+    u.starMood.value.set(smd[0], smd[1], smd[2], smd[3]);
   }
   // copy the per-frame light/sky values into a material uniform set that has these keys (world, LOD)
   feed(wu) {
