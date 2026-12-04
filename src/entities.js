@@ -586,7 +586,7 @@ export class Entities {
       const ex = d.pos.x - p.pos.x, ey = d.pos.y - (p.pos.y + 0.6), ez = d.pos.z - p.pos.z, dist = Math.sqrt(ex * ex + ey * ey + ez * ez);   // (no Vector3 a drop a tick)
       if (d.age > (d.delay ?? 10) && dist < 1.25 && !p.dead) {
         const left = g.ui?.pickup ? g.ui.pickup(d.id, d.n, d.extra) : p.give(d.id, d.n, d.extra);   // small things group into bundles (ui.js pickup)
-        if (left < d.n) { g.audio.play('pop'); g.events.emit('pickup', d.id, d.n - left); }
+        if (left < d.n) { g.audio.play('item_pop'); g.events.emit('pickup', d.id, d.n - left); }
         d.n = left;
         if (!d.n) { d._gone = true; this.group.remove(d.mesh); this.drops.splice(this.drops.indexOf(d), 1); }
       }   // classic: items don't drift toward you; only XP orbs are pulled in
