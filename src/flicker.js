@@ -65,6 +65,33 @@ export function flickerP(P, seed, t) {
   return 1 + P[0] * d + P[1] * fl + P[2] * cr - P[3] * g;
 }
 
+// The Dying Wick (dark fantasy): under high dread or an unseen horror nearby, open flames suffer uneasy cold-draft
+// gutters (still strictly band-limited C2 value noise, never a strobe). Glass-shielded lanterns resist better than
+// bare torches or candles; steady lamps and magic glow do not gutter. At dread <= 0 this is bit-for-bit identical
+// to flicker() / flickerP().
+const DREAD_WEIGHT = [0, 0.35, 1.0, 1.0, 0.85, 0.2, 0.15, 0];   // indexed by FK
+export function dreadFlickerP(P, seed, t, dread = 0, weight = 1) {
+  const base = flickerP(P, seed, t);
+  if (!(dread > 0.001) || !(weight > 0) || (!P[0] && !P[1])) return base;
+  const d = Math.min(1, dread) * weight;
+  // slow cold-draft swell that occasionally pulls the flame down, plus a slight nervous flutter
+  const raw = n1(t * 0.41, (seed + 0x51a7f31d) >>> 0);
+  const u = Math.min(1, Math.max(0, (raw - 0.1) / 0.8)), gutter = u * u * (3 - 2 * u);
+  const shiver = n1(t * 3.1, (seed + 0x2b992dd7) >>> 0) * 0.045 * d;
+  return Math.max(0.52, Math.min(1.35, base - 0.34 * d * gutter + shiver));
+}
+export function dreadFlicker(kind, seed, t, dread = 0) {
+  return dreadFlickerP(PROFILES[kind] || PROFILES[0], seed, t, dread, DREAD_WEIGHT[kind] ?? 0);
+}
+// subtle perceptual colour cooling when a flame gutters under dread (at dread <= 0.05: exact [1, 1, 1])
+export function dreadColorShift(dread = 0, flick = 1) {
+  if (!(dread > 0.05)) return [1, 1, 1];
+  const d = Math.min(1, (dread - 0.05) / 0.95);
+  const dip = Math.min(1, Math.max(0, (0.96 - flick) / 0.36));
+  const k = d * (0.28 + 0.72 * dip);
+  return [1 - 0.11 * k, 1 - 0.04 * k, 1 + 0.16 * k];
+}
+
 // GLSL ES 3.0 (uint): ewFlick(seed, t, amp, rate); ewFlickSeed(ivec3 block)
 export const FLICKER_GLSL = `
 uint ewFH(uint x){ x ^= x >> 16; x *= 0x7feb352du; x ^= x >> 15; x *= 0x846ca68bu; x ^= x >> 16; return x; }
@@ -96,13 +123,14 @@ export class FlickerField {
     // grid flame now breathes at torch strength x1.5 and gusts deeper (still slow noise, 0.4-8 Hz, never a strobe)
     this.amp = [PROFILES[3][0], PROFILES[3][1], PROFILES[3][2] * 1.2, PROFILES[3][3], 1];
   }
-  update(t, cx, cz) {   // camera position in blocks
+  update(t, cx, cz, dread = 0) {   // camera position in blocks; dread 0..1 deepens open-flame gutters
     const D = this.data, N = FIELD_N, ox = Math.floor(cx / FIELD_CELL) - N / 2, oz = Math.floor(cz / FIELD_CELL) - N / 2;
-    const A = this.amp, M = PROFILES[FK.MAGIC];
+    const A = this.amp, M = PROFILES[FK.MAGIC], dr = dread > 0.001 ? Math.min(1, dread) : 0;
     for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
       const gx = ox + i, gz = oz + j, s = flickerSeed(gx * FIELD_CELL, 7, gz * FIELD_CELL);
       const o = ((((gz % N) + N) % N) * N + (((gx % N) + N) % N)) * 4;
-      D[o] = Math.max(0, Math.min(255, Math.round((flickerP(A, s, t) - 0.6) * 318.75)));
+      const fv = dr > 0 ? dreadFlickerP(A, s, t, dr, 0.8) : flickerP(A, s, t);
+      D[o] = Math.max(0, Math.min(255, Math.round((fv - 0.6) * 318.75)));
       D[o + 1] = Math.max(0, Math.min(255, Math.round((flickerP(M, s, t) - 0.6) * 318.75)));
     }
     this.tex.needsUpdate = true;

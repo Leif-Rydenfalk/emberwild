@@ -49,11 +49,13 @@ export class AmbientFX {
   refresh() {
     this.leafIds.clear(); this.lightIds.clear();
     this.flowerIds = new Set(); this.waterIds = new Set(); this.grassIds = new Set(); this.portalIds = new Map(); this.eyedIds = new Set();
+    this.graveIds = new Set();   // graves, ossuaries, bones, soul silt, blighted earth: pale wicks rise at night
     for (const d of BLOCKS) { if (!d) continue;
       if (d.shape === 'cube' && /^(grass|meadow_grass|lush_grass)$/.test(d.name)) this.grassIds.add(d.id);
       if (d.shape === 'portal') this.portalIds.set(d.id, /void/.test(d.name) ? 0x40ffd0 : 0xb050ff);
       if (d.eyed && d.riftFrame) this.eyedIds.add(d.id); if (/leaves|blossom/.test(d.name) && d.shape === 'cube') this.leafIds.add(d.id); if (/torch|campfire|fire|lantern|kiln_lit|forge|brazier/.test(d.name) && d.light) this.lightIds.add(d.id);
-      if (d.shape === 'cross' && /flower|daisy|bell|poppy|tulip|rose|lily|orchid|lavender|sunflower|blossom/.test(d.name)) this.flowerIds.add(d.id); if (d.liquid && /water/.test(d.name)) this.waterIds.add(d.id); }
+      if (d.shape === 'cross' && /flower|daisy|bell|poppy|tulip|rose|lily|orchid|lavender|sunflower|blossom/.test(d.name)) this.flowerIds.add(d.id); if (d.liquid && /water/.test(d.name)) this.waterIds.add(d.id);
+      if (/gravestone|bone_pile|ossuary_wall|soul_silt|withered_grass|blighted_soil|skull_candle|colossus_face/.test(d.name)) this.graveIds.add(d.id); }
   }
   on() { return this.game.settings?.particles !== 'off'; }
   rate() { const s = this.game.settings?.particles; return (s === 'minimal' ? 0.15 : s === 'some' ? 0.5 : 1) * (this.game.mobile ? 0.5 : 1) * (this.game._perfMode ? 0.3 : 1); }   // Performance mode: few
@@ -83,12 +85,19 @@ export class AmbientFX {
     try { this.update0(dt, B, t0); } finally { this._live = -1; B?.rec('fx.total', performance.now() - t0, true); }
   }
   // the near torches give off a thread of smoke and now and then a spark that climbs (R354)
+  // under high dread (the Dying Wick), bare torches occasionally throw a pale ash-blue spark as the Greying draws on them
   torchSmoke(dt) {
     const g = this.game, L = this.flames?.nearTorches; if (!L?.length || !g.particles || !g.playing || !this.on()) return;
+    const dread = Math.min(1, Math.max(g.player?.dread || 0, g.fear?.level || 0));
+    const redNight = (g.sky?.mood?.tint?.[0] || 0) > 1.3;
     for (const v of L) {
       const r = Math.random();
-      if (r < dt * 1.4) { const c = 0.12 + Math.random() * 0.08; this.add(v.x, v.y + 0.42, v.z, 0, 0.012 + Math.random() * 0.008, 0, new THREE.Color(c, c, c * 1.05), 1.2 + Math.random(), 0.07, -0.02, 2, { spr: SPR.SMOKE, frames: SMOKE_FRAMES, drag: 1.2, grow: true, rot: Math.random() * 6.283 }); }
-      else if (r < dt * 2.6) this.add(v.x, v.y + 0.2, v.z, (Math.random() - 0.5) * 0.02, 0.03 + Math.random() * 0.02, (Math.random() - 0.5) * 0.02, new THREE.Color(v.w > 1.5 ? 0x55c8e8 : 0xff8a30).multiplyScalar(1.9), 0.5 + Math.random() * 0.6, 0.03, -0.01, 3, { spr: SPR.SPARK, drag: 0.8 });
+      if (r < dt * 1.4) { const c = 0.14 + Math.random() * 0.08; this.add(v.x, v.y + 0.42, v.z, 0, 0.012 + Math.random() * 0.008, 0, new THREE.Color(c, c, c * 1.05), 1.2 + Math.random(), 0.07, -0.02, 2, { spr: SPR.SMOKE, frames: SMOKE_FRAMES, drag: 1.2, grow: true, rot: Math.random() * 6.283 }); }
+      else if (r < dt * 2.6) {
+        const chill = dread > 0.35 && Math.random() < dread * 0.45;
+        const hex = v.w > 1.5 ? 0x55c8e8 : chill ? 0x82b8d8 : redNight && Math.random() < 0.35 ? 0xd83a28 : 0xff8a30;
+        this.add(v.x, v.y + 0.2, v.z, (Math.random() - 0.5) * 0.02, 0.03 + Math.random() * 0.02, (Math.random() - 0.5) * 0.02, new THREE.Color(hex).multiplyScalar(1.9), 0.5 + Math.random() * 0.6, 0.03, -0.01, 3, { spr: SPR.SPARK, drag: 0.8 });
+      }
     }
   }
   update0(dt, BU, t0) {
@@ -244,7 +253,15 @@ export class AmbientFX {
       const y = w.top ? w.top(Math.floor(x), Math.floor(z), Math.floor(py) + 10) : py - 1;
       if (!(y > -1e8) || Math.abs(y - py) > 12) continue;
       if (rnd() < 0.25) this.add(x, y + 1.05, z, (rnd() - 0.5) * 0.01, 0.012, (rnd() - 0.5) * 0.01, this._c.setHex(0xb02010).multiplyScalar(1.2).clone(), 2.5, 0.035, -0.012, 3, { spr: SPR.SPARK, drag: 0.3 });   // a dim ember
-      else this.add(x, y + 1.05, z, (rnd() - 0.5) * 0.006, 0.012 + rnd() * 0.008, (rnd() - 0.5) * 0.006, this._c.setRGB(0.07, 0.04, 0.09).clone(), 2 + rnd(), 0.13, -0.015, 2, { spr: SPR.GLOOM, drag: 1, grow: true, rot: rnd() * 6.283, spin: (rnd() - 0.5) * 0.6 });   // dark smoke off the cursed ground
+      else this.add(x, y + 1.05, z, (rnd() - 0.5) * 0.006, 0.012 + rnd() * 0.008, (rnd() - 0.5) * 0.006, this._c.setRGB(0.14, 0.1, 0.18).clone(), 2 + rnd(), 0.13, -0.015, 2, { spr: SPR.GLOOM, drag: 1, grow: true, rot: rnd() * 6.283, spin: (rnd() - 0.5) * 0.6 });   // dark violet mist off the cursed ground
+    }
+    // pale wicks: at night or under dread, faint blue-grey soul wicks rise off graves, ossuaries, bones and soul silt
+    const wickOn = (w.dim === 0 && day < 0.45) || this.env.evil > 0.3 || (g.player?.dread || 0) > 0.35;
+    if (wickOn && this.graveIds?.size) for (let k = n(1.1); k-- > 0;) {
+      const x = Math.floor(px + (rnd() - 0.5) * 30), y = Math.floor(py + (rnd() - 0.5) * 10), z = Math.floor(pz + (rnd() - 0.5) * 30);
+      const id = w.get(x, y, z);
+      if (!this.graveIds.has(id) || w.get(x, y + 1, z) !== 0) continue;
+      this.add(x + 0.5 + (rnd() - 0.5) * 0.6, y + 1.08, z + 0.5 + (rnd() - 0.5) * 0.6, (rnd() - 0.5) * 0.004, 0.007 + rnd() * 0.006, (rnd() - 0.5) * 0.004, col(rnd() < 0.65 ? 0x9ec8dc : 0xc0b0d8, 0.9), 3.2 + rnd() * 1.8, 0.06, -0.004, 3, { spr: SPR.MOTE, frames: MOTE_FRAMES, ox: x + 0.5, oz: z + 0.5, swirl: 0.45, drag: 0.35 });
     }
   }
   // the enchanting table (classic): while you stand within 5 blocks, glyphs lift off the bookshelves of its ring (two away,

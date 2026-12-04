@@ -527,6 +527,30 @@ const MOODS = {
   2: { fixed: true, top: [0.022, 0.014, 0.05], hor: [0.1, 0.07, 0.17], skyLight: [0.6, 0.56, 0.84], ambient: [0.1, 0.09, 0.15], stars: 1 },
 };
 
+// Rare-night atmospheric wash (dark fantasy, systems/rarenights.js): when a special night is active (red moon,
+// green fire, silver night), ease its palette into the nocturnal moonlight key, fog, horizon and moonlit clouds
+// while preserving luminance and leaving daytime and ordinary nights bit-for-bit untouched. Pure helper (tested).
+export function applyMoodWash(out, u, mood, moodK, night) {
+  if (!mood?.tint || !(moodK > 0.005) || !(night > 0.05)) return false;
+  const k = Math.min(1, moodK) * Math.min(1, (night - 0.05) / 0.45);
+  const t = mood.tint, avg = Math.max(0.05, (t[0] + t[1] + t[2]) / 3);
+  const nr = Math.min(2.2, Math.max(0.2, t[0] / avg)), ng = Math.min(2.2, Math.max(0.2, t[1] / avg)), nb = Math.min(2.2, Math.max(0.2, t[2] / avg));
+  const wash = (c, s) => {
+    if (!c) return;
+    const lum = Math.max(0, c.r * 0.2126 + c.g * 0.7152 + c.b * 0.0722);
+    c.r = Math.max(0, c.r + (lum * nr - c.r) * s);
+    c.g = Math.max(0, c.g + (lum * ng - c.g) * s);
+    c.b = Math.max(0, c.b + (lum * nb - c.b) * s);
+  };
+  wash(out.keyRad, 0.58 * k);
+  if (out.keyRad) out.keyRad.multiplyScalar(1 + (Math.min(1.6, Math.max(0.7, mood.bright ?? 1)) - 1) * 0.35 * k);
+  wash(out.fog, 0.32 * k);
+  wash(u?.horizon?.value, 0.32 * k);
+  wash(u?.cloudLit?.value, 0.45 * k);
+  wash(out.skyLight, 0.25 * k);
+  return true;
+}
+
 // The moon (Leif 2026-11-29: "make a huge-looking dark fantasy moon"; later the same day: "the moon must shine bright" and
 // "the moon must be smaller, and make it not look exactly like our moon: it should be a fantasy moon"). Size and placement
 // are constants the scene / vista builders may tune: size = the disc's width at MOON.dist (37 at 300 = ~7 degrees high in
@@ -1000,6 +1024,7 @@ export class Sky {
     if (dim === 0) out.skyLight.setRGB(...[0, 1, 2].map(i => (sl[i] * 0.55 + hl[i] * SKYK * 0.25) * dl * AMBK * nk));
     else out.skyLight.setRGB(...sl.map(v => v * 0.8));
     L(out.ambient, dim === 0 ? 0.6 : 1.6);
+    if (dim === 0 && this._moodK > 0.005) applyMoodWash(out, u, this._mood, this._moodK, night);
     // dread (src/magic/dread.js, game.dreadDim 0..~0.6): evil places are dimmer and colder; shading only, gameplay
     // light untouched; eased so it creeps in rather than switches
     const dd = this.game?.dreadDim || 0, cur = this._dread || 0, dr = this._dread = cur + (dd - cur) * 0.05;

@@ -6,7 +6,7 @@ import * as THREE from '../vendor/three.module.js';
 import { EffectComposer } from '../vendor/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from '../vendor/jsm/postprocessing/RenderPass.js';
 import { BLOCKS, ITEMS, BY_NAME as B, TEX, BED, BED_DIRS } from './blocks.js';
-import { flicker, flickerKind, FK } from './flicker.js';   // light flicker noise (the held torch)
+import { flicker, dreadFlicker, dreadColorShift, flickerKind, FK } from './flicker.js';   // light flicker noise (the held torch, dread gutters)
 import { lightColor } from './light.js';
 import { buildAtlas, TILE, COLS, ATLAS_ROWS, registerTextureVariants, loadTexturePack, repaintPack } from './textures.js';
 import { SITE_RULES, SITE_RULES_NOW } from './siterules.js';
@@ -25,6 +25,7 @@ import './villagers/index.js'; // autonomous villagers: needs, chores, survivors
 import './systems/livingshelves.js';   // shelves glow, whisper and quarrel by their books
 import './systems/homebread.js';   // food remembers its field and kitchen; your own bread feeds your army
 import './systems/rarenights.js';   // now and then a night with its own moon, warned at dusk
+import './systems/darkomens.js';   // dusk bells, witching hush, pale wicks and dawn relief
 import './villagers/rumor.js';      // a village that heard well of you lights a lantern
 import './villagers/respect.js';    // villager respect, leadership, Grateful trading blessing, commissions & credit
 import './villagers/livedin.js'; // lived-in traces: worn paths, woodpiles burning and restacked, untended fields
@@ -917,7 +918,8 @@ class Game {
     this.daylight = L.daylight;
     const u = this.world.uniforms;
     u.time.value = performance.now() / 1000;
-    this.world.flickField?.update(u.time.value, cam.position.x, cam.position.z);   // the light grid's flicker (flicker.js)
+    const dreadNow = Math.min(1, Math.max(p.dread || 0, this.fear?.level || 0));
+    this.world.flickField?.update(u.time.value, cam.position.x, cam.position.z, dreadNow);   // the light grid's flicker (flicker.js; deepens under dread)
     u.daylight.value = Math.max(L.daylight, p.fx.nightSight());
     u.skyLight.value.copy(L.skyLight).multiplyScalar(this.dawnRestored ? 1.04 : 1);
     u.ambient.value.copy(L.ambient);
@@ -982,10 +984,10 @@ class Game {
       // the held flame flickers like a placed one (flicker.js noise, its own seed): the brightness breathes and the
       // light point sways a few centimetres with the flame, smoothly (no 10 Hz jumps), so traced shadows move softly
       const hd = BLOCKS[(h0 && BLOCKS[h0.id]?.light) ? h0.id : h1?.id], tk = flickerKind(hd), tf = u.time.value;
-      const ff = flicker(tk, 0x51ed270b, tf), jx = (flicker(FK.FIRE, 0x2c1b3c6d, tf) - 1) * 0.4, jz = (flicker(FK.FIRE, 0x297a2d39, tf) - 1) * 0.4;
+      const ff = dreadFlicker(tk, 0x51ed270b, tf, dreadNow), jx = (flicker(FK.FIRE, 0x2c1b3c6d, tf) - 1) * 0.4, jz = (flicker(FK.FIRE, 0x297a2d39, tf) - 1) * 0.4;
       u.heldLight.value.set(ip.x + jx, ip.y + 1.2 + Math.abs(jx) * 0.5, ip.z + jz, lv ? lv * 0.75 : 0);
-      const hc = lightColor(hd || BLOCKS[0]), fp = Math.pow(ff, 1 / 2.2);   // the shaders decode the perceptual colour (2.2)
-      u.heldLightColor?.value.setRGB(hc[0] * fp, hc[1] * fp, hc[2] * fp);   // light.js: a torch ~1900 K amber, a lantern ~2500 K, soul fire cyan
+      const hc = lightColor(hd || BLOCKS[0]), dc = dreadColorShift(dreadNow, ff), fp = Math.pow(ff, 1 / 2.2);   // the shaders decode the perceptual colour (2.2)
+      u.heldLightColor?.value.setRGB(hc[0] * dc[0] * fp, hc[1] * dc[1] * fp, hc[2] * dc[2] * fp);   // light.js: a torch ~1900 K amber, a lantern ~2500 K, soul fire cyan; cools slightly when guttering under dread
     }
     this.perf?.lap('fields');
     this.entities.render(alpha, u.time.value);
