@@ -27,6 +27,8 @@ const NB = 2 * (B1 - B0) + 1, CAP = Array.from({ length: NB }, (_, i) => (i & 1 
 const bucketOf = (q) => { let i = 0; while (i < NB - 1 && CAP[i] < q) i++; return i; };
 const MAXI = 400000;                             // instances over all buckets
 const BORROW_SCAN = 60000;                       // parent trees scanned per refill for near tiles' borrowed lists
+const FAR_F4_DIST = 900;                         // horizontal distance (blocks) past which non-exact f=2 trees switch to f=4 when available
+const FAR_F4_DIST_SQ = FAR_F4_DIST * FAR_F4_DIST;
 
 // the trees of a forest list inside [x0, x1) x [z0, z1), each re-grounded by gr (NaN: water or a cliff there: dropped)
 export function borrowList(L, x0, z0, x1, z1, gr) {
@@ -111,7 +113,7 @@ export class FarForest {
   constructor(lod) {
     this.lod = lod;
     this.on = !lod.game.mobile && !/[?&](fartrees|forest)=0(&|$)/.test(globalThis.location?.search || '');
-    this.dirty = false; this.stats = { trees: 0, tiles: 0, borrowed: 0, tris: 0, models: 0, libQuads: 0, draws: 0, full: 0, err: null };
+    this.dirty = false; this.stats = { trees: 0, tiles: 0, borrowed: 0, tris: 0, models: 0, libQuads: 0, libPct: 0, draws: 0, full: 0, compacts: 0, evicted: 0, f4Lod: 0, err: null };
     this.slots = new Map(); this.slotList = []; this.libV = 0; this.mat = undefined; this.meshes = [];
     if (!this.on) return;
     this.tex = this.makeTex(L0);
@@ -140,20 +142,88 @@ export class FarForest {
   }
   reset() {
     for (const m of this.meshes) if (m) { m.geometry.instanceCount = 0; m.visible = false; }
-    this.slots.clear(); this.slotList = []; this.libV = 0; this.stats.trees = 0; this.stats.models = 0; this.stats.libQuads = 0; this.stats.full = 0;
+    this.slots.clear(); this.slotList = []; this.libV = 0;
+    this.stats.trees = 0; this.stats.models = 0; this.stats.libQuads = 0; this.stats.libPct = 0; this.stats.full = 0; this.stats.compacts = 0; this.stats.evicted = 0; this.stats.f4Lod = 0;
+  }
+  // Evict tree-library meshes no longer referenced by any live LOD tile (or current incoming batch) and compact the
+  // surviving meshes in-place from off=0. Prevents `treeVox` (32 MB, 524k quads) saturation (`full=3802` on M1).
+  compact(keepSlots = null) {
+    if (!this.on || !this.tex) return 0;
+    const live = new Set();
+    if (keepSlots) for (const si of keepSlots) live.add(si);
+    const tiles = this.lod?.tiles;
+    if (tiles) {
+      for (const t of tiles.values()) {
+        const L = t.forest;
+        if (L) for (let i = 3; i < L.length; i += FOREST_STRIDE) { const si = L[i]; if (si >= 0) live.add(si); }
+        const B = t.forestBorrow?.L;
+        if (B) for (let i = 3; i < B.length; i += FOREST_STRIDE) { const si = B[i]; if (si >= 0) live.add(si); }
+      }
+    }
+    const keep = [], evictedKeys = [];
+    for (let i = 0; i < this.slotList.length; i++) {
+      const s = this.slotList[i];
+      if (!s) continue;
+      const isLive = live.has(i);
+      for (const fk of ['2', '4']) {
+        const r = s.f[fk];
+        if (!r) continue;
+        if (isLive) keep.push({ r, off: r.off, quads: r.quads });
+        else { delete s.f[fk]; evictedKeys.push(s.key + '|' + fk); }
+      }
+    }
+    if (!evictedKeys.length) return 0;
+    // Ascending old offset guarantees newOff <= oldOff so copyWithin is 100% overlap-safe with zero extra allocation
+    keep.sort((a, b) => a.off - b.off);
+    const D = this.tex.image.data;
+    let newV = 0, newQ = 0, maxChangedLayer = -1;
+    for (let i = 0; i < keep.length; i++) {
+      const e = keep[i], nv = e.quads * 4;
+      if (e.off !== newV) {
+        D.copyWithin(newV * 4, e.off * 4, (e.off + nv) * 4);
+        e.r.off = newV;
+        const lEnd = Math.floor((newV + nv - 1) / VPL);
+        if (lEnd > maxChangedLayer) maxChangedLayer = lEnd;
+      }
+      newV += nv;
+      newQ += e.quads;
+    }
+    const freedV = this.libV - newV;
+    this.libV = newV;
+    this.stats.libQuads = newQ;
+    this.stats.libPct = Math.round((this.libV / (VPL * LMAX)) * 100);
+    this.stats.compacts = (this.stats.compacts || 0) + 1;
+    this.stats.evicted = (this.stats.evicted || 0) + evictedKeys.length;
+    if (maxChangedLayer >= 0) {
+      for (let l = 0; l <= maxChangedLayer; l++) this.tex.addLayerUpdate(l);
+      this.tex.needsUpdate = true;
+    }
+    this.dirty = true;
+    // Inform LOD workers so if the player flies back to an evicted model, the worker re-sends it cleanly
+    const wks = this.lod?.workers;
+    if (wks?.length) {
+      const msg = { t: 'forestEvict', epoch: this.lod.epoch, keys: evictedKeys };
+      for (let i = 0; i < wks.length; i++) wks[i].postMessage(msg);
+    }
+    return freedV;
   }
   // a library mesh (worker: lod/treelib.js packMesh) into the texture -> { off (first vertex), quads } or null when full
-  upload(m) {
+  upload(m, keepSlots = null) {
     const nv = m.quads * 4;
     if (this.libV + nv > VPL * this.layers) {
-      if (this.layers >= LMAX) { this.stats.full++; return null; }
-      this.tex = this.makeTex(Math.min(LMAX, this.layers * 2), this.tex);   // grown: one full upload
+      if (this.layers < LMAX) {
+        this.tex = this.makeTex(Math.min(LMAX, this.layers * 2), this.tex);   // grown: one full upload
+      } else {
+        this.compact(keepSlots);
+        if (this.libV + nv > VPL * this.layers) { this.stats.full++; return null; }
+      }
     }
     const off = this.libV;
     this.tex.image.data.set(m.v.subarray(0, nv * VSTRIDE), off * 4);
     for (let l = Math.floor(off / VPL); l <= Math.floor((off + nv - 1) / VPL); l++) this.tex.addLayerUpdate(l);
     this.tex.needsUpdate = true;
     this.libV += nv; this.stats.libQuads += m.quads;
+    this.stats.libPct = Math.round((this.libV / (VPL * LMAX)) * 100);
     return { off, quads: m.quads };
   }
   // a far tile's trees arrived (lodworker.js runForest): the new library meshes go to the texture, the tile keeps its
@@ -162,10 +232,12 @@ export class FarForest {
     if (!this.on) return;
     this.stats.msgs = (this.stats.msgs || 0) + 1; this.stats.got = (this.stats.got || 0) + (m.inst?.length || 0) / FOREST_STRIDE;
     const slotOf = (key) => { let s = this.slots.get(key); if (!s) { s = { i: this.slotList.length, key, f: {} }; this.slots.set(key, s); this.slotList.push(s); this.stats.models = this.slotList.length; } return s; };
-    for (const me of m.meshes || []) { const s = slotOf(m.keys[me.id]); if (!s.f[me.f]) { const r = this.upload(me); if (r) s.f[me.f] = r; } }
+    const keepSlots = new Set();
+    const map = {};
+    for (const id in m.keys) { const si = slotOf(m.keys[id]).i; map[id] = si; keepSlots.add(si); }
+    for (const me of m.meshes || []) { const s = slotOf(m.keys[me.id]); if (!s.f[me.f]) { const r = this.upload(me, keepSlots); if (r) s.f[me.f] = r; } }
     if (!t) return;
-    const inst = m.inst, map = {};
-    for (const id in m.keys) map[id] = slotOf(m.keys[id]).i;
+    const inst = m.inst;
     for (let i = 3; i < inst.length; i += FOREST_STRIDE) inst[i] = map[inst[i]] ?? -1;
     t.forest = inst; t.forestF = m.f; this.dirty = true;
     // take the canopy layer off the tile's heights (the worker baked it in so the forest never went missing before
@@ -225,6 +297,8 @@ export class FarForest {
     const mX = mOn ? this.lod.maskX : 0, mZ = mOn ? this.lod.maskZ : 0, mN = mOn ? (mInfo.z | 0) : 0;
     // Conservative sphere radius: 22 blocks (TREE_PULL reach) + 16 blocks motion/turn hysteresis
     const RAD = 38.0;
+    const camX = cam ? cam.position.x : 0, camZ = cam ? cam.position.z : 0;
+    const f4DistSq = cam ? FAR_F4_DIST_SQ : 0;
     const useWasm = core.hasForestCull();
     if (useWasm) {
       let mt = this._modTbl;
@@ -234,13 +308,13 @@ export class FarForest {
         mt[o] = f2 ? f2.off : 0; mt[o + 1] = f2 ? f2.quads : 0;
         mt[o + 2] = f4 ? f4.off : 0; mt[o + 3] = f4 ? f4.quads : 0;
       }
-      core.forestCullBegin(planes, mOn ? MD : null, mX, mZ, mN, mt.subarray(0, SL.length * 4));
+      core.forestCullBegin(planes, mOn ? MD : null, mX, mZ, mN, mt.subarray(0, SL.length * 4), camX, camZ, f4DistSq);
     }
     const n = new Int32Array(NB), TI = this._ti || (this._ti = []), TM = this._tm || (this._tm = []);
-    let total = 0, nt = 0, borrowed = 0, quads = 0, cFrust = 0, cMask = 0;
+    let total = 0, nt = 0, borrowed = 0, quads = 0, cFrust = 0, cMask = 0, f4Lod = 0;
     const put = (L, f, x0, z0, x1, z1, exact = false) => {
       if (useWasm) { core.forestCullPush(L, f, exact, x0, z0, x1, z1, MAXI, RAD); return; }
-      const negR = -RAD;
+      const negR = -RAD, useF4Lod = f === 2 && !exact && f4DistSq > 0;
       for (let i = 0; i < L.length && total < MAXI; i += FOREST_STRIDE) {
         const x = L[i], z = L[i + 2]; if (x < x0 || x >= x1 || z < z0 || z >= z1) continue;
         const y = L[i + 1];
@@ -258,7 +332,10 @@ export class FarForest {
               planes[20] * x + planes[21] * cy + planes[22] * z + planes[23] < negR) { cFrust++; continue; }
         }
         const s = SL[L[i + 3]]; if (!s) continue;
-        const r = exact ? s.f[f] : s.f[f] || s.f[f === 2 ? 4 : 2]; if (!r) continue;   // exact (a near tile): never the coarse 4-block model up close
+        let r;
+        if (useF4Lod && s.f[4] && (x - camX) * (x - camX) + (z - camZ) * (z - camZ) > f4DistSq) { r = s.f[4]; f4Lod++; }
+        else r = exact ? s.f[f] : s.f[f] || s.f[f === 2 ? 4 : 2];
+        if (!r) continue;   // exact (a near tile): never the coarse 4-block model up close
         if (r.quads > 1 << B1) continue;
         const b = bucketOf(r.quads);
         let A = TI[b], M = TM[b], k = n[b];
@@ -306,7 +383,7 @@ export class FarForest {
     }
     if (useWasm) {
       const ws = core.forestCullStats();
-      total = ws.total; quads = ws.quads; cFrust = ws.culledFrust; cMask = ws.culledMask;
+      total = ws.total; quads = ws.quads; cFrust = ws.culledFrust; cMask = ws.culledMask; f4Lod = ws.f4Lod || 0;
     }
     let draws = 0, sent = 0;
     for (let b = 0; b < NB; b++) {
@@ -328,6 +405,6 @@ export class FarForest {
       g.instanceCount = k; me.visible = k > 0;
     }
     const fillMs = performance.now() - tFill0;
-    Object.assign(this.stats, { trees: total, tiles: nt, borrowed, tris: quads * 2, sent, draws, culledTiles: culled, culledFrust: cFrust, culledMask: cMask, wasmMs: useWasm ? fillMs : 0 });   // sent: triangles submitted, the buckets' padding included
+    Object.assign(this.stats, { trees: total, tiles: nt, borrowed, tris: quads * 2, sent, draws, culledTiles: culled, culledFrust: cFrust, culledMask: cMask, f4Lod, wasmMs: useWasm ? fillMs : 0 });   // sent: triangles submitted, the buckets' padding included
   }
 }

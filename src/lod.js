@@ -10,6 +10,7 @@
 // collapsed in the vertex shader (a per-chunk mask texture), so there is no overlap or z-fight.
 import { SITE_RULES } from './siterules.js';
 import * as THREE from '../vendor/three.module.js';
+import * as core from './core/core.js';
 import { N, T } from './lod/constants.js';
 import { importSource } from './mcimport/blend.js';
 import { WorldGen, SEA } from './worldgen.js';
@@ -969,9 +970,31 @@ export class Lod {
   runCull() {
     if (this.noRunCull === undefined) { const q = new URLSearchParams(location.search); this.noRunCull = q.has('norunclip'); this.noBackRuns = q.has('nobackruns'); }
     if (this.noRunCull) return;
-    const fr = this.frustum, B = this.box3, memo = this._rcMemo || (this._rcMemo = new Map());
+    const fr = this.frustum, cp = this.game.camera.position, bf = !this.noBackRuns;
+    if (core.hasRunCull()) {
+      const t0 = performance.now();
+      const pl = this._rcPl || (this._rcPl = new Float64Array(24));
+      for (let i = 0; i < 6; i++) {
+        const p = fr.planes[i], o = i * 4;
+        pl[o] = p.normal.x; pl[o + 1] = p.normal.y; pl[o + 2] = p.normal.z; pl[o + 3] = p.constant;
+      }
+      core.runCullBegin(pl, cp.x, cp.y, cp.z, bf);
+      const oneW = (m) => {
+        const C = m.userData.cand, md = m.geometry._md; if (!C || !md || !m.visible) return;
+        const r = core.runCullMesh(C);
+        if (r.n > 0) { md.starts.set(r.starts); md.counts.set(r.counts); }
+        md.n = r.n;
+      };
+      if (this.surf) for (const p of this.surf.patches.values()) for (const m of p.meshes) oneW(m);
+      for (const f of this.fdraw?.fades || []) for (const m of f.out) if (m.userData.set === this.fdraw.mats?.()?.surf) oneW(m);
+      const st = core.runCullStats();
+      this.stats.runClip = st.all ? +(1 - st.kept / st.all).toFixed(3) : 0;
+      this.stats.runCullWasmMs = performance.now() - t0;
+      return;
+    }
+    const B = this.box3, memo = this._rcMemo || (this._rcMemo = new Map());
     memo.clear();
-    const cp = this.game.camera.position, E = this._rcE || (this._rcE = [0, 0, 0]), bf = !this.noBackRuns; E[0] = cp.x; E[1] = cp.y; E[2] = cp.z;
+    const E = this._rcE || (this._rcE = [0, 0, 0]); E[0] = cp.x; E[1] = cp.y; E[2] = cp.z;
     let kept = 0, all = 0;
     const one = (m) => {
       const C = m.userData.cand, md = m.geometry._md; if (!C || !md || !m.visible) return;
@@ -995,6 +1018,7 @@ export class Lod {
     if (this.surf) for (const p of this.surf.patches.values()) for (const m of p.meshes) one(m);   // not the 1:1 sites: impostors.js bakes their meshes from its own camera
     for (const f of this.fdraw?.fades || []) for (const m of f.out) if (m.userData.set === this.fdraw.mats?.()?.surf) one(m);   // patch versions dithering out
     this.stats.runClip = all ? +(1 - kept / all).toFixed(3) : 0;   // share of candidate quads outside the view
+    this.stats.runCullWasmMs = 0;
   }
   draw(cam) {
     this.pv.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);

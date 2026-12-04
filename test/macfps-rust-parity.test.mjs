@@ -12,6 +12,8 @@ import { LeafField, STRIDE } from '../src/leaffield.js';
 import { GrassField } from '../src/grassfield.js';
 import { FarForest } from '../src/lod/farforest.js';
 import { VoxelVolume } from '../src/render/vibrant/voxels.js';
+import { Particles, SPR } from '../src/particles.js';
+import { Lod } from '../src/lod.js';
 import { fitMetrics, METRICS_CAP } from '../src/metricspost.js';
 
 const ok = await core.ready();
@@ -25,6 +27,8 @@ test('core_bg.wasm exposes all new cull & fields kernels', () => {
   assert.ok(core.hasVoxFill(), 'hasVoxFill');
   assert.ok(core.hasLeafScan(), 'hasLeafScan');
   assert.ok(core.hasPlantPack(), 'hasPlantPack');
+  assert.ok(core.hasRunCull(), 'hasRunCull');
+  assert.ok(core.hasParticlesStep(), 'hasParticlesStep');
 });
 
 // Pure JS reference of world.js cull() BFS for 1:1 comparison
@@ -398,5 +402,188 @@ test('metricspost.js: protects core FPS/CPU/GPU/WASM breakdowns when trimming un
   assert.ok(parsed.trimmed.includes('engine') && parsed.trimmed.includes('mboot'), 'bulky fields trimmed first');
   for (const k of ['fps', 'p50', 'p95', 'cpu', 'renBy', 'fldBy', 'entBy', 'voxBy', 'gpuBy', 'wasm', 'gl']) {
     assert.ok(parsed[k] !== undefined, `protected key preserved: ${k}`);
+  }
+});
+
+test('farforest.js: distance-adaptive f=4 LOD (>900 blocks) is 1:1 exact between JS and WASM, and compact() prevents full overflow', () => {
+  const VS = 'attribute vec2 fc;\nattribute float born; varying float vBorn;\nvoid main() {\n  vec3 p = position;\n  vec4 mv = viewMatrix * vec4(p, 1.0);\n  gl_Position = projectionMatrix * mv;\n  vBorn = born;\n}';
+  const FS = 'void main() {\n  vec4 t = vec4(1.0);\n#ifndef EW_SOLID\n  // The opaque material\n#endif\n  gl_FragColor = t;\n}';
+
+  // 1) Distance f=4 LOD parity: trees near camera stay f=2, trees > 900 blocks switch to f=4
+  const inst = new Float32Array([
+    100, 70, 100, 0, 1,     // dist ~141 -> f=2
+    400, 70, 400, 0, 2,     // dist ~565 -> f=2
+    800, 70, 800, 0, 3,     // dist ~1131 > 900 -> f=4!
+    1200, 70, 200, 0, 4,    // dist ~1216 > 900 -> f=4!
+    1200, 70, 200, 1, 5,    // dist ~1216, slot 1 has only f=2 -> stays f=2
+  ]);
+  const cam = new THREE.PerspectiveCamera(70, 16 / 9, 0.1, 8000);
+  cam.position.set(0, 100, 0); cam.lookAt(800, 70, 500); cam.updateMatrixWorld(); cam.updateProjectionMatrix();
+  const makeFF = () => {
+    const lod = {
+      game: { mobile: false, camera: cam, world: { mats: { opaque: { vertexShader: VS, fragmentShader: FS, uniforms: {}, defines: { EW_SOLID: '' }, side: THREE.FrontSide } } } },
+      uniforms: { lodProj: { value: cam.projectionMatrix.clone() }, mask: { value: null }, maskInfo: { value: new THREE.Vector3(-24, -24, 48) } },
+      maskData: new Uint8Array(48 * 48 * 2), maskX: -24, maskZ: -24, maskTex: { version: 1 }, surf: { ver: 1 },
+      tiles: new Map(), group: new THREE.Group(), farTiles: false, PH: 319, workers: [], epoch: 7,
+    };
+    const ff = new FarForest(lod);
+    ff.slotList.push({ i: 0, key: 'oak:0', f: { 2: { off: 0, quads: 120 }, 4: { off: 480, quads: 28 } } });
+    ff.slotList.push({ i: 1, key: 'birch:0', f: { 2: { off: 600, quads: 96 } } });
+    return ff;
+  };
+  const tiles = [{ ready: true, ph: false, x: 0, z: 0, size: 2048, forest: inst, forestF: 2 }];
+  const ffJ = makeFF(), ffW = makeFF();
+  core.setMode('js'); ffJ.dirty = true; ffJ.fill(tiles);
+  core.setMode('wasm'); ffW.dirty = true; ffW.fill(tiles);
+
+  assert.equal(ffW.stats.trees, ffJ.stats.trees, 'trees match');
+  assert.equal(ffW.stats.f4Lod, 2, '2 distant trees switched to f=4');
+  assert.equal(ffW.stats.f4Lod, ffJ.stats.f4Lod, 'f4Lod count 1:1');
+  assert.equal(ffW.stats.tris, ffJ.stats.tris, 'tris 1:1');
+  for (let b = 0; b < 19; b++) {
+    const mJ = ffJ.meshes[b], mW = ffW.meshes[b];
+    const kJ = mJ ? mJ.geometry.instanceCount : 0, kW = mW ? mW.geometry.instanceCount : 0;
+    assert.equal(kW, kJ, `bucket ${b} count`);
+    if (kJ > 0) {
+      assert.deepEqual(mW.geometry.attributes.ti.array.subarray(0, kW * 4), mJ.geometry.attributes.ti.array.subarray(0, kJ * 4), `bucket ${b} ti`);
+      assert.deepEqual(mW.geometry.attributes.tm.array.subarray(0, kW * 2), mJ.geometry.attributes.tm.array.subarray(0, kJ * 2), `bucket ${b} tm`);
+    }
+  }
+
+  // 2) Live-tile compaction/eviction prevents full overflow & preserves live texels bit-exact
+  const evictedMsgs = [];
+  const lodC = {
+    game: { mobile: false, camera: cam, world: { mats: { opaque: { vertexShader: VS, fragmentShader: FS, uniforms: {}, defines: { EW_SOLID: '' }, side: THREE.FrontSide } } } },
+    uniforms: { lodProj: { value: cam.projectionMatrix.clone() }, mask: { value: null }, maskInfo: { value: new THREE.Vector3(-24, -24, 48) } },
+    tiles: new Map(), group: new THREE.Group(), farTiles: false, PH: 319, epoch: 3,
+    workers: [{ postMessage: (msg) => evictedMsgs.push(msg) }],
+  };
+  const ffC = new FarForest(lodC);
+  // Grow to LMAX=8 layers (2,097,152 vertices = 524,288 quads)
+  const mkVerts = (quads, tag) => { const v = new Uint32Array(quads * 4 * 4); for (let i = 0; i < v.length; i++) v[i] = (tag * 100000 + i) >>> 0; return v; };
+  // Upload 4 dead models (120k quads each = 480k quads) + 1 live model (40k quads) = 520k quads total (nearly full!)
+  for (let i = 0; i < 4; i++) {
+    const k = 'dead:' + i;
+    const s = { i: ffC.slotList.length, key: k, f: {} };
+    ffC.slots.set(k, s); ffC.slotList.push(s);
+    s.f[2] = ffC.upload({ quads: 120000, v: mkVerts(120000, i + 1) });
+  }
+  const liveVerts = mkVerts(40000, 99);
+  const sLive = { i: ffC.slotList.length, key: 'live:0', f: {} };
+  ffC.slots.set('live:0', sLive); ffC.slotList.push(sLive);
+  sLive.f[2] = ffC.upload({ quads: 40000, v: liveVerts });
+  assert.equal(ffC.layers, 8, 'grown to LMAX=8');
+  assert.equal(ffC.stats.full, 0);
+  // Register one live tile referencing only slot 4 ('live:0')
+  lodC.tiles.set('liveTile', { forest: new Float32Array([10, 70, 10, sLive.i, 0]) });
+
+  // Uploading a new 20k-quad mesh would overflow 524,288 quads without compaction!
+  const newVerts = mkVerts(20000, 77);
+  const res = ffC.upload({ quads: 20000, v: newVerts });
+  assert.ok(res !== null, 'upload succeeded after compaction');
+  assert.equal(ffC.stats.full, 0, 'zero full overflows');
+  assert.equal(ffC.stats.compacts, 1, 'compacted once');
+  assert.equal(ffC.stats.evicted, 4, '4 dead meshes evicted');
+  assert.equal(sLive.f[2].off, 0, 'live mesh compacted to off=0');
+  assert.equal(res.off, 40000 * 4, 'new mesh placed immediately after live mesh');
+  assert.equal(Buffer.compare(bytes(ffC.tex.image.data.subarray(0, 40000 * 16)), bytes(liveVerts)), 0, 'live texels bit-exact after copyWithin');
+  assert.equal(Buffer.compare(bytes(ffC.tex.image.data.subarray(res.off * 4, (res.off + 20000 * 4) * 4)), bytes(newVerts)), 0, 'new texels bit-exact');
+  assert.equal(evictedMsgs.length, 1, 'worker notified of evicted keys');
+  assert.deepEqual(evictedMsgs[0].keys, ['dead:0|2', 'dead:1|2', 'dead:2|2', 'dead:3|2']);
+});
+
+test('cull.rs: LOD.runCull is 1:1 bit-exact with JS across 48 patches (backface + frustum + coalescing)', () => {
+  const cam = new THREE.PerspectiveCamera(70, 16 / 9, 0.1, 8000);
+  cam.position.set(120, 95, -80); cam.lookAt(520, 70, 320); cam.updateMatrixWorld(); cam.updateProjectionMatrix();
+  const pv = new THREE.Matrix4().multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
+  const fr = new THREE.Frustum().setFromProjectionMatrix(pv);
+
+  let s = 1337;
+  const rnd = () => { s = (Math.imul(s, 1664525) + 1013904223) >>> 0; return s / 4294967296; };
+  const makePatches = () => {
+    const patches = new Map();
+    for (let p = 0; p < 48; p++) {
+      const px = ((p % 8) - 4) * 4, pz = (Math.floor(p / 8) - 3) * 4;
+      const arr = new Float64Array(32 * 6);
+      let byteOff = 0;
+      for (let r = 0; r < 32; r++) {
+        const cx = px + (r & 3), cz = pz + ((r >> 2) & 3);
+        const cnt = (8 + ((rnd() * 64) | 0)) * 6;
+        const d = r % 7;
+        const lim = d < 2 ? cx * 16 + 8 : d < 4 ? 70 + (rnd() * 40) : cz * 16 + 8;
+        arr.set([cx, cz, byteOff, cnt, d, lim], r * 6);
+        byteOff += cnt * 4 + (rnd() < 0.4 ? 0 : 24);
+      }
+      patches.set('p' + p, {
+        meshes: [{ visible: true, userData: { cand: arr }, geometry: { _md: { starts: new Int32Array(32), counts: new Int32Array(32), n: 0 } } }],
+      });
+    }
+    return patches;
+  };
+
+  for (const noBackRuns of [false, true]) {
+    s = 1337;
+    const patchesJ = makePatches();
+    s = 1337;
+    const patchesW = makePatches();
+    const mkLod = (patches) => Object.assign(Object.create(Lod.prototype), {
+      noRunCull: false, noBackRuns, frustum: fr, box3: new THREE.Box3(),
+      game: { camera: cam }, surf: { patches }, fdraw: null, stats: {},
+    });
+    const lodJ = mkLod(patchesJ), lodW = mkLod(patchesW);
+
+    core.setMode('js'); lodJ.runCull();
+    core.setMode('wasm'); lodW.runCull();
+
+    assert.equal(lodW.stats.runClip, lodJ.stats.runClip, `runClip (noBackRuns=${noBackRuns})`);
+    for (const [k, pj] of patchesJ) {
+      const mj = pj.meshes[0].geometry._md, mw = patchesW.get(k).meshes[0].geometry._md;
+      assert.equal(mw.n, mj.n, `patch ${k} run count`);
+      assert.deepEqual(mw.starts.subarray(0, mw.n), mj.starts.subarray(0, mj.n), `patch ${k} starts`);
+      assert.deepEqual(mw.counts.subarray(0, mw.n), mj.counts.subarray(0, mj.n), `patch ${k} counts`);
+    }
+  }
+});
+
+test('particles.rs: Particles.update is 1:1 exact with JS across physics, swirl, wind, nearKill, collisions & swap-remove', () => {
+  const solidFloor = {
+    get: (_x, y) => (y < 60 ? 1 : 0),
+    def: (_x, y) => ({ solid: y < 60 }),
+  };
+  const populate = (p) => {
+    let s = 2026;
+    const rnd = () => { s = (Math.imul(s, 1664525) + 1013904223) >>> 0; return s / 4294967296; };
+    p.world = solidFloor;
+    p.nearKill = { x: 2, y: 65, z: -2 }; p.nearKillD = 2.4;
+    p.wind = { x: 0.75, z: -0.45, s: 0.8 };
+    for (let i = 0; i < 600; i++) {
+      p.emit({
+        x: (rnd() - 0.5) * 16, y: 59.5 + rnd() * 10, z: (rnd() - 0.5) * 16,
+        vx: (rnd() - 0.5) * 0.2, vy: (rnd() - 0.5) * 0.2, vz: (rnd() - 0.5) * 0.2,
+        c: 0xaabbcc, life: 0.03 + rnd() * 0.6, size: 0.06 + rnd() * 0.1,
+        grav: i % 3 === 0 ? 0.9 : -0.02, drag: i % 2 === 0 ? 1.2 : 0,
+        swirl: i % 5 === 0 ? 0.6 : 0, spin: (rnd() - 0.5) * 4,
+        flags: (i % 4 === 0 ? 6 : i % 2 === 0 ? 2 : 0),
+        grow: i % 7 === 0, shrink: i % 7 === 1, nofade: i % 11 === 0,
+        spr: SPR.SMOKE, frames: i % 4 === 0 ? 3 : 0,
+      });
+    }
+  };
+  const pJ = new Particles(new THREE.Scene());
+  const pW = new Particles(new THREE.Scene());
+  populate(pJ); populate(pW);
+  pW.uv.set(pJ.uv); // sync random uv[k+3] seeds
+
+  for (let step = 0; step < 15; step++) {
+    core.setMode('js'); pJ.update(0.033);
+    core.setMode('wasm'); pW.update(0.033);
+    assert.equal(pW.n, pJ.n, `step ${step} live count`);
+    for (let i = 0; i < pW.n * 3; i++) {
+      assert.ok(Math.abs(pW.pos[i] - pJ.pos[i]) < 1e-5, `step ${step} pos[${i}]: ${pW.pos[i]} vs ${pJ.pos[i]}`);
+      assert.ok(Math.abs(pW.vel[i] - pJ.vel[i]) < 1e-5, `step ${step} vel[${i}]: ${pW.vel[i]} vs ${pJ.vel[i]}`);
+      assert.ok(Math.abs(pW.misc[i] - pJ.misc[i]) < 1e-5, `step ${step} misc[${i}]: ${pW.misc[i]} vs ${pJ.misc[i]}`);
+    }
+    assert.deepEqual(pW.uv.subarray(0, pW.n * 4), pJ.uv.subarray(0, pJ.n * 4), `step ${step} uv`);
+    assert.deepEqual(pW.flag.subarray(0, pW.n), pJ.flag.subarray(0, pJ.n), `step ${step} flag`);
   }
 });

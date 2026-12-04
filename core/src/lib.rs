@@ -15,17 +15,19 @@ pub mod mesh;
 pub mod mixer;
 pub mod nav;
 pub mod noise;
+pub mod particles;
 pub mod phys;
 pub mod synth;
 pub mod tables;
 pub mod texgen;
 pub mod villagers;
 
-use cull::{CullState, ForestCullState};
+use cull::{CullState, ForestCullState, RunCullState};
 use fields::{GrassScanState, LeafScanState, PlantPackState, VoxelFillState};
 use light::Region;
 use mesh::Mesher;
 use noise::Simplex;
+use particles::ParticlesState;
 use synth::SynthEngine;
 use tables::*;
 use villagers::VillagerEngine;
@@ -39,6 +41,8 @@ pub struct State {
     pub synth: SynthEngine,
     pub cull: CullState,
     pub forest: ForestCullState,
+    pub run_cull: RunCullState,
+    pub particles: ParticlesState,
     pub vox: VoxelFillState,
     pub leaf: LeafScanState,
     pub plant: PlantPackState,
@@ -61,6 +65,8 @@ pub fn st() -> &'static mut State {
                 synth: SynthEngine::new(),
                 cull: CullState::new(),
                 forest: ForestCullState::new(),
+                run_cull: RunCullState::new(),
+                particles: ParticlesState::new(),
                 vox: VoxelFillState::new(),
                 leaf: LeafScanState::new(),
                 plant: PlantPackState::new(),
@@ -286,6 +292,7 @@ pub extern "C" fn synth_render_dnb_dread(sr: f32, seed: u32, dur_sec: f32, darkn
 #[no_mangle] pub extern "C" fn forest_models_ptr(slots: u32) -> *mut u32 { let f = &mut st().forest; f.models.resize(slots as usize * 4, 0); f.models.as_mut_ptr() }
 #[no_mangle] pub extern "C" fn forest_in_ptr(floats: u32) -> *mut f32 { let f = &mut st().forest; if f.input.len() < floats as usize { f.input.resize(floats as usize, 0.0); } f.input.as_mut_ptr() }
 #[no_mangle] pub extern "C" fn forest_begin(frustum_on: u32, mask_on: u32, mask_x: i32, mask_z: i32, mask_n: i32) { st().forest.begin(frustum_on != 0, mask_on != 0, mask_x, mask_z, mask_n); }
+#[no_mangle] pub extern "C" fn forest_set_lod(cam_x: f64, cam_z: f64, f4_dist_sq: f64) { st().forest.set_lod(cam_x, cam_z, f4_dist_sq); }
 #[no_mangle]
 pub extern "C" fn forest_push(n_trees: u32, f_res: u32, exact: u32, x0: f32, z0: f32, x1: f32, z1: f32, max_total: u32, radius: f32) {
     st().forest.push_trees(n_trees as usize, f_res, exact, x0, z0, x1, z1, max_total, radius);
@@ -294,6 +301,47 @@ pub extern "C" fn forest_push(n_trees: u32, f_res: u32, exact: u32, x0: f32, z0:
 #[no_mangle] pub extern "C" fn forest_ti_ptr(b: u32) -> *const f32 { st().forest.ti[b as usize].as_ptr() }
 #[no_mangle] pub extern "C" fn forest_tm_ptr(b: u32) -> *const f32 { st().forest.tm[b as usize].as_ptr() }
 #[no_mangle] pub extern "C" fn forest_stats_ptr() -> *const u32 { st().forest.stats.as_ptr() }
+
+// ---------- LOD.runCull chunk-run frustum + backface culling (core/src/cull.rs) ----------
+#[no_mangle] pub extern "C" fn runcull_planes_ptr() -> *mut f64 { st().run_cull.planes.as_mut_ptr() }
+#[no_mangle] pub extern "C" fn runcull_begin(ex: f64, ey: f64, ez: f64, bf: u32) { st().run_cull.begin(ex, ey, ez, bf != 0); }
+#[no_mangle] pub extern "C" fn runcull_cand_ptr(len: u32) -> *mut f64 { st().run_cull.ensure_cand(len as usize) }
+#[no_mangle] pub extern "C" fn runcull_mesh(n_runs: u32) -> u32 { st().run_cull.cull_mesh(n_runs as usize) }
+#[no_mangle] pub extern "C" fn runcull_starts_ptr() -> *const i32 { st().run_cull.starts.as_ptr() }
+#[no_mangle] pub extern "C" fn runcull_counts_ptr() -> *const i32 { st().run_cull.counts.as_ptr() }
+#[no_mangle] pub extern "C" fn runcull_all() -> f64 { st().run_cull.all_idx }
+#[no_mangle] pub extern "C" fn runcull_kept() -> f64 { st().run_cull.kept_idx }
+
+// ---------- Particles.update 1:1 physics & swap-remove (core/src/particles.rs) ----------
+#[no_mangle] pub extern "C" fn part_ensure(n: u32) { st().particles.ensure(n as usize); }
+#[no_mangle] pub extern "C" fn part_pos_ptr() -> *mut f32 { st().particles.pos.as_mut_ptr() }
+#[no_mangle] pub extern "C" fn part_vel_ptr() -> *mut f32 { st().particles.vel.as_mut_ptr() }
+#[no_mangle] pub extern "C" fn part_col_ptr() -> *mut f32 { st().particles.col.as_mut_ptr() }
+#[no_mangle] pub extern "C" fn part_uv_ptr() -> *mut f32 { st().particles.uv.as_mut_ptr() }
+#[no_mangle] pub extern "C" fn part_lit_ptr() -> *mut f32 { st().particles.lit.as_mut_ptr() }
+#[no_mangle] pub extern "C" fn part_misc_ptr() -> *mut f32 { st().particles.misc.as_mut_ptr() }
+#[no_mangle] pub extern "C" fn part_org_ptr() -> *mut f32 { st().particles.org.as_mut_ptr() }
+#[no_mangle] pub extern "C" fn part_life_ptr() -> *mut f32 { st().particles.life.as_mut_ptr() }
+#[no_mangle] pub extern "C" fn part_life0_ptr() -> *mut f32 { st().particles.life0.as_mut_ptr() }
+#[no_mangle] pub extern "C" fn part_size0_ptr() -> *mut f32 { st().particles.size0.as_mut_ptr() }
+#[no_mangle] pub extern "C" fn part_grav_ptr() -> *mut f32 { st().particles.grav.as_mut_ptr() }
+#[no_mangle] pub extern "C" fn part_drag_ptr() -> *mut f32 { st().particles.drag.as_mut_ptr() }
+#[no_mangle] pub extern "C" fn part_spin_ptr() -> *mut f32 { st().particles.spin.as_mut_ptr() }
+#[no_mangle] pub extern "C" fn part_swirl_ptr() -> *mut f32 { st().particles.swirl.as_mut_ptr() }
+#[no_mangle] pub extern "C" fn part_base_ptr() -> *mut f32 { st().particles.base.as_mut_ptr() }
+#[no_mangle] pub extern "C" fn part_anim_ptr() -> *mut u8 { st().particles.anim.as_mut_ptr() }
+#[no_mangle] pub extern "C" fn part_flag_ptr() -> *mut u8 { st().particles.flag.as_mut_ptr() }
+#[no_mangle] pub extern "C" fn part_col_idx_ptr() -> *const u32 { st().particles.col_idx.as_ptr() }
+#[no_mangle] pub extern "C" fn part_col_old_ptr() -> *const f32 { st().particles.col_old.as_ptr() }
+#[no_mangle] pub extern "C" fn part_col_n() -> u32 { st().particles.col_n }
+#[no_mangle]
+pub extern "C" fn part_step(
+    n_in: u32, dt: f64, has_world: u32, has_nk: u32,
+    nk_x: f64, nk_y: f64, nk_z: f64, nk_d_sq: f64,
+    wind_x: f64, wind_z: f64,
+) -> u32 {
+    st().particles.step(n_in as usize, dt, has_world != 0, has_nk != 0, nk_x, nk_y, nk_z, nk_d_sq, wind_x, wind_z)
+}
 
 // ---------- voxel volume fill (core/src/fields.rs) ----------
 #[no_mangle] pub extern "C" fn vox_tables_init(n: u32) { st().vox.init_tables(n as usize); }

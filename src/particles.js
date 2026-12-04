@@ -15,6 +15,7 @@
 // burst(), dust(), crit(), puff(), sparks(), knock(), sweep(), smoke(), spark(), update(), setAtlas(), u.cols, max, n,
 // pos (mobile.js caps by pos.length / 3), flag, nearKill, wind, world. New: emit(o) and the named emitters below.
 import * as THREE from '../vendor/three.module.js';
+import * as core from './core/core.js';
 import { TONE_GLSL, lightRGBAt } from './sky.js';
 
 // sprite indices in the particle atlas (16 x 16 sprites of 8 x 8 texels; frames of one kind sit side by side)
@@ -346,47 +347,84 @@ export class Particles {
   // ---- the step
   update(dt) {
     if (!this.n && !this._n) return;
-    const w = this.world, step = dt * 20, swap = (i, last) => {
-      for (const arr of [this.pos, this.vel, this.col, this.lit, this.misc]) { arr[i * 3] = arr[last * 3]; arr[i * 3 + 1] = arr[last * 3 + 1]; arr[i * 3 + 2] = arr[last * 3 + 2]; }
-      for (let q = 0; q < 4; q++) this.uv[i * 4 + q] = this.uv[last * 4 + q];
-      this.org[i * 2] = this.org[last * 2]; this.org[i * 2 + 1] = this.org[last * 2 + 1];
-      for (const arr of [this.life, this.life0, this.size0, this.grav, this.drag, this.spin, this.swirl, this.base, this.anim, this.flag]) arr[i] = arr[last];
-    };
-    for (let i = 0; i < this.n; i++) {
-      this.life[i] -= dt;
-      if (this.life[i] <= 0) { swap(i, --this.n); i--; continue; }
-      const j = i * 3, fl = this.flag[i];
-      this.vel[j + 1] -= dt * this.grav[i];
-      if (this.drag[i] > 0) { const k = Math.max(0, 1 - dt * this.drag[i]); this.vel[j] *= k; this.vel[j + 1] *= k; this.vel[j + 2] *= k; }
-      if (this.swirl[i] > 0) {   // magic: a slow circle round the spawn point
-        const dx = this.pos[j] - this.org[i * 2], dz = this.pos[j + 2] - this.org[i * 2 + 1], s = this.swirl[i] * dt * 0.05;
-        this.vel[j] += -dz * s; this.vel[j + 2] += dx * s;
+    const w = this.world;
+    if (this.n > 0 && core.hasParticlesStep()) {
+      const t0 = performance.now();
+      const res = core.particlesStep(this, dt);
+      this.n = res.n;
+      // Resolve rare voxel collisions for falling chips/drops (grav > 0.5) with exact 1:1 parity
+      if (w && res.colN > 0) {
+        const cIdx = res.colIdx, cOld = res.colOld;
+        for (let k = 0; k < res.colN; k++) {
+          const i = cIdx[k], j = i * 3, co = k * 3;
+          let nx = this.pos[j], ny = this.pos[j + 1], nz = this.pos[j + 2];
+          const ox = cOld[co], oy = cOld[co + 1], oz = cOld[co + 2];
+          const b = w.get(nx, ny, nz);
+          if (b > 0 && w.def(nx, ny, nz).solid) {
+            ny = oy;
+            this.vel[j + 1] = this.vel[j + 1] < -0.05 ? -this.vel[j + 1] * 0.3 : 0;
+            this.vel[j] *= 0.6; this.vel[j + 2] *= 0.6;
+            const oldSpin = this.spin[i];
+            this.spin[i] = oldSpin * 0.5;
+            this.misc[j + 1] -= (oldSpin - this.spin[i]) * dt;
+            if (w.get(nx, oy, nz) > 0 && w.def(nx, oy, nz).solid) { nx = ox; nz = oz; }
+            this.pos[j] = nx; this.pos[j + 1] = ny; this.pos[j + 2] = nz;
+          }
+        }
       }
-      if (fl & 4 && this.nearKill) {   // ambient (flag 4): gone once it drifts within reach of the eye
-        const K = this.nearKill, ex = this.pos[j] - K.x, ey = this.pos[j + 1] - K.y, ez = this.pos[j + 2] - K.z, D = this.nearKillD || 2.4;
-        if (ex * ex + ey * ey + ez * ez < D * D) this.life[i] = Math.min(this.life[i], 0.001);
+      if (w?.uniforms) {
+        const lc = this._lc, turn = this._turn;
+        for (let i = (-turn) & 7; i < this.n; i += 8) {
+          const j = i * 3;
+          lightRGBAt(w, this.pos[j], this.pos[j + 1], this.pos[j + 2], lc);
+          this.lit[j] = lc[0]; this.lit[j + 1] = lc[1]; this.lit[j + 2] = lc[2];
+        }
       }
-      if (fl & 2) {   // wind drift + flutter (the grass wind field, grass.js)
-        const W = this.wind, ph = i * 1.7 + this.life[i] * 3.1;
-        this.vel[j] += ((W ? W.x * W.s : 0.02) * 0.05 + Math.sin(ph) * 0.012 - this.vel[j]) * Math.min(1, dt * 2);
-        this.vel[j + 2] += ((W ? W.z * W.s : 0.01) * 0.05 + Math.cos(ph * 1.3) * 0.012 - this.vel[j + 2]) * Math.min(1, dt * 2);
-        this.vel[j + 1] = Math.max(this.vel[j + 1], -0.035);   // terminal speed: they float down
+      this.wasmMs = performance.now() - t0;
+    } else {
+      const step = dt * 20, swap = (i, last) => {
+        for (const arr of [this.pos, this.vel, this.col, this.lit, this.misc]) { arr[i * 3] = arr[last * 3]; arr[i * 3 + 1] = arr[last * 3 + 1]; arr[i * 3 + 2] = arr[last * 3 + 2]; }
+        for (let q = 0; q < 4; q++) this.uv[i * 4 + q] = this.uv[last * 4 + q];
+        this.org[i * 2] = this.org[last * 2]; this.org[i * 2 + 1] = this.org[last * 2 + 1];
+        for (const arr of [this.life, this.life0, this.size0, this.grav, this.drag, this.spin, this.swirl, this.base, this.anim, this.flag]) arr[i] = arr[last];
+      };
+      for (let i = 0; i < this.n; i++) {
+        this.life[i] -= dt;
+        if (this.life[i] <= 0) { swap(i, --this.n); i--; continue; }
+        const j = i * 3, fl = this.flag[i];
+        this.vel[j + 1] -= dt * this.grav[i];
+        if (this.drag[i] > 0) { const k = Math.max(0, 1 - dt * this.drag[i]); this.vel[j] *= k; this.vel[j + 1] *= k; this.vel[j + 2] *= k; }
+        if (this.swirl[i] > 0) {   // magic: a slow circle round the spawn point
+          const dx = this.pos[j] - this.org[i * 2], dz = this.pos[j + 2] - this.org[i * 2 + 1], s = this.swirl[i] * dt * 0.05;
+          this.vel[j] += -dz * s; this.vel[j + 2] += dx * s;
+        }
+        if (fl & 4 && this.nearKill) {   // ambient (flag 4): gone once it drifts within reach of the eye
+          const K = this.nearKill, ex = this.pos[j] - K.x, ey = this.pos[j + 1] - K.y, ez = this.pos[j + 2] - K.z, D = this.nearKillD || 2.4;
+          if (ex * ex + ey * ey + ez * ez < D * D) this.life[i] = Math.min(this.life[i], 0.001);
+        }
+        if (fl & 2) {   // wind drift + flutter (the grass wind field, grass.js)
+          const W = this.wind, ph = i * 1.7 + this.life[i] * 3.1;
+          this.vel[j] += ((W ? W.x * W.s : 0.02) * 0.05 + Math.sin(ph) * 0.012 - this.vel[j]) * Math.min(1, dt * 2);
+          this.vel[j + 2] += ((W ? W.z * W.s : 0.01) * 0.05 + Math.cos(ph * 1.3) * 0.012 - this.vel[j + 2]) * Math.min(1, dt * 2);
+          this.vel[j + 1] = Math.max(this.vel[j + 1], -0.035);   // terminal speed: they float down
+        }
+        let nx = this.pos[j] + this.vel[j] * step, ny = this.pos[j + 1] + this.vel[j + 1] * step, nz = this.pos[j + 2] + this.vel[j + 2] * step;
+        // chips land on blocks and slide to a stop instead of falling through the world
+        if (w && this.grav[i] > 0.5) {
+          const b = w.get(nx, ny, nz);
+          if (b > 0 && w.def(nx, ny, nz).solid) { ny = this.pos[j + 1]; this.vel[j + 1] = this.vel[j + 1] < -0.05 ? -this.vel[j + 1] * 0.3 : 0; this.vel[j] *= 0.6; this.vel[j + 2] *= 0.6; this.spin[i] *= 0.5; if (w.get(nx, this.pos[j + 1], nz) > 0 && w.def(nx, this.pos[j + 1], nz).solid) { nx = this.pos[j]; nz = this.pos[j + 2]; } }
+        }
+        this.pos[j] = nx; this.pos[j + 1] = ny; this.pos[j + 2] = nz;
+        if (w?.uniforms && ((i + this._turn) & 7) === 0) { lightRGBAt(w, nx, ny, nz, this._lc); this.lit[j] = this._lc[0]; this.lit[j + 1] = this._lc[1]; this.lit[j + 2] = this._lc[2]; }   // 1/8 per frame
+        const f = this.life[i] / this.life0[i], u = 1 - f;
+        let s = this.size0[i];
+        if (fl & 16) s *= f < 0.3 ? f / 0.3 : 1;             // shrink away at the end, like the classic chips
+        if (fl & 8) s *= 1 + u * 0.9;                        // smoke and dust grow as they thin
+        this.misc[j] = s; this.misc[j + 1] += this.spin[i] * dt;
+        this.misc[j + 2] = fl & 32 ? 1 : f < 0.35 ? f / 0.35 : 1;   // dissolve texel by texel over the last third
+        if (this.anim[i] > 1) this.uv[i * 4] = this.base[i] + Math.min(this.anim[i] - 1, Math.floor(u * this.anim[i]));
       }
-      let nx = this.pos[j] + this.vel[j] * step, ny = this.pos[j + 1] + this.vel[j + 1] * step, nz = this.pos[j + 2] + this.vel[j + 2] * step;
-      // chips land on blocks and slide to a stop instead of falling through the world
-      if (w && this.grav[i] > 0.5) {
-        const b = w.get(nx, ny, nz);
-        if (b > 0 && w.def(nx, ny, nz).solid) { ny = this.pos[j + 1]; this.vel[j + 1] = this.vel[j + 1] < -0.05 ? -this.vel[j + 1] * 0.3 : 0; this.vel[j] *= 0.6; this.vel[j + 2] *= 0.6; this.spin[i] *= 0.5; if (w.get(nx, this.pos[j + 1], nz) > 0 && w.def(nx, this.pos[j + 1], nz).solid) { nx = this.pos[j]; nz = this.pos[j + 2]; } }
-      }
-      this.pos[j] = nx; this.pos[j + 1] = ny; this.pos[j + 2] = nz;
-      if (w?.uniforms && ((i + this._turn) & 7) === 0) { lightRGBAt(w, nx, ny, nz, this._lc); this.lit[j] = this._lc[0]; this.lit[j + 1] = this._lc[1]; this.lit[j + 2] = this._lc[2]; }   // 1/8 per frame
-      const f = this.life[i] / this.life0[i], u = 1 - f;
-      let s = this.size0[i];
-      if (fl & 16) s *= f < 0.3 ? f / 0.3 : 1;             // shrink away at the end, like the classic chips
-      if (fl & 8) s *= 1 + u * 0.9;                        // smoke and dust grow as they thin
-      this.misc[j] = s; this.misc[j + 1] += this.spin[i] * dt;
-      this.misc[j + 2] = fl & 32 ? 1 : f < 0.35 ? f / 0.35 : 1;   // dissolve texel by texel over the last third
-      if (this.anim[i] > 1) this.uv[i * 4] = this.base[i] + Math.min(this.anim[i] - 1, Math.floor(u * this.anim[i]));
+      this.wasmMs = 0;
     }
     // upload only the live particles (the buffers hold 4000)
     const n = this.n; if (!n && !this._n) return;

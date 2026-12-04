@@ -298,9 +298,12 @@ export function cullFlood(D, YN, R, cby) {
 
 // ---------- far-forest frustum + mask culling & bucket packing (core/src/cull.rs) ----------
 export const hasForestCull = () => !!(useWasm() && X.forest_push);
-export function forestCullBegin(planes24, maskData, maskX, maskZ, maskN, modelSlots4) {
+export function forestCullBegin(planes24, maskData, maskX, maskZ, maskN, modelSlots4, camX = 0, camZ = 0, f4DistSq = 0) {
   if (!hasForestCull()) return false;
-  if (planes24) new Float32Array(mem.buffer, X.forest_planes_ptr(), 24).set(planes24);
+  if (planes24) {
+    const pp = X.forest_planes_ptr();
+    new Float32Array(mem.buffer, pp, 24).set(planes24);
+  }
   const maskOn = !!(maskData && maskN > 0);
   if (maskOn) {
     const mp = X.forest_mask_ptr(maskData.length);
@@ -309,6 +312,7 @@ export function forestCullBegin(planes24, maskData, maskX, maskZ, maskN, modelSl
   const nSlots = modelSlots4 ? (modelSlots4.length >> 2) : 0;
   const modP = X.forest_models_ptr(nSlots);
   if (nSlots) new Uint32Array(mem.buffer, modP, nSlots * 4).set(modelSlots4);
+  if (X.forest_set_lod) X.forest_set_lod(camX, camZ, f4DistSq);
   X.forest_begin(planes24 ? 1 : 0, maskOn ? 1 : 0, maskX | 0, maskZ | 0, maskN | 0);
   return true;
 }
@@ -329,8 +333,95 @@ export function forestCullBucket(b) {
   };
 }
 export function forestCullStats() {
-  const s = new Uint32Array(mem.buffer, X.forest_stats_ptr(), 5);
-  return { total: s[0], quads: s[1], culledFrust: s[2], culledMask: s[3], culledBounds: s[4] };
+  const s = new Uint32Array(mem.buffer, X.forest_stats_ptr(), 6);
+  return { total: s[0], quads: s[1], culledFrust: s[2], culledMask: s[3], culledBounds: s[4], f4Lod: s[5] };
+}
+
+// ---------- LOD.runCull chunk-run frustum + backface culling (core/src/cull.rs) ----------
+export const hasRunCull = () => !!(useWasm() && X.runcull_mesh);
+export function runCullBegin(planes24f64, ex, ey, ez, backface) {
+  if (!hasRunCull()) return false;
+  const pp = X.runcull_planes_ptr();
+  new Float64Array(mem.buffer, pp, 24).set(planes24f64);
+  X.runcull_begin(ex, ey, ez, backface ? 1 : 0);
+  return true;
+}
+export function runCullMesh(cand) {
+  const len = cand.length, nRuns = (len / 6) | 0;
+  if (!nRuns) return { n: 0, starts: null, counts: null };
+  const cp = X.runcull_cand_ptr(len);
+  new Float64Array(mem.buffer, cp, len).set(cand);
+  const n = X.runcull_mesh(nRuns) >>> 0;
+  return {
+    n,
+    starts: n ? new Int32Array(mem.buffer, X.runcull_starts_ptr(), n) : null,
+    counts: n ? new Int32Array(mem.buffer, X.runcull_counts_ptr(), n) : null,
+  };
+}
+export function runCullStats() {
+  return { all: X.runcull_all(), kept: X.runcull_kept() };
+}
+
+// ---------- Particles.update 1:1 physics & swap-remove (core/src/particles.rs) ----------
+export const hasParticlesStep = () => !!(useWasm() && X.part_step);
+export function particlesStep(P, dt) {
+  const n0 = P.n;
+  if (!n0) return { n: 0, colN: 0, colIdx: null, colOld: null };
+  X.part_ensure(n0);
+  const b = mem.buffer;
+  new Float32Array(b, X.part_pos_ptr(), n0 * 3).set(P.pos.subarray(0, n0 * 3));
+  new Float32Array(b, X.part_vel_ptr(), n0 * 3).set(P.vel.subarray(0, n0 * 3));
+  new Float32Array(b, X.part_col_ptr(), n0 * 3).set(P.col.subarray(0, n0 * 3));
+  new Float32Array(b, X.part_uv_ptr(), n0 * 4).set(P.uv.subarray(0, n0 * 4));
+  new Float32Array(b, X.part_lit_ptr(), n0 * 3).set(P.lit.subarray(0, n0 * 3));
+  new Float32Array(b, X.part_misc_ptr(), n0 * 3).set(P.misc.subarray(0, n0 * 3));
+  new Float32Array(b, X.part_org_ptr(), n0 * 2).set(P.org.subarray(0, n0 * 2));
+  new Float32Array(b, X.part_life_ptr(), n0).set(P.life.subarray(0, n0));
+  new Float32Array(b, X.part_life0_ptr(), n0).set(P.life0.subarray(0, n0));
+  new Float32Array(b, X.part_size0_ptr(), n0).set(P.size0.subarray(0, n0));
+  new Float32Array(b, X.part_grav_ptr(), n0).set(P.grav.subarray(0, n0));
+  new Float32Array(b, X.part_drag_ptr(), n0).set(P.drag.subarray(0, n0));
+  new Float32Array(b, X.part_spin_ptr(), n0).set(P.spin.subarray(0, n0));
+  new Float32Array(b, X.part_swirl_ptr(), n0).set(P.swirl.subarray(0, n0));
+  new Float32Array(b, X.part_base_ptr(), n0).set(P.base.subarray(0, n0));
+  new Uint8Array(b, X.part_anim_ptr(), n0).set(P.anim.subarray(0, n0));
+  new Uint8Array(b, X.part_flag_ptr(), n0).set(P.flag.subarray(0, n0));
+
+  const K = P.nearKill, D = P.nearKillD || 2.4, W = P.wind;
+  const wx = W ? W.x * W.s : 0.02, wz = W ? W.z * W.s : 0.01;
+  const n = X.part_step(
+    n0, dt, P.world ? 1 : 0, K ? 1 : 0,
+    K ? K.x : 0, K ? K.y : 0, K ? K.z : 0, D * D,
+    wx, wz,
+  ) >>> 0;
+
+  if (n > 0) {
+    const b2 = mem.buffer;
+    P.pos.set(new Float32Array(b2, X.part_pos_ptr(), n * 3));
+    P.vel.set(new Float32Array(b2, X.part_vel_ptr(), n * 3));
+    P.col.set(new Float32Array(b2, X.part_col_ptr(), n * 3));
+    P.uv.set(new Float32Array(b2, X.part_uv_ptr(), n * 4));
+    P.lit.set(new Float32Array(b2, X.part_lit_ptr(), n * 3));
+    P.misc.set(new Float32Array(b2, X.part_misc_ptr(), n * 3));
+    P.org.set(new Float32Array(b2, X.part_org_ptr(), n * 2));
+    P.life.set(new Float32Array(b2, X.part_life_ptr(), n));
+    P.life0.set(new Float32Array(b2, X.part_life0_ptr(), n));
+    P.size0.set(new Float32Array(b2, X.part_size0_ptr(), n));
+    P.grav.set(new Float32Array(b2, X.part_grav_ptr(), n));
+    P.drag.set(new Float32Array(b2, X.part_drag_ptr(), n));
+    P.spin.set(new Float32Array(b2, X.part_spin_ptr(), n));
+    P.swirl.set(new Float32Array(b2, X.part_swirl_ptr(), n));
+    P.base.set(new Float32Array(b2, X.part_base_ptr(), n));
+    P.anim.set(new Uint8Array(b2, X.part_anim_ptr(), n));
+    P.flag.set(new Uint8Array(b2, X.part_flag_ptr(), n));
+  }
+  const colN = X.part_col_n() >>> 0;
+  return {
+    n,
+    colN,
+    colIdx: colN ? new Uint32Array(mem.buffer, X.part_col_idx_ptr(), colN) : null,
+    colOld: colN ? new Float32Array(mem.buffer, X.part_col_old_ptr(), colN * 3) : null,
+  };
 }
 
 // ---------- voxel volume fill (core/src/fields.rs) ----------

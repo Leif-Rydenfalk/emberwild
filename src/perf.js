@@ -421,8 +421,12 @@ export class Perf {
       core: !!core.useWasm?.(),
       cull: g.world?.stats?.cullWasm ? +(g.world.stats.cullLast || 0).toFixed(2) : 0,
       forest: g.lod?.forest?.stats?.wasmMs != null ? +g.lod.forest.stats.wasmMs.toFixed(2) : undefined,
+      runCull: g.lod?.stats?.runCullWasmMs != null ? +g.lod.stats.runCullWasmMs.toFixed(2) : undefined,
+      grass: gf?.stats?.wasmScans ?? undefined,
       leaf: lf?.stats?.wasmScans ?? undefined,
       vox: vv?.stats?.wasmFills ?? undefined,
+      particles: g.particles?.wasmMs != null ? +g.particles.wasmMs.toFixed(2) : undefined,
+      vibDef: !!g.world?._vibDef,
     };
     const s = { t: Date.now(), ver: g.version, ua: navigator.userAgent.slice(0, 120), cores: navigator.hardwareConcurrency, dpr: devicePixelRatio, ratio: g.renderer.getPixelRatio(),
       w: g.renderer.domElement.width, h: g.renderer.domElement.height, fps: +(n / ((performance.now() - this.t0) / 1000)).toFixed(1),

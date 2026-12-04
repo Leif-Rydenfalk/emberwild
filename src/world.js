@@ -168,12 +168,16 @@ uniform float grassR;
 uniform sampler2D plantTex; uniform float plantS, plantR;   // the particle plant field (grassfield.js): its columns' cross plants are drawn there
 uniform sampler2D leafCov; uniform float leafFR;   // the particle leaf field (leaffield.js): leaf faces in its covered chunk columns are drawn there, never here
 // Vibrant path (src/render/vibrant): sun shadows ray-marched through the voxel volume at low resolution; read
-// with a depth-aware 2x2 lookup so block edges stay crisp
-uniform float vibOn, shadowK, giOn; uniform sampler2D shadowTex, giTex; uniform vec2 shadowSize;
+// with a depth-aware 2x2 lookup so block edges stay crisp. Guarded by EW_VIBRANT so One Look (vibOn == 0)
+// frees 4 fragment samplers (shadowTex, giTex, lightTex, probeTex / reflTex) and reduces Apple M1 register pressure.
+uniform float vibOn, shadowK, giOn; uniform vec2 shadowSize;
 // traced point lights (render/vibrant/lights.js: the nearest light blocks) and the held light: visibility by a
 // short DDA through the voxel volume, evaluated at the texel-snapped surface point (crisp 1/16-block light)
-uniform highp sampler3D vox; uniform vec3 volMin; uniform vec4 pLights[32]; uniform vec4 pLightCol[32]; uniform float pLightN;
-uniform float probeOn, voxOn;
+uniform highp sampler3D vox; uniform vec3 volMin; uniform float probeOn, voxOn;
+uniform float lightOn, reflOnV;
+#ifdef EW_VIBRANT
+uniform sampler2D shadowTex, giTex, lightTex, reflTex;
+uniform vec4 pLights[32]; uniform vec4 pLightCol[32]; uniform float pLightN;
 #ifdef WATERONLY
 uniform vec3 probeMin; vec3 probeFetch(ivec3 w){ return vec3(0.0); }
 #else
@@ -194,7 +198,6 @@ vec3 probeIrr(vec3 p, vec3 n){
   }
   return ws > 1e-5 ? acc / ws : vec3(0.0);
 }
-uniform sampler2D lightTex, reflTex; uniform float lightOn, reflOnV;
 // traced water reflections at low resolution: rgb, a = +dist where the ray hit a block, -dist where it saw sky
 #ifndef WATERONLY
 vec4 vibRefl(float myDist){ return vec4(0.0); }   // only water reads the traced reflections (one texture unit saved elsewhere)
@@ -223,36 +226,6 @@ vec3 vibLights(float myDist){
   }
   return wsum > 1e-4 ? acc / wsum : vec3(0.0);
 }
-float visTo(vec3 from, vec3 to){
-  vec3 ro = from - volMin, d = to - from; float len = length(d); vec3 rd = d / max(len, 1e-4);
-  ivec3 cell = ivec3(floor(ro)), goal = ivec3(floor(to - volMin)), stp = ivec3(sign(rd));
-  vec3 inv = 1.0 / max(abs(rd), vec3(1e-5)), tMax = (vec3(cell) + max(vec3(stp), 0.0) - ro) * sign(rd) * inv;
-  tMax = mix(tMax, vec3(1e9), step(abs(rd), vec3(1e-5)));
-  float T = 1.0;
-  for (int i = 0; i < 12; i++) {
-    if (tMax.x < tMax.y && tMax.x < tMax.z) { cell.x += stp.x; tMax.x += inv.x; } else if (tMax.y < tMax.z) { cell.y += stp.y; tMax.y += inv.y; } else { cell.z += stp.z; tMax.z += inv.z; }
-    if (cell == goal || T < 0.05) break;
-    if (any(lessThan(cell, ivec3(0))) || any(greaterThanEqual(cell, ivec3(128, 64, 128)))) break;
-    T *= 1.0 - texelFetch(vox, ivec3(mod(vec3(cell + ivec3(volMin)), vec3(128.0, 64.0, 128.0))), 0).r;
-  }
-  return T;
-}
-// a reflected ray through the voxel volume (up to 24 cells): the first solid block's colour, lit roughly by the
-// sky and the sun (rgb, a = 1 when it hit), else a = 0 and the caller uses the sky
-vec4 traceReflN(vec3 from, vec3 rd, int n){
-  vec3 ro = from - volMin; ivec3 cell = ivec3(floor(ro)), stp = ivec3(sign(rd));
-  vec3 inv = 1.0 / max(abs(rd), vec3(1e-5)), tMax = (vec3(cell) + max(vec3(stp), 0.0) - ro) * sign(rd) * inv;
-  tMax = mix(tMax, vec3(1e9), step(abs(rd), vec3(1e-5)));
-  for (int i = 0; i < 28; i++) {
-    if (i >= n) break;
-    if (tMax.x < tMax.y && tMax.x < tMax.z) { cell.x += stp.x; tMax.x += inv.x; } else if (tMax.y < tMax.z) { cell.y += stp.y; tMax.y += inv.y; } else { cell.z += stp.z; tMax.z += inv.z; }
-    if (any(lessThan(cell, ivec3(0))) || any(greaterThanEqual(cell, ivec3(128, 64, 128)))) break;
-    vec4 v = texelFetch(vox, ivec3(mod(vec3(cell + ivec3(volMin)), vec3(128.0, 64.0, 128.0))), 0);
-    if (v.r > 0.5) return vec4(pow(v.gba, vec3(2.2)) * (skyLight * 0.7 + keyRad * max(keyDir.y, 0.0) * 0.6 + ambient), 1.0);
-  }
-  return vec4(0.0);
-}
-vec4 traceRefl(vec3 from, vec3 rd){ return traceReflN(from, rd, 14); }
 // voxel AO / one bounce (rgb multiplier of the sky ambient), depth-aware 2x2 like the shadows
 #ifdef WATERONLY
 vec3 vibGI(float myDist){ return vec3(1.0); }
@@ -280,7 +253,31 @@ float vibShadow(float myDist){
     acc += s.r * w; wsum += w;
   }
   return wsum > 1e-4 ? acc / wsum : 1.0;
-}   // > 0: blade plants within this distance are drawn by grass.js; their crossed planes fade in beyond
+}
+#else
+uniform vec3 probeMin;
+vec3 probeIrr(vec3 p, vec3 n){ return vec3(0.0); }
+vec4 vibRefl(float myDist){ return vec4(0.0); }
+vec3 vibLights(float myDist){ return vec3(0.0); }
+vec3 vibGI(float myDist){ return vec3(1.0); }
+float vibShadow(float myDist){ return 1.0; }
+#endif
+// a reflected ray through the voxel volume (up to 24 cells): the first solid block's colour, lit roughly by the
+// sky and the sun (rgb, a = 1 when it hit), else a = 0 and the caller uses the sky
+vec4 traceReflN(vec3 from, vec3 rd, int n){
+  vec3 ro = from - volMin; ivec3 cell = ivec3(floor(ro)), stp = ivec3(sign(rd));
+  vec3 inv = 1.0 / max(abs(rd), vec3(1e-5)), tMax = (vec3(cell) + max(vec3(stp), 0.0) - ro) * sign(rd) * inv;
+  tMax = mix(tMax, vec3(1e9), step(abs(rd), vec3(1e-5)));
+  for (int i = 0; i < 28; i++) {
+    if (i >= n) break;
+    if (tMax.x < tMax.y && tMax.x < tMax.z) { cell.x += stp.x; tMax.x += inv.x; } else if (tMax.y < tMax.z) { cell.y += stp.y; tMax.y += inv.y; } else { cell.z += stp.z; tMax.z += inv.z; }
+    if (any(lessThan(cell, ivec3(0))) || any(greaterThanEqual(cell, ivec3(128, 64, 128)))) break;
+    vec4 v = texelFetch(vox, ivec3(mod(vec3(cell + ivec3(volMin)), vec3(128.0, 64.0, 128.0))), 0);
+    if (v.r > 0.5) return vec4(pow(v.gba, vec3(2.2)) * (skyLight * 0.7 + keyRad * max(keyDir.y, 0.0) * 0.6 + ambient), 1.0);
+  }
+  return vec4(0.0);
+}
+vec4 traceRefl(vec3 from, vec3 rd){ return traceReflN(from, rd, 14); }   // > 0: blade plants within this distance are drawn by grass.js; their crossed planes fade in beyond
 ${TONE_GLSL}
 float hash1(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
 // 4x4 ordered (Bayer) dither threshold 0..1 for this pixel: pixel-art fades (leaf far-fill, chunk hand-over)
@@ -774,6 +771,7 @@ void main() {
   if (Nf == vec3(0.0)) { Nf = gN; if (dot(Nf, cameraPosition - vWorld) < 0.0) Nf = -Nf; }
   vec3 an3 = abs(Nf), axisN = step(vec3(max(an3.y, an3.z), max(an3.x, an3.z), max(an3.x, an3.y)), an3);
   vec3 pT = mix(floor(vWorld * 16.0 + 1e-3) / 16.0 + 1.0 / 32.0, vWorld, axisN);
+#ifdef EW_VIBRANT
   bool vibL = vibOn > 0.5 && vFog < 40.0 && !(an > 1.5 && an < 2.5);
   vec3 traced = vec3(0.0); bool anyL = false;
   if (heldLight.w > 0.0) {
@@ -785,6 +783,13 @@ void main() {
     for (int i = 0; i < 32; i++) { if (float(i) >= pLightN) break; if (distance(pT, pLights[i].xyz) < pLights[i].w) { anyL = true; break; } }
     if (anyL) traced = vibLights(vFog);
   }
+#else
+  vec3 traced = vec3(0.0); bool anyL = false;
+  if (heldLight.w > 0.0) {
+    float hd = distance(pT, heldLight.xyz), h = clamp(1.0 - hd / heldLight.w, 0.0, 1.0);
+    blk = max(blk, heldLightColor * h);
+  }
+#endif
   // colour by temperature (light.js: torches ~1900 K amber, lanterns ~2500 K, lava deep orange), never by a
   // per-channel curve: the grid carries perceptual (sRGB-like) levels, and the flood takes one level per step from
   // every channel alike, so a torch's tail would starve to pure red. Every channel lost the same amount, so add it
@@ -811,8 +816,12 @@ void main() {
   float kd = (an > 0.5 && an < 1.5) ? 0.6 : max(dot(Nl, keyDir), 0.0);   // swaying plants: soft wrap light
   float sunVis = smoothstep(0.8, 1.0, skyL) * contact;                   // open sky = in the sun; covered = shade
   // Vibrant: real shadows from the voxel ray march within the volume (64 blocks); the sky-light mask beyond
+#ifdef EW_VIBRANT
   bool vib = vibOn > 0.5 && vFog < 60.0;
   if (vib) sunVis = mix(vibShadow(vFog), sunVis, smoothstep(48.0, 60.0, vFog)) * smoothstep(0.05, 0.35, skyL);
+#else
+  bool vib = false;
+#endif
   // cloud shadows drifting over the land: the cloud cell above this point along the sun, hard pixel edges
   if (cshadow > 0.0 && QT > 0.5 && vFog < 160.0 && keyDir.y > 0.05 && vWorld.y < cy && !(an > 1.5 && an < 2.5)) {   // high tiers, near only   // not on water (cost at sea)
     vec2 cp = vWorld.xz + keyDir.xz / keyDir.y * (cy - vWorld.y);
@@ -833,10 +842,14 @@ void main() {
     sunVis = mix(sunVis, sunVis * 0.45 + smoothstep(0.6, 0.68, fl) * 0.8 * contact, k);
   }
 #endif
+#ifdef EW_VIBRANT
   vec3 giM = vib && giOn > 0.5 && !(an > 1.5 && an < 2.5) ? mix(vibGI(vFog), vec3(1.0), smoothstep(48.0, 60.0, vFog)) : vec3(1.0);   // Vibrant: voxel AO + bounce tint
   // Vibrant: near the traced lights the light grid only fills in (its flood goes round corners: a soft bounce),
   // the traced lights give the direct, shadowed, pixel-resolved light
   if (anyL) bl = max(bl * 0.3, traced);   // each traced light carries its own flicker (render/vibrant/lights.js)
+#else
+  vec3 giM = vec3(1.0);
+#endif
   // Vibrant GI: inside the probe window the classic light grid is gone from the picture: ambient = the probes'
   // irradiance (sky, sun bounce, emitters' bounce, multi-bounce), direct = the sun (voxel shadows) and the traced
   // lights (every light block within ~24 blocks, shadowed); the grid stays for gameplay only
@@ -849,9 +862,11 @@ void main() {
   // and the shade side takes the sky's cool blue (blue shadows), never a neutral grey
   if (snowy > 0.001) { kd = mix(kd, 0.4 + 0.6 * max(dot(Nl, keyDir), 0.0), snowy * 0.75); sh = mix(sh, 0.55 + 0.45 * sh, snowy * 0.6); }
   vec3 ambL = skyLight * skyV * sh * giM * mix(vec3(1.0), vec3(0.74, 0.88, 1.28), snowy);
+#ifdef EW_VIBRANT
   vec3 pw = abs(pT - (probeMin + vec3(16.0, 8.0, 16.0)) * 2.0);
   float gIn = probeOn > 0.5 && vib ? (1.0 - smoothstep(24.0, 30.0, max(pw.x, pw.z))) * (1.0 - smoothstep(10.0, 14.0, pw.y)) : 0.0;
   if (gIn > 0.0) { ambL = mix(ambL, probeIrr(pT, Nf) * (0.8 + 0.2 * sh) * giM, gIn); bl = mix(bl, anyL ? traced : vec3(0.0), gIn); }
+#endif
   vec3 light = ambL + keyRad * kd * sunVis * aoF + bl * aoF + ambient * sh;
   // night (art-reference gap list, Leif 192303-988 "why is the mountain black"): open ground keeps a blue-violet sky fill
   // and a moonlit rim on edges and slopes seen side-on (never flat ground at a grazing angle), so silhouettes read at night
@@ -911,7 +926,9 @@ void main() {
   // pixel glints that twinkle (HDR, so they bloom instead of clipping)
   // polished / smooth / glazed / metal blocks (tileInfo flag 64): a soft specular sheen toward the key light
   if ((flags & 64) != 0) { vec3 Rp = reflect(normalize(vP0 - cameraPosition), Nl);
+#ifdef EW_VIBRANT
     if (vibOn > 0.5 && vFog < 24.0) { vec4 tr = traceRefl(vP0 + Nf * 0.02, Rp); c += tr.rgb * tr.a * 0.18; }   // polished / metal: a faint traced reflection
+#endif
     c += keyRad * pow(max(dot(Rp, keyDir), 0.0), 32.0) * 0.35 * sunVis + skyLight * pow(1.0 - max(dot(-normalize(vP0 - cameraPosition), Nf), 0.0), 4.0) * 0.12; }
   if ((flags & 32) != 0) {
     vec3 Rv = reflect(normalize(vP0 - cameraPosition), Nf);
@@ -1090,8 +1107,11 @@ void main() {
         refl += gl; wGlint = gl;
         float trA = 0.0;
         // Vibrant: shores, trees and houses mirrored in the water (traced through the voxel volume, sky where it misses)
+#ifdef EW_VIBRANT
         if (vibOn > 0.5 && giOn > 0.5 && reflOnV > 0.5 && vFog < 48.0) { vec4 tr = vibRefl(vFog); trA = tr.a * (1.0 - smoothstep(36.0, 48.0, vFog)); refl = mix(refl, tr.rgb, trA); }   // traced at low resolution (shadows.js REFL_F)
-        else if (voxOn > 0.5 && QT > 0.5 && vFog < 56.0 && wS.a < 0.98) {
+        else
+#endif
+        if (voxOn > 0.5 && QT > 0.5 && vFog < 56.0 && wS.a < 0.98) {
           // the one look: the reflected ray marched through the voxel volume per pixel from the texel-snapped surface
           // point: shores, trees and houses mirror as blocks (pixel, voxel-true), sky where it escapes (off-screen fallback
           // of the screen-space reflection)
@@ -1404,11 +1424,24 @@ export class World {
     // Keyed by the group, its deadline on the group: a group re-swapped mid-fade keeps fading to its newest deadline (an
     // older entry used to swap the new buffer to opaque early: a column popped in half-dithered)
     this.fading = new Set();
+    this._vibDef = false;
     this.group = new THREE.Group();
     this.scene.add(this.group);
     this.blockListeners = [];
     this.quadIndex = null;
     this.hookWaterlogged();
+  }
+  // Toggle EW_VIBRANT define on chunk materials only when Vibrant is enabled (frees 4 fragment samplers in One Look default)
+  setVibrant(on) {
+    const want = !!on;
+    if (this._vibDef === want) return;
+    this._vibDef = want;
+    for (const k in this.mats) {
+      const m = this.mats[k]; if (!m) continue;
+      if (want) m.defines.EW_VIBRANT = '';
+      else delete m.defines.EW_VIBRANT;
+      m.needsUpdate = true;
+    }
   }
   // fluids.js keeps waterlogged cells in a Set keyed 'dim:x,y,z'; mirror every change to the
   // workers (they draw a water box in those cells) and remesh the touched section
@@ -2419,11 +2452,17 @@ export class World {
     const md = this.multiDraw();
     for (const part in grp.pools) {
       const pool = grp.pools[part], g = pool.geo, ranges = grp.ranges[part] || [];
-      g.clearGroups(); delete g._md;
-      if (!any) { for (const mesh of pool.meshes) if (Array.isArray(mesh.material)) mesh.material = mesh.material[0]; continue; }
+      g.clearGroups();
+      if (!any) {
+        delete g._md;
+        const vis = ranges.length > 0;
+        for (const mesh of pool.meshes) { mesh.visible = vis; if (Array.isArray(mesh.material)) mesh.material = mesh.material[0]; }
+        continue;
+      }
       // the visible runs: one multiDrawElements for all of them where the browser has WEBGL_multi_draw (round 9: the
       // M1 spent ~15 ms a frame issuing ~630 chunk draw calls, one per run), else one draw group each
-      const S = md ? [] : null;
+      const S = md ? (this._cullS || (this._cullS = [])) : null;
+      if (S) S.length = 0;
       const add = md ? (s0, c0) => { S.push(s0 / 4 * 6 * 4, (c0 - s0) / 4 * 6); } : (s0, e0) => g.addGroup(s0 / 4 * 6, (e0 - s0) / 4 * 6, 0);
       let runStart = -1, runEnd = 0, drawn = false;
       for (const [i, start0, count0, lq] of ranges) {
@@ -2438,14 +2477,26 @@ export class World {
       }
       if (runStart >= 0) add(runStart, runEnd);
       if (md) {
-        const n = S.length / 2, starts = new Int32Array(n), counts = new Int32Array(n);
-        for (let k = 0; k < n; k++) { starts[k] = S[k * 2]; counts[k] = S[k * 2 + 1]; }
-        g._md = { starts, counts, n };   // n 0: nothing of this buffer is visible (vendor three draws nothing)
-        for (const mesh of pool.meshes) if (Array.isArray(mesh.material)) mesh.material = mesh.material[0];
+        const n = S.length / 2;
+        if (!drawn || n === 0) {
+          delete g._md;
+          for (const mesh of pool.meshes) { mesh.visible = false; if (Array.isArray(mesh.material)) mesh.material = mesh.material[0]; }
+          continue;
+        }
+        let mdo = g._md;
+        if (!mdo || mdo.starts.length < n) mdo = g._md = { starts: new Int32Array(Math.max(4, n)), counts: new Int32Array(Math.max(4, n)), n };
+        else mdo.n = n;
+        for (let k = 0; k < n; k++) { mdo.starts[k] = S[k * 2]; mdo.counts[k] = S[k * 2 + 1]; }
+        for (const mesh of pool.meshes) { mesh.visible = true; if (Array.isArray(mesh.material)) mesh.material = mesh.material[0]; }
         continue;
       }
-      if (!drawn) g.addGroup(0, 0, 0);   // nothing of this buffer is visible: an empty group (the mesh stays, no draw)
-      for (const mesh of pool.meshes) if (!Array.isArray(mesh.material)) mesh.material = [mesh.material];
+      delete g._md;
+      if (!drawn) {
+        g.addGroup(0, 0, 0);
+        for (const mesh of pool.meshes) { mesh.visible = false; if (!Array.isArray(mesh.material)) mesh.material = [mesh.material]; }
+        continue;
+      }
+      for (const mesh of pool.meshes) { mesh.visible = true; if (!Array.isArray(mesh.material)) mesh.material = [mesh.material]; }
     }
     return hidden;
   }

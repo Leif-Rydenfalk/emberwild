@@ -429,7 +429,7 @@ class Game {
     const lvl = this.perf?.adaptive?.level ?? 0, fx = this.perf?.quality?.()?.fx ?? 0;
     this._vibSlow = dt * 1000 > 20 ? (this._vibSlow || 0) + dt : Math.max(0, (this._vibSlow || 0) - dt * 0.5);
     if (this._vibSlow > 2 || fx >= 2) {
-      this.vibAutoOff = true; this.vibShadow.enabled = false; this.world.uniforms.vibOn.value = 0; this.world.uniforms.pLightN.value = 0;
+      this.vibAutoOff = true; this.vibShadow.enabled = false; this.world.uniforms.vibOn.value = 0; this.world.setVibrant?.(false); this.world.uniforms.pLightN.value = 0;
       if (this.sky?.cloudStyle === 'volumetric') this.sky.cloudStyle = 'fancy';
       console.log('EW-vibrant auto-off: frames ran long', { slowFor: +this._vibSlow.toFixed(2), level: lvl, fx });
     }
@@ -963,6 +963,7 @@ class Game {
     if (this.vibShadow) {   // Vibrant: keep the voxel volume filled around you, shadows on
       const on = this.vibShadow.enabled = this.vibrantOn() && (this.vibTier ?? 3) > 0;
       u.vibOn.value = on ? 1 : 0;
+      this.world.setVibrant?.(on);
       this.vibrantWatch(dt);
       // water / ice reflections in the one look (water builder): the voxel volume also stays filled (fewer slots a frame)
       // while reflections are on, so water mirrors shores, trees and houses as voxels without the Vibrant passes

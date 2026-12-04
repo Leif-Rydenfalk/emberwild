@@ -748,6 +748,18 @@ if (IS_WORKER) {
     }
     else if (m.t === 'sites') { if (m.epoch === epoch) { siteWant = m.want; kick(); } }
     else if (m.t === 'sitedrop') { if (m.epoch === epoch) for (const k of m.keys) sent.delete(k); }
+    else if (m.t === 'forestEvict') {
+      if (m.epoch === epoch && Array.isArray(m.keys)) {
+        for (const sk of m.keys) {
+          libSent.delete(sk);
+          const bar = sk.lastIndexOf('|');
+          if (bar > 0) {
+            const id = treeLib.ids.get(sk.slice(0, bar));
+            if (id !== undefined) treeLib.models[id]?.meshes?.delete(+sk.slice(bar + 1));
+          }
+        }
+      }
+    }
     else if (m.t === 'surf') { if (m.epoch === epoch) { surfJobs = curSurf ? m.jobs.filter(j => !(j.key === curSurf.job.key && j.f === curSurf.job.f)) : m.jobs; for (const j of surfJobs) j.epoch = epoch; kick(); } }
     else if (m.t === 'pause') { pause = { all: !!m.all, struct: !!m.struct, near: !!m.near, hold: !!m.hold }; kick(); }   // hold: the worker budget (lod.js): no step at all until released
     else if (m.t === 'queue') { if (m.epoch === epoch) { queue = cur ? m.jobs.filter(j => !(j.struct && j.key === cur.job.key)) : m.jobs; kick(); } }

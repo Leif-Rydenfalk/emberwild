@@ -1,6 +1,7 @@
 //! Visibility culling kernels (1:1 parity with JS):
 //! 1. `cull_flood`: 3D section visibility BFS flood-fill (`src/world.js cull()`).
-//! 2. `forest_cull_run`: Far-forest per-tree 6-plane frustum + chunk/surface mask culling & bucket packing (`src/lod/farforest.js fill()`).
+//! 2. `forest_cull_run`: Far-forest per-tree 6-plane frustum + chunk/surface mask culling, distance `f=4` LOD & bucket packing (`src/lod/farforest.js fill()`).
+//! 3. `run_cull`: FarSurface chunk-run backface + frustum culling & adjacent-run coalescing (`src/lod.js runCull()`).
 
 /// Face-pair connectivity bit index (matches `src/world.js` `CULL_PAIR`).
 /// Faces: 0 +x, 1 -x, 2 +y, 3 -y, 4 +z, 5 -z.
@@ -211,8 +212,12 @@ pub struct ForestCullState {
     pub counts: [u32; FOREST_NB],
     pub ti: [Vec<f32>; FOREST_NB],
     pub tm: [Vec<f32>; FOREST_NB],
-    // Stats: [total_kept, total_quads, culled_frustum, culled_mask, culled_bounds]
-    pub stats: [u32; 5],
+    // Distance-adaptive f=4 LOD (past f4_dist_sq horizontal from camera, pick f=4 when available on non-exact tiles)
+    pub cam_x: f64,
+    pub cam_z: f64,
+    pub f4_dist_sq: f64,
+    // Stats: [total_kept, total_quads, culled_frustum, culled_mask, culled_bounds, f4_lod]
+    pub stats: [u32; 6],
 }
 
 impl ForestCullState {
@@ -230,8 +235,17 @@ impl ForestCullState {
             counts: [0; FOREST_NB],
             ti: core::array::from_fn(|_| Vec::new()),
             tm: core::array::from_fn(|_| Vec::new()),
-            stats: [0; 5],
+            cam_x: 0.0,
+            cam_z: 0.0,
+            f4_dist_sq: 0.0,
+            stats: [0; 6],
         }
+    }
+
+    pub fn set_lod(&mut self, cam_x: f64, cam_z: f64, f4_dist_sq: f64) {
+        self.cam_x = cam_x;
+        self.cam_z = cam_z;
+        self.f4_dist_sq = f4_dist_sq;
     }
 
     pub fn begin(&mut self, frustum_on: bool, mask_on: bool, mask_x: i32, mask_z: i32, mask_n: i32) {
@@ -241,7 +255,7 @@ impl ForestCullState {
         self.mask_z = mask_z;
         self.mask_n = mask_n;
         self.counts = [0; FOREST_NB];
-        self.stats = [0; 5];
+        self.stats = [0; 6];
         for b in 0..FOREST_NB {
             self.ti[b].clear();
             self.tm[b].clear();
@@ -270,6 +284,7 @@ impl ForestCullState {
         let mut c_frust = self.stats[2];
         let mut c_mask = self.stats[3];
         let mut c_bounds = self.stats[4];
+        let mut c_f4 = self.stats[5];
         let use_frust = self.frustum_on;
         let use_mask = self.mask_on;
         let mx = self.mask_x;
@@ -278,6 +293,10 @@ impl ForestCullState {
         let p = self.planes;
         let want_f2 = f == 2;
         let exact_b = exact != 0;
+        let cam_x = self.cam_x;
+        let cam_z = self.cam_z;
+        let f4_dist_sq = self.f4_dist_sq;
+        let use_f4_lod = want_f2 && !exact_b && f4_dist_sq > 0.0;
 
         let inp = &self.input;
         let models = &self.models;
@@ -335,13 +354,26 @@ impl ForestCullState {
             }
             let mo = slot * 4;
             let (off, q) = if want_f2 {
-                let q2 = models[mo + 1];
-                if q2 > 0 {
-                    (models[mo], q2)
-                } else if !exact_b && models[mo + 3] > 0 {
+                let mut use_coarse = false;
+                if use_f4_lod && models[mo + 3] > 0 {
+                    let dx = x as f64 - cam_x;
+                    let dz = z as f64 - cam_z;
+                    if dx * dx + dz * dz > f4_dist_sq {
+                        use_coarse = true;
+                    }
+                }
+                if use_coarse {
+                    c_f4 += 1;
                     (models[mo + 2], models[mo + 3])
                 } else {
-                    continue;
+                    let q2 = models[mo + 1];
+                    if q2 > 0 {
+                        (models[mo], q2)
+                    } else if !exact_b && models[mo + 3] > 0 {
+                        (models[mo + 2], models[mo + 3])
+                    } else {
+                        continue;
+                    }
                 }
             } else {
                 let q4 = models[mo + 3];
@@ -373,5 +405,166 @@ impl ForestCullState {
         self.stats[2] = c_frust;
         self.stats[3] = c_mask;
         self.stats[4] = c_bounds;
+        self.stats[5] = c_f4;
+    }
+}
+
+// ---------- LOD.runCull: FarSurface chunk-run backface + frustum culling & run coalescing ----------
+// Exact 1:1 IEEE-754 f64 parity with `src/lod.js runCull()` and Three.js `Frustum.intersectsBox()`.
+const RC_MEMO_SIZE: usize = 4096;
+const RC_MEMO_MASK: usize = RC_MEMO_SIZE - 1;
+
+pub struct RunCullState {
+    // 6 frustum planes from Three.js Frustum: [nx, ny, nz, constant] * 6
+    pub planes: [f64; 24],
+    pub eye: [f64; 3],
+    pub backface: bool,
+    // Staging input: [cx, cz, byteStart, idxCount, dir, lim] * n_runs
+    pub cand: Vec<f64>,
+    // Packed multi-draw output runs
+    pub starts: Vec<i32>,
+    pub counts: Vec<i32>,
+    // Stamp-cleared open-addressed chunk frustum cache
+    memo_key: Vec<i64>,
+    memo_stamp: Vec<u32>,
+    memo_val: Vec<u8>,
+    stamp: u32,
+    // Running frame totals (exact match to JS `all` and `kept`)
+    pub all_idx: f64,
+    pub kept_idx: f64,
+}
+
+impl RunCullState {
+    pub fn new() -> Self {
+        Self {
+            planes: [0.0; 24],
+            eye: [0.0; 3],
+            backface: true,
+            cand: Vec::new(),
+            starts: Vec::new(),
+            counts: Vec::new(),
+            memo_key: vec![0; RC_MEMO_SIZE],
+            memo_stamp: vec![0; RC_MEMO_SIZE],
+            memo_val: vec![0; RC_MEMO_SIZE],
+            stamp: 0,
+            all_idx: 0.0,
+            kept_idx: 0.0,
+        }
+    }
+
+    pub fn begin(&mut self, ex: f64, ey: f64, ez: f64, backface: bool) {
+        self.eye = [ex, ey, ez];
+        self.backface = backface;
+        self.all_idx = 0.0;
+        self.kept_idx = 0.0;
+        let next = self.stamp.wrapping_add(1);
+        if next == 0 {
+            self.memo_stamp.fill(0);
+            self.stamp = 1;
+        } else {
+            self.stamp = next;
+        }
+    }
+
+    pub fn ensure_cand(&mut self, len: usize) -> *mut f64 {
+        if self.cand.len() < len {
+            self.cand.resize(len, 0.0);
+        }
+        let max_runs = len / 6;
+        if self.starts.len() < max_runs {
+            self.starts.resize(max_runs, 0);
+            self.counts.resize(max_runs, 0);
+        }
+        self.cand.as_mut_ptr()
+    }
+
+    #[inline(always)]
+    fn intersects_chunk(&self, cx: f64, cz: f64) -> bool {
+        let min_x = cx * 16.0;
+        let max_x = min_x + 16.0;
+        let min_z = cz * 16.0;
+        let max_z = min_z + 16.0;
+        let p = &self.planes;
+        let mut i = 0usize;
+        while i < 24 {
+            let nx = p[i];
+            let ny = p[i + 1];
+            let nz = p[i + 2];
+            let c = p[i + 3];
+            let vx = if nx > 0.0 { max_x } else { min_x };
+            let vy = if ny > 0.0 { 448.0 } else { -64.0 };
+            let vz = if nz > 0.0 { max_z } else { min_z };
+            if nx * vx + ny * vy + nz * vz + c < 0.0 {
+                return false;
+            }
+            i += 4;
+        }
+        true
+    }
+
+    #[inline(always)]
+    fn chunk_visible(&mut self, cx: f64, cz: f64) -> bool {
+        let cxi = cx as i64;
+        let czi = cz as i64;
+        let key = cxi.wrapping_mul(131072).wrapping_add(czi);
+        let stamp = self.stamp;
+        let mut slot = ((key as u64).wrapping_mul(0x9e3779b97f4a7c15) >> 52) as usize & RC_MEMO_MASK;
+        for _ in 0..16 {
+            if self.memo_stamp[slot] == stamp {
+                if self.memo_key[slot] == key {
+                    return self.memo_val[slot] != 0;
+                }
+                slot = (slot + 1) & RC_MEMO_MASK;
+            } else {
+                let vis = self.intersects_chunk(cx, cz);
+                self.memo_stamp[slot] = stamp;
+                self.memo_key[slot] = key;
+                self.memo_val[slot] = if vis { 1 } else { 0 };
+                return vis;
+            }
+        }
+        self.intersects_chunk(cx, cz)
+    }
+
+    pub fn cull_mesh(&mut self, n_runs: usize) -> u32 {
+        let bf = self.backface;
+        let eye = self.eye;
+        let mut n = 0usize;
+        let mut last: f64 = -1.0;
+        let mut all = self.all_idx;
+        let mut kept = self.kept_idx;
+
+        for r in 0..n_runs {
+            let i = r * 6;
+            let cx = self.cand[i];
+            let cz = self.cand[i + 1];
+            let st = self.cand[i + 2];
+            let c = self.cand[i + 3];
+            let d = self.cand[i + 4] as i32;
+            let lim = self.cand[i + 5];
+            all += c;
+            if bf && d >= 0 && d < 6 {
+                let e = eye[(d >> 1) as usize];
+                if if (d & 1) != 0 { e > lim + 0.25 } else { e < lim - 0.25 } {
+                    continue;
+                }
+            }
+            if !self.chunk_visible(cx, cz) {
+                continue;
+            }
+            kept += c;
+            let ci = c as i32;
+            if n > 0 && st == last {
+                self.counts[n - 1] = self.counts[n - 1].wrapping_add(ci);
+            } else {
+                self.starts[n] = st as i32;
+                self.counts[n] = ci;
+                n += 1;
+            }
+            last = st + c * 4.0;
+        }
+        self.all_idx = all;
+        self.kept_idx = kept;
+        n as u32
     }
 }
