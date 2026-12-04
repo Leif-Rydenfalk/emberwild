@@ -22,7 +22,7 @@ pub mod texgen;
 pub mod villagers;
 
 use cull::{CullState, ForestCullState};
-use fields::{LeafScanState, PlantPackState, VoxelFillState};
+use fields::{GrassScanState, LeafScanState, PlantPackState, VoxelFillState};
 use light::Region;
 use mesh::Mesher;
 use noise::Simplex;
@@ -42,6 +42,7 @@ pub struct State {
     pub vox: VoxelFillState,
     pub leaf: LeafScanState,
     pub plant: PlantPackState,
+    pub grass_scan: GrassScanState,
     pub villagers: VillagerEngine,
 }
 
@@ -63,6 +64,7 @@ pub fn st() -> &'static mut State {
                 vox: VoxelFillState::new(),
                 leaf: LeafScanState::new(),
                 plant: PlantPackState::new(),
+                grass_scan: GrassScanState::new(),
                 villagers: VillagerEngine::new(),
             }));
         }
@@ -322,6 +324,22 @@ pub extern "C" fn forest_push(n_trees: u32, f_res: u32, exact: u32, x0: f32, z0:
 #[no_mangle] pub extern "C" fn plant_data_ptr(bytes: u32) -> *mut u8 { let p = &mut st().plant; p.ensure(bytes as usize); p.data.as_mut_ptr() }
 #[no_mangle] pub extern "C" fn plant_pack(s: i32, cam_x: i32, cam_z: i32, r: i32) -> u32 { st().plant.pack(s, cam_x, cam_z, r) }
 #[no_mangle] pub extern "C" fn plant_out_ptr() -> *const f32 { st().plant.out.as_ptr() }
+
+// ---------- grass field column surface/canopy/plant/shade scan (core/src/fields.rs) ----------
+#[no_mangle] pub extern "C" fn grass_tables_init(n: u32) { st().grass_scan.init_tables(n as usize); }
+#[no_mangle] pub extern "C" fn grass_ty_ptr() -> *mut u8 { st().grass_scan.ty.as_mut_ptr() }
+#[no_mangle] pub extern "C" fn grass_leaf_ptr() -> *mut u8 { st().grass_scan.leaf.as_mut_ptr() }
+#[no_mangle] pub extern "C" fn grass_sway_ptr() -> *mut u8 { st().grass_scan.sway.as_mut_ptr() }
+#[no_mangle] pub extern "C" fn grass_flags_ptr() -> *mut u8 { st().grass_scan.flags.as_mut_ptr() }
+#[no_mangle] pub extern "C" fn grass_prepare(n_secs: u32, grid_ny: u32) { st().grass_scan.prepare(n_secs as usize, grid_ny as usize); }
+#[no_mangle] pub extern "C" fn grass_sec_kind_ptr() -> *mut u8 { st().grass_scan.sec_kind.as_mut_ptr() }
+#[no_mangle] pub extern "C" fn grass_sec_uni_ptr() -> *mut u16 { st().grass_scan.sec_uni.as_mut_ptr() }
+#[no_mangle] pub extern "C" fn grass_grid_ptr() -> *mut u16 { st().grass_scan.grid.as_mut_ptr() }
+#[no_mangle]
+pub extern "C" fn grass_scan(cy_lo: i32, n_secs: i32, grid_y0: i32, grid_ny: i32, y_bot: i32, y_top: i32, kdx: f64, kdy: f64, kdz: f64) {
+    st().grass_scan.scan(cy_lo, n_secs, grid_y0, grid_ny, y_bot, y_top, kdx, kdy, kdz);
+}
+#[no_mangle] pub extern "C" fn grass_out_ptr() -> *const i32 { st().grass_scan.out.as_ptr() }
 // ---------- villager work, expansion, pathing & coarse simulation (core/src/villagers.rs) ----------
 #[no_mangle] pub extern "C" fn vill_sched_ctx() -> *mut f32 { st().villagers.sched_ctx.as_mut_ptr() }
 #[no_mangle] pub extern "C" fn vill_sched_alloc(n: u32) -> *mut f32 { let v = &mut st().villagers; v.alloc_schedule(n as usize); v.folk_in.as_mut_ptr() }

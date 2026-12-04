@@ -310,6 +310,78 @@ test('fields.rs: GrassField active plant compaction is 1:1 bit-exact with JS and
   assert.equal(Buffer.compare(bytes(dW), bytes(dJ)), 0, 'plantInst [wx,wz,lv] bit-exact');
 });
 
+test('fields.rs: GrassField.scanColumn() is 1:1 byte-exact with JS (surface, canopy, reeds, vines, cross-chunk sun shade)', () => {
+  const G = BY_NAME.grass, D = BY_NAME.dirt, T = BY_NAME.tall_grass, W = BY_NAME.water, ST = BY_NAME.stone;
+  const LV = BY_NAME.oak_leaves, RD = BY_NAME.reeds, VN = BY_NAME.hanging_vines, P = BY_NAME.podzol || D;
+  const chunks = new Map();
+  const getChunk = (cx, cz) => { const k = cx + ',' + cz; let c = chunks.get(k); if (!c) { c = { secs: new Map(), light: new Map() }; chunks.set(k, c); } return c; };
+  const put = (x, y, z, id) => { const c = getChunk(x >> 4, z >> 4), cy = y >> 4; let s = c.secs.get(cy); if (!s) { s = new Section(0); c.secs.set(cy, s); } s.set((x & 15) + ((z & 15) << 4) + ((y & 15) << 8), id); };
+  // Dense terrain + uniform air section above + cross-chunk stone wall at x=16..18 casting sun shadow into x=13..15
+  for (let z = -4; z < 20; z++) for (let x = -4; x < 20; x++) {
+    for (let y = 96; y < 100; y++) put(x, y, z, D);
+    put(x, 100, z, (x + z) % 7 === 0 ? P : G);
+    if (x < 3 && z < 8) put(x, 101, z, W);
+    if (x >= 16 && x <= 18 && z >= 2 && z <= 14) for (let y = 101; y <= 105; y++) put(x, y, z, ST);
+  }
+  put(8, 101, 8, T);
+  for (let y = 104; y <= 107; y++) for (let z = 8; z <= 11; z++) for (let x = 8; x <= 11; x++) put(x, y, z, LV);
+  for (let y = 101; y <= 103; y++) put(6, y, 10, RD);
+  put(10, 103, 10, VN); put(10, 102, 10, VN);
+  // Uniform air section at cy = 7
+  getChunk(0, 0).secs.set(7, new Section(0));
+
+  const u = {}; for (const k of 'time windStr windDir tintMap skyLight ambient keyDir keyRad torchLight fogColor fogNear fogFar exposure toneInline vibOn shadowK shadowTex shadowSize cmask cshadow cdrift ccover cy stormHere cphase windOff stormBias'.split(' ')) u[k] = { value: k === 'keyDir' ? new THREE.Vector3(0.55, 0.72, 0.42).normalize() : 0 };
+  const world = {
+    chunks, uniforms: u, key: (cx, cz) => cx + ',' + cz, blockListeners: [], dim: 0,
+    get(x, y, z) { const c = chunks.get((x >> 4) + ',' + (z >> 4)); if (!c) return 0; const s = c.secs.get(y >> 4); return s ? s.get((x & 15) + ((z & 15) << 4) + ((y & 15) << 8)) : 0; },
+    _light(x, y, z) { return y > 100 ? 0xF4 : 0x25; },
+  };
+  const game = { world, scene: { add() {} }, grass: null, mobile: false };
+  const gf = new GrassField(game); gf.setTier('some');
+
+  core.setMode('js');
+  gf.surfData.fill(0); gf.canoData.fill(0); gf.plantData.fill(0); gf.modelBlk.fill(0); gf.modelTop.fill(0);
+  // warm + time JS
+  for (let i = 0; i < 5; i++) gf.scanColumn(0, 0, 102);
+  let t0 = performance.now();
+  for (let i = 0; i < 40; i++) gf.scanColumn(0, 0, 102);
+  const jsMs = (performance.now() - t0) / 40;
+  const jSurf = gf.surfData.slice(), jCano = gf.canoData.slice(), jPlant = gf.plantData.slice(), jMBlk = gf.modelBlk.slice(), jMTop = gf.modelTop.slice();
+
+  core.setMode('wasm');
+  gf.surfData.fill(0); gf.canoData.fill(0); gf.plantData.fill(0); gf.modelBlk.fill(0); gf.modelTop.fill(0);
+  for (let i = 0; i < 5; i++) gf.scanColumn(0, 0, 102);
+  t0 = performance.now();
+  for (let i = 0; i < 40; i++) gf.scanColumn(0, 0, 102);
+  const wMs = (performance.now() - t0) / 40;
+
+  assert.equal(Buffer.compare(gf.surfData, jSurf), 0, 'surfData 1:1 byte-exact');
+  assert.equal(Buffer.compare(gf.canoData, jCano), 0, 'canoData 1:1 byte-exact');
+  assert.equal(Buffer.compare(gf.plantData, jPlant), 0, 'plantData 1:1 byte-exact');
+  assert.equal(Buffer.compare(bytes(gf.modelBlk), bytes(jMBlk)), 0, 'modelBlk 1:1 byte-exact');
+  assert.equal(Buffer.compare(bytes(gf.modelTop), bytes(jMTop)), 0, 'modelTop 1:1 byte-exact');
+  // Verify cross-chunk shadow actually darkened x=15 beside the x=16..18 wall
+  const o15 = (6 * gf.S + 15) * 4, shade15 = (gf.surfData[o15 + 2] >> 4) & 3;
+  assert.ok(shade15 < 3, `cross-chunk contact shadow captured (shade=${shade15})`);
+  console.log(`# grass_scanColumn (16x16 + cross-chunk sun shade): JS ${jsMs.toFixed(3)} ms vs WASM ${wMs.toFixed(3)} ms (${(jsMs / wMs).toFixed(2)}x)`);
+});
+
+test('leaffield.js: updateTileMean builds SRGB precomputed tile-mean texture and enables tileMeanOn', () => {
+  const W = 32, H = 16; // 2 tiles of 16x16
+  const data = new Uint8ClampedArray(W * H * 4);
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+    const o0 = (y * W + x) * 4; data[o0] = 40; data[o0 + 1] = 160; data[o0 + 2] = 60; data[o0 + 3] = 255;
+    const o1 = (y * W + x + 16) * 4; data[o1] = 0; data[o1 + 1] = 0; data[o1 + 2] = 0; data[o1 + 3] = 0; // transparent
+  }
+  const fakeCanvas = { width: W, height: H, getContext: () => ({ getImageData: () => ({ data }) }) };
+  const u = {}; for (const k of 'time windStr windDir tintMap skyLight ambient keyDir keyRad torchLight fogColor fogNear fogFar exposure toneInline atlas tileInfo cols rows vibOn shadowK shadowTex shadowSize cmask cshadow cdrift ccover cy stormHere cphase windOff stormBias'.split(' ')) u[k] = { value: null };
+  const lf = new LeafField({ world: { chunks: new Map(), uniforms: u, key: (a, b) => a + ',' + b, blockListeners: [], dim: 0 }, scene: { add() {} }, atlasCanvas: fakeCanvas });
+  assert.equal(lf.u.tileMeanOn.value, 1, 'tileMean enabled');
+  const td = lf.u.tileMean.value.image.data;
+  assert.deepEqual([td[0], td[1], td[2], td[3]], [40, 160, 60, 255], 'tile 0 exact opaque mean');
+  assert.equal(td[7], 0, 'tile 1 transparent alpha=0');
+});
+
 test('metricspost.js: protects core FPS/CPU/GPU/WASM breakdowns when trimming under 16 KB', () => {
   const big = {
     t: 1, ver: 'v0.53.170', fps: 58.2, p50: 16.7, p95: 22.1,

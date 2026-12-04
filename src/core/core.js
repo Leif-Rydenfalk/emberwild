@@ -391,6 +391,31 @@ export function plantPack(plantData, S, camX, camZ, r) {
   return { n, data: n ? new Float32Array(mem.buffer, X.plant_out_ptr(), n * 3) : null };
 }
 
+// ---------- grass field column surface/canopy/plant/shade scan (core/src/fields.rs) ----------
+export const hasGrassScan = () => !!(useWasm() && X.grass_scan);
+export function grassSetTables(ty, leaf, sway, flags) {
+  if (!hasGrassScan()) return false;
+  const n = ty.length;
+  X.grass_tables_init(n);
+  new Uint8Array(mem.buffer, X.grass_ty_ptr(), n).set(ty);
+  new Uint8Array(mem.buffer, X.grass_leaf_ptr(), n).set(leaf.subarray(0, n));
+  new Uint8Array(mem.buffer, X.grass_sway_ptr(), n).set(sway.subarray(0, n));
+  new Uint8Array(mem.buffer, X.grass_flags_ptr(), n).set(flags.subarray(0, n));
+  return true;
+}
+export function grassPrep(nSecs, gridNy) {
+  X.grass_prepare(nSecs | 0, gridNy | 0);
+  return {
+    secKind: new Uint8Array(mem.buffer, X.grass_sec_kind_ptr(), nSecs),
+    secUni: new Uint16Array(mem.buffer, X.grass_sec_uni_ptr(), nSecs),
+    grid: new Uint16Array(mem.buffer, X.grass_grid_ptr(), 26 * 26 * gridNy),
+  };
+}
+export function grassScan(cyLo, nSecs, gridY0, gridNy, yBot, yTop, kdx, kdy, kdz) {
+  X.grass_scan(cyLo | 0, nSecs | 0, gridY0 | 0, gridNy | 0, yBot | 0, yTop | 0, kdx, kdy, kdz);
+  return new Int32Array(mem.buffer, X.grass_out_ptr(), 256 * 13);
+}
+
 // ---------- villager work, expansion, pathing & coarse simulation (core/src/villagers.rs) ----------
 export const hasVillagers = () => !!(useWasm() && X && X.vill_sched_run);
 

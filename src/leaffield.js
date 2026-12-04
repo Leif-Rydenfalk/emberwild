@@ -51,7 +51,7 @@ export const NB = 4;
 export const NS = 8;
 
 const VERT = `
-uniform sampler2D atlas, tileInfo, tintMap; uniform float cols, rows, time, windStr, pxW, leafFR, lpb;
+uniform sampler2D atlas, tileInfo, tintMap, tileMean; uniform float cols, rows, time, windStr, pxW, leafFR, lpb, tileMeanOn;
 uniform vec2 windDir; uniform vec4 cnt; uniform vec2 knees;
 uniform vec3 skyLight, ambient, keyDir, keyRad, torchLight; uniform float fogNear, fogFar;
 attribute vec4 lb, lc, ld;
@@ -162,13 +162,18 @@ void main(){
     float t2 = (v % 2 == 0) ? tv.r + tv.g * 256.0 : tv.b + tv.a * 256.0;
     if (t2 > 0.5) tile = t2;
   }
-  vec3 acc = vec3(0.0); float wsum = 0.0;
-  for (int i = 0; i < 3; i++) {
-    vec2 f = (floor(hash44(vec4(float(i) * 3.1, tile, 7.0, 1.0)).xy * 10.0) + 3.5) / 16.0;
-    vec4 t = texture2D(atlas, tileUV(tile, f));
-    if (t.a > 0.5) { acc += t.rgb; wsum += 1.0; }
+  if (tileMeanOn > 0.5) {
+    vec4 tmB = texelFetch(tileMean, ivec2(int(mod(tile, 1024.0)), int(floor(tile / 1024.0))), 0);
+    vBase = tmB.a > 0.5 ? tmB.rgb : (br ? vec3(0.25, 0.18, 0.1) : vec3(0.12, 0.3, 0.08));
+  } else {
+    vec3 acc = vec3(0.0); float wsum = 0.0;
+    for (int i = 0; i < 3; i++) {
+      vec2 f = (floor(hash44(vec4(float(i) * 3.1, tile, 7.0, 1.0)).xy * 10.0) + 3.5) / 16.0;
+      vec4 t = texture2D(atlas, tileUV(tile, f));
+      if (t.a > 0.5) { acc += t.rgb; wsum += 1.0; }
+    }
+    vBase = wsum > 0.5 ? acc / wsum : (br ? vec3(0.25, 0.18, 0.1) : vec3(0.12, 0.3, 0.08));
   }
-  vBase = wsum > 0.5 ? acc / wsum : (br ? vec3(0.25, 0.18, 0.1) : vec3(0.12, 0.3, 0.08));
   float kind = mod(info.b, 128.0);
   vec3 tintDef = texelFetch(tileInfo, TI + ivec2(0, 7), 0).rgb * 2.55;
   vec3 tm = kind == 1.0 || kind == 2.0 ? tintDef * texelFetch(tintMap, ivec2(mod(bp.x, 1024.0), mod(bp.z, 1024.0)), 0).rgb * 2.0 : kind == 3.0 ? tintDef : vec3(1.0);
@@ -263,7 +268,10 @@ export class LeafField {
     this.u = {
       time: wu.time || { value: 0 }, windStr: gu?.windStr || wu.windStr || { value: 0.6 }, windDir: gu?.windDir || wu.windDir || { value: new THREE.Vector2(0.8, 0.6) },
       pxW: { value: 0.002 }, leafFR: { value: 32 }, cnt: { value: new THREE.Vector4(22, 10, 5, 2) }, knees: { value: new THREE.Vector2(6, 16) },
+      tileMean: { value: null }, tileMeanOn: { value: 0 },
     };
+    this._meanCanvas = null;
+    this.updateTileMean();
     const share = (k, def) => { this.u[k] = wu[k] || { value: def }; };
     share('atlas', null); share('tileInfo', null); share('tintMap', null); share('cols', 32); share('rows', 64);
     share('skyLight', new THREE.Color(1, 0.97, 0.9)); share('ambient', new THREE.Color(0.05, 0.05, 0.08)); share('keyDir', new THREE.Vector3(0.3, 0.9, 0.3)); share('keyRad', new THREE.Color(1.5, 1.3, 1.0)); share('torchLight', new THREE.Color(2.2, 2.15, 2.1));
@@ -285,6 +293,38 @@ export class LeafField {
     this._key = ''; this.queue = []; this.dirty = new Set(); this._assembleT = 0; this._farT = 0; this._refreshT = 0; this._ri = 0; this._nChunks = -1;
     this._nBlocks = -1; this.refreshIds();
     game.world.blockListeners?.push((x, y, z) => this.onBlock(x, y, z));
+  }
+  // Precompute per-tile opaque mean RGB once from game.atlasCanvas into a tiny 1024xH SRGB DataTexture so VERT does 1
+  // cache-hot texelFetch instead of 3 random texture2D(atlas) fetches + 3 hash44 calls per leaf vertex (~2.7M fetches/frame saved on M1).
+  updateTileMean() {
+    const cv = this.game?.atlasCanvas;
+    if (!cv || cv === this._meanCanvas) return;
+    try {
+      const ctx = cv.getContext?.('2d'); if (!ctx) return;
+      const W = cv.width, H = cv.height, cols = (W / 16) | 0, rows = (H / 16) | 0, total = cols * rows;
+      if (!total) return;
+      const px = ctx.getImageData(0, 0, W, H).data;
+      const th = Math.max(1, Math.ceil(total / 1024)), out = new Uint8Array(1024 * th * 4);
+      for (let t = 0; t < total; t++) {
+        const tx = (t % cols) * 16, ty = ((t / cols) | 0) * 16;
+        let r = 0, g = 0, b = 0, n = 0;
+        for (let py = 3; py < 13; py++) {
+          const rb = ((ty + py) * W + tx) * 4;
+          for (let px2 = 3; px2 < 13; px2++) {
+            const o = rb + px2 * 4;
+            if (px[o + 3] > 127) { r += px[o]; g += px[o + 1]; b += px[o + 2]; n++; }
+          }
+        }
+        const dst = t * 4;
+        if (n > 0) { out[dst] = (r / n + 0.5) | 0; out[dst + 1] = (g / n + 0.5) | 0; out[dst + 2] = (b / n + 0.5) | 0; out[dst + 3] = 255; }
+      }
+      this._meanTex?.dispose?.();
+      const tex = this._meanTex = new THREE.DataTexture(out, 1024, th, THREE.RGBAFormat, THREE.UnsignedByteType);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.minFilter = tex.magFilter = THREE.NearestFilter; tex.generateMipmaps = false; tex.needsUpdate = true;
+      this.u.tileMean.value = tex; this.u.tileMeanOn.value = 1;
+      this._meanCanvas = cv;
+    } catch { this.u.tileMeanOn.value = 0; }
   }
   // per block id: leaf (1 broadleaf, 2 conifer) and its tile; closed = a solid cube or a leaf (no face open there); logs
   refreshIds() {
@@ -596,6 +636,7 @@ export class LeafField {
       for (const pr of g.renderer?.info?.programs || []) if (pr.name === 'leaffield' && pr.diagnostics && !pr.diagnostics.runnable) { console.warn('leaf field: shader failed, off', pr.diagnostics.vertexShader?.log || '', pr.diagnostics.fragmentShader?.log || ''); this.failed = true; this.setTier('off'); return; }
     }
     const t0 = performance.now();
+    if (!this._meanCanvas && g.atlasCanvas) this.updateTileMean();
     const h = g.renderer?.domElement?.height || 1080; this.u.pxW.value = 2 * Math.tan((cam.fov || 75) * Math.PI / 360) / h;
     const pcx = Math.floor(cam.position.x / 16), pcz = Math.floor(cam.position.z / 16);
     const key = pcx + ',' + pcz + ',' + w.dim, nC = w.chunks?.size ?? 0;

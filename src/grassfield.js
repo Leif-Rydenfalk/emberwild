@@ -445,6 +445,9 @@ export const ringInstances = (T) => T.rings.reduce((n, [s, r]) => n + (2 * Math.
 // these heights counts (the rings draw ground within 48 blocks of the eye's height: looking down, the frustum's far end
 // deep under the ground no longer widens the window to the whole square)
 const _wm = new THREE.Matrix4(), _wv = new THREE.Vector3(), _wc = new Float64Array(24), _wp = new Float64Array(64), _wq = new Float64Array(128), _wb = new Float64Array(128);
+// Per-camera frustum corner cache: the 3 grass rings call viewWindow() back-to-back with the same camera every frame,
+// so cache the Matrix4.invert() + 8 corner unprojections across rings (3x less frustum math per frame, identical result)
+const _fcSig = new Float64Array(12); let _fcOk = false;
 export const GRASS_BANDS = 8;   // = the shaders' bandCell loop and win[8] / plantWin[8]
 const winBands = () => Array.from({ length: GRASS_BANDS }, (_, i) => new THREE.Vector4(0, 0, i ? 0 : 2, i ? 0 : 2));
 // the uniform bands from viewWindow's out (null: the whole square as one band)
@@ -452,12 +455,22 @@ function setBands(V, W, side) { for (let b = 0; b < V.length; b++) { if (!W) V[b
 export function viewWindow(cam, s, side, off, margin, out, bands = 1, ylo = -Infinity, yhi = Infinity) {
   for (let b = 0; b < bands; b++) { out[b * 4] = 0; out[b * 4 + 1] = 0; out[b * 4 + 2] = b ? 0 : side; out[b * 4 + 3] = b ? 0 : side; }
   if (!cam || !cam.projectionMatrix || !cam.matrixWorld) return side * side;
-  const e = cam.matrixWorld.elements, ex = e[12], ez = e[14];
-  _wm.copy(cam.projectionMatrix).invert();
-  for (let k = 0; k < 8; k++) {
-    _wv.set(k & 1 ? 1 : -1, k & 2 ? 1 : -1, k & 4 ? 1 : -1).applyMatrix4(_wm).applyMatrix4(cam.matrixWorld);
-    if (!Number.isFinite(_wv.x) || !Number.isFinite(_wv.y) || !Number.isFinite(_wv.z)) return side * side;
-    _wc[k * 3] = _wv.x; _wc[k * 3 + 1] = _wv.y; _wc[k * 3 + 2] = _wv.z;
+  const e = cam.matrixWorld.elements, pe = cam.projectionMatrix.elements, ex = e[12], ez = e[14];
+  const hit = _fcOk &&
+    _fcSig[0] === e[0] && _fcSig[1] === e[4] && _fcSig[2] === e[8] && _fcSig[3] === e[12] &&
+    _fcSig[4] === e[13] && _fcSig[5] === e[14] && _fcSig[6] === e[1] && _fcSig[7] === e[9] &&
+    _fcSig[8] === pe[0] && _fcSig[9] === pe[5] && _fcSig[10] === pe[10] && _fcSig[11] === pe[14];
+  if (!hit) {
+    _wm.copy(cam.projectionMatrix).invert();
+    for (let k = 0; k < 8; k++) {
+      _wv.set(k & 1 ? 1 : -1, k & 2 ? 1 : -1, k & 4 ? 1 : -1).applyMatrix4(_wm).applyMatrix4(cam.matrixWorld);
+      if (!Number.isFinite(_wv.x) || !Number.isFinite(_wv.y) || !Number.isFinite(_wv.z)) { _fcOk = false; return side * side; }
+      _wc[k * 3] = _wv.x; _wc[k * 3 + 1] = _wv.y; _wc[k * 3 + 2] = _wv.z;
+    }
+    _fcSig[0] = e[0]; _fcSig[1] = e[4]; _fcSig[2] = e[8]; _fcSig[3] = e[12];
+    _fcSig[4] = e[13]; _fcSig[5] = e[14]; _fcSig[6] = e[1]; _fcSig[7] = e[9];
+    _fcSig[8] = pe[0]; _fcSig[9] = pe[5]; _fcSig[10] = pe[10]; _fcSig[11] = pe[14];
+    _fcOk = true;
   }
   // the frustum within the height slab: its corners inside, and where its 12 edges cross the slab's two planes
   let n = 0;
@@ -620,7 +633,7 @@ export class GrassField {
     this.plantR = 0;
     this.byName = BY_NAME;   // the game's block table (probes / dioramas: tools and specs look plants up by name)
     this.models = new PlantModels(game, this.u); this.cover = new GroundCover(game, this.u); this._mKey = ''; this._mDirty = true;
-    this.type = new Uint8Array(65536); this.alt = new Uint8Array(65536); this.leaf = new Uint8Array(65536); this.sway = new Uint8Array(65536); this.refreshIds();
+    this.type = new Uint8Array(65536); this.alt = new Uint8Array(65536); this.leaf = new Uint8Array(65536); this.sway = new Uint8Array(65536); this.gFlags = new Uint8Array(65536); this._wasmTbl = false; this.refreshIds();
     this.sigs = new Map(); this.owner = new Map(); this.dirty = new Set(); this.queue = []; this.qi = 0; this._key = '';
     this.sunGen = 0; this._sunDir = new THREE.Vector3(0, 1, 0); this.stamp = new Map();
     // a block edit (break, place, a block set on the grass, water flowing over) rescans that one world column at once, so
@@ -633,7 +646,22 @@ export class GrassField {
     if (this.owner.get(this.slotKey(cx, cz)) !== k) return;   // not in the window (a later scan picks it up)
     if (this.scanColumn(cx, cz, this._py ?? this.game.camera?.position.y ?? y, x - cx * 16, z - cz * 16)) this.surf.needsUpdate = this.cano.needsUpdate = this.plantT.needsUpdate = true;
   }
-  refreshIds() { this.type.fill(0); this.alt.fill(0); GROUND.forEach((g, i) => { if (g) for (const n of g.names) if (BY_NAME[n] !== undefined) { this.type[BY_NAME[n]] = i; if (g.alt?.includes(n)) this.alt[BY_NAME[n]] = 128; } }); this.leaf.fill(0); this.sway.fill(0); BLOCKS.forEach((b, i) => { if (isLeaf(b)) this.leaf[i] = 1; if (b && b.shape === 'cross' && b.anim === 1 && b.tiles) this.sway[i] = 1; }); if (this.models) { this.models.refreshIds(); this.models.fam.forEach((f, i) => { if (f && BLOCKS[i]?.tiles) this.sway[i] = 1; }); } }
+  refreshIds() {
+    this.type.fill(0); this.alt.fill(0);
+    GROUND.forEach((g, i) => { if (g) for (const n of g.names) if (BY_NAME[n] !== undefined) { this.type[BY_NAME[n]] = i; if (g.alt?.includes(n)) this.alt[BY_NAME[n]] = 128; } });
+    this.leaf.fill(0); this.sway.fill(0); this.gFlags.fill(0);
+    BLOCKS.forEach((b, i) => {
+      if (!b) return;
+      if (isLeaf(b)) this.leaf[i] = 1;
+      if (b.shape === 'cross' && b.anim === 1 && b.tiles) this.sway[i] = 1;
+      let fl = 0;
+      if (b.solid && b.shape === 'cube') fl |= 1;
+      if (b.shape === 'cross') fl |= 2;
+      this.gFlags[i] = fl;
+    });
+    if (this.models) { this.models.refreshIds(); this.models.fam.forEach((f, i) => { if (f && BLOCKS[i]?.tiles) this.sway[i] = 1; }); }
+    this._wasmTbl = false;
+  }
   setTier(tier) {
     if (tier === this.tier) return;
     const T = TIERS[tier] || null; this.tier = T ? tier : 'off'; this.active = !!T;
@@ -674,6 +702,111 @@ export class GrassField {
     const S = this.S, D = this.surfData, C = this.canoData, TY = this.type, LF = this.leaf, kd = this.game.world.uniforms.keyDir.value;
     const yTop = Math.floor(py) + 40, yBot = Math.floor(py) - 40;
     const cys = [...c.secs.keys()].filter((cy) => cy * 16 <= yTop && cy * 16 + 15 >= yBot).sort((a, b) => b - a);
+    const P = this.plantData, tileOf = (id) => BLOCKS[id]?.tiles?.side ?? 0;
+    // Rust/WASM 1:1 path (core/src/fields.rs grass_scan): runs full 16x16 surface/canopy/plant scan + 6-step sun-contact shade
+    if (onlyX < 0 && cys.length && core.hasGrassScan()) {
+      if (!this._wasmTbl) this._wasmTbl = core.grassSetTables(TY, LF, this.sway, this.gFlags);
+      if (this._wasmTbl) {
+        const cyHi = cys[0], cyLo = cys[cys.length - 1], nSecs = cyHi - cyLo + 1;
+        const gCyHi = Math.max(cyHi, (yTop + 6) >> 4), gCyLo = cyLo, gridY0 = gCyLo * 16, gridNy = (gCyHi - gCyLo + 1) * 16;
+        const { secKind, secUni, grid } = core.grassPrep(nSecs, gridNy);
+        secKind.fill(0); grid.fill(0);
+        const secTmp = this._secTmp || (this._secTmp = new Uint16Array(4096));
+        // Center column sections (c.secs across gCyLo..=gCyHi so sun rays up to +6 blocks above yTop see real blocks)
+        for (let cy = gCyLo; cy <= gCyHi; cy++) {
+          const s = c.secs.get(cy); if (!s) continue;
+          const si = cy - cyLo;
+          const ry0 = (cy - gCyLo) * 16;
+          if (s.d === null) {
+            if (si >= 0 && si < nSecs) { secKind[si] = 1; secUni[si] = s.id; }
+            if (!s.id) continue;
+            for (let ly = 0; ly < 16; ly++) {
+              const rb = (ry0 + ly) * 676;
+              for (let lz = 0; lz < 16; lz++) grid.fill(s.id, rb + (lz + 5) * 26 + 5, rb + (lz + 5) * 26 + 21);
+            }
+          } else {
+            if (si >= 0 && si < nSecs) secKind[si] = 2;
+            s.decode(secTmp, 0);
+            for (let ly = 0; ly < 16; ly++) {
+              const rb = (ry0 + ly) * 676, sb = ly * 256;
+              for (let lz = 0; lz < 16; lz++) grid.set(secTmp.subarray(sb + lz * 16, sb + lz * 16 + 16), rb + (lz + 5) * 26 + 5);
+            }
+          }
+        }
+        // Neighbor 5-block halo for sun-contact shadow raymarch (only when sun is up: kd.y > 0.05)
+        if (kd.y > 0.05) {
+          for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
+            if (!dx && !dz) continue;
+            const nc = w.chunks?.get?.(w.key(cx + dx, cz + dz)); if (!nc?.secs) continue;
+            const ax = dx < 0 ? 11 : 0, bx = dx > 0 ? 4 : 15, az = dz < 0 ? 11 : 0, bz = dz > 0 ? 4 : 15;
+            for (let cy = gCyLo; cy <= gCyHi; cy++) {
+              const ns = nc.secs.get(cy); if (!ns) continue;
+              const ry0 = (cy - gCyLo) * 16;
+              if (ns.d === null) {
+                if (!ns.id) continue;
+                const ox = ax + dx * 16 + 5, wx = bx - ax + 1;
+                for (let ly = 0; ly < 16; ly++) {
+                  const rb = (ry0 + ly) * 676;
+                  for (let lz2 = az; lz2 <= bz; lz2++) grid.fill(ns.id, rb + (lz2 + dz * 16 + 5) * 26 + ox, rb + (lz2 + dz * 16 + 5) * 26 + ox + wx);
+                }
+              } else {
+                ns.decode(secTmp, 0);
+                for (let ly = 0; ly < 16; ly++) {
+                  const rb = (ry0 + ly) * 676, sb = ly * 256;
+                  for (let lz2 = az; lz2 <= bz; lz2++) {
+                    const dst = rb + (lz2 + dz * 16 + 5) * 26 + dx * 16 + 5;
+                    for (let lx2 = ax; lx2 <= bx; lx2++) grid[dst + lx2] = secTmp[sb + (lz2 << 4) + lx2];
+                  }
+                }
+              }
+            }
+          }
+        }
+        const out = core.grassScan(cyLo, nSecs, gridY0, gridNy, yBot, yTop, kd.x, kd.y, kd.z);
+        for (let lz = 0; lz < 16; lz++) for (let lx = 0; lx < 16; lx++) {
+          const x = cx * 16 + lx, z = cz * 16 + lz, o = (((z % S) + S) % S * S + ((x % S) + S) % S) * 4;
+          const r = (lz * 16 + lx) * 13;
+          const hitY = out[r], id = out[r + 1], above = out[r + 2], leafY = out[r + 3], shade = out[r + 4];
+          let ty = 0, fall = 0;
+          if (hitY !== -2147483648) {
+            ty = TY[id]; fall = leafY > hitY ? Math.min(255, leafY - hitY) : 0;
+            const v = (ty || fall) && w._light ? w._light(x, hitY + 1, z) : 0xF0, lit = v < 0 ? 0xF0 : v;
+            if (fall) { const ly = leafY + 32768; C[o] = (ly >> 8) & 255; C[o + 1] = ly & 255; C[o + 2] = fall; C[o + 3] = lit; }
+            if (ty) {
+              const yy = hitY + 32768;
+              D[o] = (yy >> 8) & 255; D[o + 1] = yy & 255; D[o + 2] = ty | (shade << 4) | (above > 0 ? 64 : 0) | this.alt[id]; D[o + 3] = lit;
+            }
+          }
+          if (!ty) { D[o] = 0; D[o + 1] = 0; D[o + 2] = 0; D[o + 3] = 0; }
+          if (!fall) { C[o] = 0; C[o + 1] = 0; C[o + 2] = 0; C[o + 3] = 0; }
+          const q = o * 4; for (let i = 0; i < 16; i++) P[q + i] = 0;
+          this.modelBlk[o >> 2] = 0;
+          const sN = out[r + 6];
+          if (sN > 0) {
+            const bot = out[r + 5], by = out[r + 7], top = out[r + 8], n = Math.min(sN, 4), tb = tileOf(bot), tt = sN > 4 ? tb : tileOf(top);
+            if (tb > 0 && tt > 0) {
+              const v = w._light ? w._light(x, by, z) : 0xF0, yy = by + 32768;
+              P[q] = tb & 255; P[q + 1] = tb >> 8; P[q + 2] = n; P[q + 3] = v < 0 ? 0xF0 : v;
+              P[q + 4] = tt & 255; P[q + 5] = tt >> 8; P[q + 6] = (yy >> 8) & 255; P[q + 7] = yy & 255;
+              if (this.models.fam[bot] && sN <= 4) { P[q + 2] |= 16; this.modelBlk[o >> 2] = bot; this.modelTop[o >> 2] = top; }
+            }
+          }
+          const hN = out[r + 10];
+          if (hN > 0) {
+            const top = out[r + 9], ty0 = out[r + 11], tip = out[r + 12], n = Math.min(hN, 8), th = tileOf(top), tp = hN > 8 ? 0 : tileOf(tip);
+            if (th > 0) {
+              const v = w._light ? w._light(x, ty0 - n + 1, z) : 0xF0, yy = ty0 + 32768;
+              P[q + 8] = th & 255; P[q + 9] = th >> 8; P[q + 10] = n; P[q + 11] = v < 0 ? 0xF0 : v;
+              P[q + 12] = (yy >> 8) & 255; P[q + 13] = yy & 255; P[q + 14] = tp & 255; P[q + 15] = tp >> 8;
+            }
+          }
+        }
+        this.stats.wasmScans = (this.stats.wasmScans || 0) + 1;
+        this._mDirty = true; this._plantVer++;
+        this.sigs.set(cx + ',' + cz, this.sigOf(c, py));
+        return true;
+      }
+    }
     const SW = this.sway; let rN = 0, rTop = 0, rBot = 0, rTopY = 0, stand = null, hang = null;
     // plant runs on the way down: a run of swaying cross plants closed by a block below it stands on that block (a flower,
     // a crop on farmland, a cane stack); closed by air it hangs (vines under leaves, cave vines); the first of each is kept
@@ -707,7 +840,6 @@ export class GrassField {
       }
       return null;
     };
-    const P = this.plantData, tileOf = (id) => BLOCKS[id]?.tiles?.side ?? 0;
     for (let lz = 0; lz < 16; lz++) for (let lx = 0; lx < 16; lx++) {
       if (onlyX >= 0 && (lx !== onlyX || lz !== onlyZ)) continue;
       const x = cx * 16 + lx, z = cz * 16 + lz, o = (((z % S) + S) % S * S + ((x % S) + S) % S) * 4;

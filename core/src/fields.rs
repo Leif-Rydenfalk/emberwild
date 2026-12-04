@@ -535,3 +535,224 @@ impl PlantPackState {
         (self.out.len() / 3) as u32
     }
 }
+
+// ---------- GrassField.scanColumn() 1:1 Rust port ----------
+// Exact 1:1 port of `src/grassfield.js` `scanColumn(cx, cz, py)` vertical surface/canopy/plant scan + 6-step sun contact shade.
+pub const GRASS_COL_STRIDE: usize = 13;
+
+pub struct GrassScanState {
+    // Per-block tables (length n_blocks, up to 65536)
+    pub ty: Vec<u8>,
+    pub leaf: Vec<u8>,
+    pub sway: Vec<u8>,
+    pub flags: Vec<u8>, // bit 0: solid && cube, bit 1: shape === 'cross'
+    // Per-section metadata for center column sections cy_lo..=cy_hi
+    pub sec_kind: Vec<u8>,  // 0 = missing, 1 = uniform, 2 = dense
+    pub sec_uni: Vec<u16>,  // uniform block id when sec_kind == 1
+    // Padded 26 x 26 x grid_ny block grid: lx in -5..20 -> lx+5, lz in -5..20 -> lz+5, ry = y - grid_y0
+    pub grid: Vec<u16>,
+    // Output: 256 columns * 13 i32s:
+    // [hit_y (i32::MIN if none), hit_id, above, leaf_y, shade,
+    //  stand_bot, stand_n, stand_by, stand_top,
+    //  hang_top, hang_n, hang_ty, hang_tip]
+    pub out: Vec<i32>,
+}
+
+impl GrassScanState {
+    pub fn new() -> Self {
+        Self {
+            ty: Vec::new(),
+            leaf: Vec::new(),
+            sway: Vec::new(),
+            flags: Vec::new(),
+            sec_kind: Vec::new(),
+            sec_uni: Vec::new(),
+            grid: Vec::new(),
+            out: vec![0i32; 256 * GRASS_COL_STRIDE],
+        }
+    }
+
+    pub fn init_tables(&mut self, n: usize) {
+        self.ty.resize(n, 0);
+        self.leaf.resize(n, 0);
+        self.sway.resize(n, 0);
+        self.flags.resize(n, 0);
+    }
+
+    pub fn prepare(&mut self, n_secs: usize, grid_ny: usize) {
+        if self.sec_kind.len() < n_secs {
+            self.sec_kind.resize(n_secs, 0);
+            self.sec_uni.resize(n_secs, 0);
+        }
+        let g_len = 26 * 26 * grid_ny;
+        if self.grid.len() < g_len {
+            self.grid.resize(g_len, 0);
+        }
+    }
+
+    pub fn scan(
+        &mut self,
+        cy_lo: i32,
+        n_secs: i32,
+        grid_y0: i32,
+        grid_ny: i32,
+        y_bot: i32,
+        y_top: i32,
+        kdx: f64,
+        kdy: f64,
+        kdz: f64,
+    ) {
+        let max_id = self.ty.len();
+        let ty_t = &self.ty;
+        let lf_t = &self.leaf;
+        let sw_t = &self.sway;
+        let fl_t = &self.flags;
+        let sec_kind = &self.sec_kind;
+        let sec_uni = &self.sec_uni;
+        let grid = &self.grid;
+        let out = &mut self.out;
+
+        #[inline]
+        fn gidx(lx: i32, ry: i32, lz: i32) -> usize {
+            (ry as usize) * 676 + ((lz + 5) as usize) * 26 + ((lx + 5) as usize)
+        }
+
+        let is_open = |a: i32| -> bool {
+            if a == 0 { return true; }
+            if a > 0 && (a as usize) < max_id {
+                let u = a as usize;
+                return (fl_t[u] & 2) != 0 || lf_t[u] == 1;
+            }
+            false
+        };
+        let is_solid_cube = |id: usize| -> bool { id < max_id && (fl_t[id] & 1) != 0 };
+
+        for lz in 0..16i32 {
+            for lx in 0..16i32 {
+                let mut above: i32 = -2;
+                let mut leaf_y: i32 = -1;
+                let mut r_n: i32 = 0;
+                let mut r_top: i32 = 0;
+                let mut r_bot: i32 = 0;
+                let mut r_top_y: i32 = 0;
+                let mut has_stand = false;
+                let mut stand_bot: i32 = 0;
+                let mut stand_n: i32 = 0;
+                let mut stand_by: i32 = 0;
+                let mut stand_top: i32 = 0;
+                let mut has_hang = false;
+                let mut hang_top: i32 = 0;
+                let mut hang_n: i32 = 0;
+                let mut hang_ty: i32 = 0;
+                let mut hang_tip: i32 = 0;
+
+                let mut hit_y: i32 = i32::MIN;
+                let mut hit_id: i32 = 0;
+
+                // Walk sections descending from cy_lo + n_secs - 1 down to cy_lo (exact match to JS cys.sort((a,b) => b-a))
+                'sec_loop: for si in (0..n_secs).rev() {
+                    let kind = sec_kind[si as usize];
+                    if kind == 0 { continue; }
+                    let cy = cy_lo + si;
+                    let sy_hi = cy * 16 + 15;
+                    let sy_lo = cy * 16;
+                    if sy_lo > y_top || sy_hi < y_bot { continue; }
+
+                    if kind == 1 {
+                        let id = sec_uni[si as usize] as usize;
+                        let y_step = sy_hi.min(y_top);
+                        // step(id, y_step)
+                        if id < max_id && sw_t[id] == 1 {
+                            if r_n == 0 { r_top = id as i32; r_top_y = y_step; }
+                            r_bot = id as i32;
+                            r_n += 1;
+                        } else if r_n > 0 {
+                            if id == 0 {
+                                if !has_hang { has_hang = true; hang_top = r_top; hang_n = r_n; hang_ty = r_top_y; hang_tip = r_bot; }
+                            } else if !has_stand && id > 0 {
+                                has_stand = true; stand_bot = r_bot; stand_n = r_n; stand_by = y_step + 1; stand_top = r_top;
+                            }
+                            r_n = 0;
+                        }
+                        if id < max_id && lf_t[id] == 1 {
+                            leaf_y = sy_lo;
+                        } else if id > 0 && is_solid_cube(id) && is_open(above) && sy_hi <= y_top {
+                            hit_y = sy_hi;
+                            hit_id = id as i32;
+                            break 'sec_loop;
+                        }
+                        above = id as i32;
+                        continue;
+                    }
+
+                    let y0 = sy_hi.min(y_top);
+                    let y1 = sy_lo.max(y_bot);
+                    for y in (y1..=y0).rev() {
+                        let ry = y - grid_y0;
+                        let id = if ry >= 0 && ry < grid_ny { grid[gidx(lx, ry, lz)] as usize } else { 0 };
+                        // step(id, y)
+                        if id < max_id && sw_t[id] == 1 {
+                            if r_n == 0 { r_top = id as i32; r_top_y = y; }
+                            r_bot = id as i32;
+                            r_n += 1;
+                        } else if r_n > 0 {
+                            if id == 0 {
+                                if !has_hang { has_hang = true; hang_top = r_top; hang_n = r_n; hang_ty = r_top_y; hang_tip = r_bot; }
+                            } else if !has_stand && id > 0 {
+                                has_stand = true; stand_bot = r_bot; stand_n = r_n; stand_by = y + 1; stand_top = r_top;
+                            }
+                            r_n = 0;
+                        }
+                        if id < max_id && lf_t[id] == 1 {
+                            leaf_y = y;
+                        } else if id > 0 && is_open(above) && is_solid_cube(id) {
+                            hit_y = y;
+                            hit_id = id as i32;
+                            break 'sec_loop;
+                        }
+                        above = id as i32;
+                    }
+                }
+
+                // 6-step sun-contact shadow raymarch when ground is a grass type
+                let mut shade: i32 = 3;
+                if hit_y != i32::MIN && hit_id > 0 && (hit_id as usize) < max_id && ty_t[hit_id as usize] > 0 && kdy > 0.05 {
+                    let fx0 = (lx as f64) + 0.5;
+                    let fy0 = (hit_y as f64) + 1.1;
+                    let fz0 = (lz as f64) + 0.5;
+                    for step_i in 1..=6i32 {
+                        let t = (step_i as f64) * 0.75;
+                        let bx = (fx0 + kdx * t).floor() as i32;
+                        let by = (fy0 + kdy * t).floor() as i32;
+                        let bz = (fz0 + kdz * t).floor() as i32;
+                        let bry = by - grid_y0;
+                        let b = if bry >= 0 && bry < grid_ny && bx >= -5 && bx < 21 && bz >= -5 && bz < 21 {
+                            grid[gidx(bx, bry, bz)] as usize
+                        } else {
+                            0
+                        };
+                        if b > 0 && is_solid_cube(b) {
+                            shade = if step_i <= 2 { 0 } else if step_i <= 4 { 1 } else { 2 };
+                            break;
+                        }
+                    }
+                }
+
+                let o = ((lz as usize) * 16 + (lx as usize)) * GRASS_COL_STRIDE;
+                out[o] = hit_y;
+                out[o + 1] = hit_id;
+                out[o + 2] = above;
+                out[o + 3] = leaf_y;
+                out[o + 4] = shade;
+                out[o + 5] = if has_stand { stand_bot } else { 0 };
+                out[o + 6] = if has_stand { stand_n } else { 0 };
+                out[o + 7] = if has_stand { stand_by } else { 0 };
+                out[o + 8] = if has_stand { stand_top } else { 0 };
+                out[o + 9] = if has_hang { hang_top } else { 0 };
+                out[o + 10] = if has_hang { hang_n } else { 0 };
+                out[o + 11] = if has_hang { hang_ty } else { 0 };
+                out[o + 12] = if has_hang { hang_tip } else { 0 };
+            }
+        }
+    }
+}
