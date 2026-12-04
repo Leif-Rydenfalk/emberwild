@@ -3,14 +3,78 @@
 // paths by goal. A folk whose turn has not come walks straight at its goal for a moment.
 import { standable } from '../mobs/folk.js';
 import { BLOCKS } from '../blocks.js';
+import { hasVillagers, villPathGrid, villPathFind } from '../core/core.js';
 
-const isDoor = id => BLOCKS[id]?.name?.startsWith('oak_door') || BLOCKS[id]?.name?.includes('trapdoor');
+const isDoor = id => !!BLOCKS[id]?.door || BLOCKS[id]?.name?.startsWith('oak_door') || BLOCKS[id]?.name?.includes('trapdoor');
 const blocks = id => id < 0 || (!!BLOCKS[id]?.solid && !isDoor(id)) || !!BLOCKS[id]?.liquid;
+const floorOk = id => { const d = BLOCKS[id]; return !!d && !!d.solid && !d.liquid && !/fence|wall/.test(d.name) && (d.shape !== 'boxes' || (d.boxes || []).some(b => b[0] <= 0 && b[2] <= 0 && b[3] >= 16 && b[5] >= 16)); };
+const CELL_CACHE = new Uint8Array(65536);
+const CELL_VALID = new Uint8Array(65536);
+function cellCode(id) {
+  if (id < 0) return 3;
+  if (id === 0) return 0;
+  if (id < 65536 && CELL_VALID[id]) return CELL_CACHE[id];
+  const d = BLOCKS[id];
+  const c = !d ? 0 : d.liquid ? 3 : isDoor(id) ? 2 : floorOk(id) ? 1 : d.solid ? 4 : 0;
+  if (id < 65536) { CELL_CACHE[id] = c; CELL_VALID[id] = 1; }
+  return c;
+}
+const PATH_VOL = { get: null, minX: 0, minY: 0, minZ: 0, px: 0, py: 0, pz: 0, avoid: null, stamp: 0, ttl: 0 };
+export function invalidatePathGrid() { PATH_VOL.get = null; }
 const hyp = (a, b) => Math.sqrt(a * a + b * b);
 const K = (x, y, z) => ((x + 32768) * 65536 + (z + 32768)) * 512 + (y + 128);
 
 export function astar(get, from, goal, max = 600, reach = 1.5, avoid = null) {
-  const [gx, gy, gz] = goal;
+  const [sx, sy, sz] = from, [gx, gy, gz] = goal;
+  // Fast path: generation-stamped Rust/WASM 3D voxel A* with cached local walkability volume & O(1) cell LUT
+  if (hasVillagers()) {
+    const inside = PATH_VOL.get === get && !avoid && !PATH_VOL.avoid && ++PATH_VOL.ttl < 32
+      && sx >= PATH_VOL.minX && sx < PATH_VOL.minX + PATH_VOL.px
+      && gx >= PATH_VOL.minX && gx < PATH_VOL.minX + PATH_VOL.px
+      && sz >= PATH_VOL.minZ && sz < PATH_VOL.minZ + PATH_VOL.pz
+      && gz >= PATH_VOL.minZ && gz < PATH_VOL.minZ + PATH_VOL.pz
+      && sy > PATH_VOL.minY && sy + 1 < PATH_VOL.minY + PATH_VOL.py
+      && gy > PATH_VOL.minY && gy + 1 < PATH_VOL.minY + PATH_VOL.py;
+    let minX, minY, minZ, px, py, pz, ready = inside;
+    if (inside) {
+      ({ minX, minY, minZ, px, py, pz } = PATH_VOL);
+    } else {
+      minX = Math.min(sx, gx) - 5; minZ = Math.min(sz, gz) - 5; minY = Math.min(sy, gy) - 3;
+      px = Math.max(sx, gx) + 5 - minX + 1; pz = Math.max(sz, gz) + 5 - minZ + 1; py = Math.max(sy, gy) + 4 - minY + 1;
+      if (px <= 36 && pz <= 36 && py <= 16 && px * py * pz <= 16000) {
+        const grid = villPathGrid(px, py, pz);
+        if (grid) {
+          let o = 0;
+          const hasAvoid = !!(avoid && avoid.size);
+          for (let y = 0; y < py; y++) {
+            const wy = minY + y;
+            for (let z = 0; z < pz; z++) {
+              const wz = minZ + z;
+              for (let x = 0; x < px; x++) {
+                const wx = minX + x;
+                let code = cellCode(get(wx, wy, wz));
+                if (code === 0 && hasAvoid && avoid.has(K(wx, wy, wz))) code = 5;
+                grid[o++] = code;
+              }
+            }
+          }
+          PATH_VOL.get = get; PATH_VOL.minX = minX; PATH_VOL.minY = minY; PATH_VOL.minZ = minZ;
+          PATH_VOL.px = px; PATH_VOL.py = py; PATH_VOL.pz = pz; PATH_VOL.avoid = hasAvoid ? avoid : null; PATH_VOL.ttl = 0;
+          ready = true;
+        }
+      }
+    }
+    if (ready) {
+      const r = villPathFind(sx - minX, sy - minY, sz - minZ, gx - minX, gy - minY, gz - minZ, max, Math.floor(reach));
+      if (r && r.count > 0) {
+        const out = new Array(r.count);
+        for (let i = 0; i < r.count; i++) out[i] = [r.waypoints[i * 3] + minX, r.waypoints[i * 3 + 1] + minY, r.waypoints[i * 3 + 2] + minZ];
+        if (r.partial) out.partial = true;
+        return out;
+      }
+      return null;
+    }
+  }
   const done = (x, y, z) => Math.max(Math.abs(x - gx), Math.abs(z - gz)) <= reach && Math.abs(y - gy) <= 2;
   const h = (x, y, z) => Math.abs(x - gx) + Math.abs(z - gz) + Math.abs(y - gy);
   const heap = [], came = new Map(), cost = new Map();

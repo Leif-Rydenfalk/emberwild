@@ -33,15 +33,15 @@ export function tickNeeds(n, ctx, dt = 1) {
   n.company = clamp(n.company + ((ctx.others || 0) > 0 && (a === 'socialize' || a === 'trade_folk') ? DRIFT.company[1] : (ctx.others || 0) > 1 ? DRIFT.company[1] / 4 : DRIFT.company[0]) * dt);
   return n;
 }
-export const WORKISH = new Set(['work', 'farm', 'chop', 'mine', 'build', 'haul', 'cook', 'repair', 'light', 'defend']);
+export const WORKISH = new Set(['work', 'farm', 'chop', 'mine', 'build', 'haul', 'cook', 'repair', 'light', 'defend', 'craft', 'clear']);
 
 // trade -> the chores it leans to (multiplier on the chore's score)
 export const LEAN = {
-  farmer: { farm: 1.6, cook: 1.1 }, shepherd: { farm: 1.2 }, fisherman: { farm: 1.0, cook: 1.2 }, butcher: { cook: 1.6 },
-  mason: { mine: 1.6, build: 1.4 }, toolsmith: { repair: 1.5, build: 1.2, mine: 1.1 }, weaponsmith: { defend: 1.8, repair: 1.2 },
-  armorer: { defend: 1.8, repair: 1.2 }, fletcher: { chop: 1.6, defend: 1.2 }, leatherworker: { cook: 1.2, haul: 1.2 },
-  cleric: { light: 1.8, haul: 1.0 }, librarian: { haul: 1.3, light: 1.2 }, cartographer: { haul: 1.3, build: 1.1 },
-  none: { chop: 1.3, mine: 1.2, build: 1.3, haul: 1.1 },
+  farmer: { farm: 1.6, cook: 1.1, clear: 1.2 }, shepherd: { farm: 1.2, craft: 1.3 }, fisherman: { farm: 1.0, cook: 1.2 }, butcher: { cook: 1.6 },
+  mason: { mine: 1.6, build: 1.4, craft: 1.3 }, toolsmith: { repair: 1.5, build: 1.2, mine: 1.1, craft: 1.6 }, weaponsmith: { defend: 1.8, repair: 1.2, craft: 1.4 },
+  armorer: { defend: 1.8, repair: 1.2, craft: 1.4 }, fletcher: { chop: 1.6, defend: 1.2, craft: 1.3 }, leatherworker: { cook: 1.2, haul: 1.2, craft: 1.3 },
+  cleric: { light: 1.8, haul: 1.0 }, librarian: { haul: 1.3, light: 1.2 }, cartographer: { haul: 1.3, build: 1.1, clear: 1.2 },
+  none: { chop: 1.3, mine: 1.2, build: 1.3, haul: 1.1, clear: 1.4, craft: 1.1 },
 };
 export const isGuard = v => !!(v && !v.baby && (v.guard || v.prof === 'weaponsmith' || v.prof === 'armorer'));
 
@@ -77,6 +77,8 @@ export function scoreActions(v, c) {
   if (c.trees > 0) S.chop = w * L('chop') * (c.buildNeeds === 'wood' ? 1.4 : c.wood < 24 ? 0.9 : 0.35);
   if (c.rocks > 0) S.mine = w * L('mine') * (c.buildNeeds === 'stone' ? 1.4 : c.stone < 24 ? 0.8 : 0.3);
   if (c.build) S.build = w * L('build') * 1.35;
+  if (c.clearSpots > 0) S.clear = w * L('clear') * (0.85 + Math.min(0.65, c.clearSpots / 12));
+  if ((c.craftNeed || c.buildNeeds === 'craft') && (c.wood || 0) >= 2 && (c.stone || 0) >= 2) S.craft = w * L('craft') * (c.buildNeeds === 'craft' ? 1.5 : 1.15);
   if (c.full > 0.5) S.haul = 2 + c.full * 2 * L('haul');
   if (c.carry) S.haul = Math.max(S.haul || 0, 3.4);       // carrying what the builders are waiting for
   if (c.pot && c.raw >= 3 && c.food < 24) S.cook = w * L('cook') * 1.1;

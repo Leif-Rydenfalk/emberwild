@@ -11,12 +11,14 @@ pub mod mixer;
 pub mod noise;
 pub mod synth;
 pub mod tables;
+pub mod villagers;
 
 use light::Region;
 use mesh::Mesher;
 use noise::Simplex;
 use synth::SynthEngine;
 use tables::*;
+use villagers::VillagerEngine;
 
 pub struct State {
     pub t: Tables,
@@ -25,6 +27,7 @@ pub struct State {
     pub noise: Vec<Simplex>,
     pub scratch: Vec<f64>,
     pub synth: SynthEngine,
+    pub villagers: VillagerEngine,
 }
 
 static mut STATE: *mut State = core::ptr::null_mut();
@@ -40,6 +43,7 @@ pub fn st() -> &'static mut State {
                 noise: Vec::new(),
                 scratch: Vec::new(),
                 synth: SynthEngine::new(),
+                villagers: VillagerEngine::new(),
             }));
         }
         &mut *STATE
@@ -246,4 +250,37 @@ pub extern "C" fn synth_render_dread_track(sr: f32, seed: u32, dur_sec: f32, dar
 pub extern "C" fn synth_render_dnb_dread(sr: f32, seed: u32, dur_sec: f32, darkness: f32, danger: f32) -> u32 {
     st().synth.render_dnb_dread(sr, seed, dur_sec, darkness, danger) as u32
 }
+
+// ---------- villager work, expansion, pathing & coarse simulation (core/src/villagers.rs) ----------
+#[no_mangle] pub extern "C" fn vill_sched_ctx() -> *mut f32 { st().villagers.sched_ctx.as_mut_ptr() }
+#[no_mangle] pub extern "C" fn vill_sched_alloc(n: u32) -> *mut f32 { let v = &mut st().villagers; v.alloc_schedule(n as usize); v.folk_in.as_mut_ptr() }
+#[no_mangle] pub extern "C" fn vill_sched_run(n: u32) -> u32 { st().villagers.schedule_batch(n as usize) as u32 }
+#[no_mangle] pub extern "C" fn vill_sched_needs() -> *const f32 { st().villagers.folk_needs_out.as_ptr() }
+#[no_mangle] pub extern "C" fn vill_sched_acts() -> *const u32 { st().villagers.folk_act_out.as_ptr() }
+
+#[no_mangle] pub extern "C" fn vill_spatial_alloc(nf: u32, nt: u32) { st().villagers.alloc_spatial(nf as usize, nt as usize); }
+#[no_mangle] pub extern "C" fn vill_spatial_folk() -> *mut f32 { st().villagers.folk_pos.as_mut_ptr() }
+#[no_mangle] pub extern "C" fn vill_spatial_tasks() -> *mut f32 { st().villagers.task_in.as_mut_ptr() }
+#[no_mangle] pub extern "C" fn vill_spatial_run(nf: u32, nt: u32, shift: u32, peer_r: f32) -> u32 { st().villagers.spatial_assign(nf as usize, nt as usize, shift, peer_r) as u32 }
+#[no_mangle] pub extern "C" fn vill_spatial_peers() -> *const i32 { st().villagers.folk_peer_out.as_ptr() }
+#[no_mangle] pub extern "C" fn vill_spatial_assigned() -> *const i32 { st().villagers.folk_task_out.as_ptr() }
+
+#[no_mangle] pub extern "C" fn vill_path_init(px: u32, py: u32, pz: u32) -> *mut u8 { let v = &mut st().villagers; v.init_path_grid(px as usize, py as usize, pz as usize); v.path_cells.as_mut_ptr() }
+#[no_mangle] pub extern "C" fn vill_path_find(sx: i32, sy: i32, sz: i32, gx: i32, gy: i32, gz: i32, max_exp: u32, reach: i32) -> u32 { st().villagers.path_find(sx, sy, sz, gx, gy, gz, max_exp, reach) as u32 }
+#[no_mangle] pub extern "C" fn vill_path_out() -> *const i32 { st().villagers.path_out.as_ptr() }
+#[no_mangle] pub extern "C" fn vill_path_partial() -> u32 { st().villagers.path_partial }
+
+#[no_mangle] pub extern "C" fn vill_site_init(ox: i32, oz: i32, w: u32, h: u32) -> u32 { st().villagers.init_site_grid(ox, oz, w as usize, h as usize) as u32 }
+#[no_mangle] pub extern "C" fn vill_site_heights() -> *mut i16 { st().villagers.site_height.as_mut_ptr() }
+#[no_mangle] pub extern "C" fn vill_site_flags() -> *mut u8 { st().villagers.site_flags.as_mut_ptr() }
+#[no_mangle] pub extern "C" fn vill_find_site(bx: i32, bz: i32, foot: i32, r0: i32, r1: i32, seed: u32) -> u32 { st().villagers.find_site(bx, bz, foot, r0, r1, seed) }
+#[no_mangle] pub extern "C" fn vill_site_out() -> *const i32 { st().villagers.site_out.as_ptr() }
+#[no_mangle] pub extern "C" fn vill_plan_structure(kind: u32, cx: i32, cy: i32, cz: i32, dx: i32, dz: i32, p0: i32, p1: i32) -> u32 { st().villagers.plan_structure(kind, cx, cy, cz, dx, dz, p0, p1) as u32 }
+#[no_mangle] pub extern "C" fn vill_plan_out() -> *const i32 { st().villagers.plan_out.as_ptr() }
+
+#[no_mangle] pub extern "C" fn vill_coarse_state() -> *mut f32 { st().villagers.coarse_state.as_mut_ptr() }
+#[no_mangle] pub extern "C" fn vill_coarse_alloc(na: u32, ns: u32) { st().villagers.alloc_coarse(na as usize, ns as usize); }
+#[no_mangle] pub extern "C" fn vill_coarse_folk() -> *mut u8 { st().villagers.coarse_folk.as_mut_ptr() }
+#[no_mangle] pub extern "C" fn vill_coarse_mats() -> *mut u8 { st().villagers.coarse_job_mats.as_mut_ptr() }
+#[no_mangle] pub extern "C" fn vill_coarse_run(na: u32) -> u32 { st().villagers.coarse_sim(na as usize) }
 

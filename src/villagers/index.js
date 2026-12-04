@@ -21,7 +21,7 @@ import { nearestMob, wander } from '../mobs/hostile.js';
 import { freshNeeds, tickNeeds, chooseAction, isGuard } from './needs.js';
 import { fieldAt, rankPlaces, decideSettle, SETTLE_MIN, HAMLET_AT, survivorChance, survivorRoll } from './settle.js';
 import { Claims } from './claims.js';
-import { PathBudget, steerTo } from './path.js';
+import { PathBudget, steerTo, invalidatePathGrid } from './path.js';
 import { stepsFromCells, planHouse, planWell, makeJob, beginSteps, stepSome, isPlanning, findSite, advance, damaged, groundAt, FOOT, pending, nextMat, canPay, pay } from './build.js';
 import { planGrowth } from './grow.js';
 import { fieldTask, countFieldWork, doField, fieldSiteOk, findTree, fellTree, findRock, quarry, darkSpot, isHearth, COOK_RAW, COOK_FOOD } from './work.js';
@@ -55,6 +55,7 @@ import { TIER_XP, profOf } from '../trades.js';
 import { villagerLevel, pidOf, isLocked, setProfession } from '../mobs/folk.js';
 import { gazeTick } from './gaze.js';   // the discreet glance at a stranger
 import { respectStage, cachedStage, respectPose, extraOffersFor, onVillagerHurt, isReservedSeat, highestStage } from './respect.js';
+import { scheduleVillageBatch, planNextExpansion, planExpansionJob, doCraft, findClearSpot, doClear } from './expand.js';
 
 // the clock the budget is kept by: wall time in the game; a test can count only this thread's CPU time
 const wall = () => (globalThis.performance?.now?.() ?? Date.now());
@@ -74,7 +75,7 @@ const dist2 = (a, x, z) => hyp(a[0] - x, a[2] - z);
 export function vxOf(s, ticks = 0) {
   return s.vx || (s.vx = { stock: { wood: 6, stone: 6, craft: 0, raw: 0 }, jobs: [], fields: [], quarry: null, hearths: [], stores: [], pots: [], roads: [], camp: null, lights: 0,
     kind: s.id.startsWith('ham:') ? 'hamlet' : s.id.startsWith('set:') ? 'natural' : s.id.startsWith('ruin:') ? 'ruin' : 'bell', realm: {}, trades: 0, boost: 0, home: null, founded: !s.id.startsWith('ham:'), last: ticks,
-    prosperity: 0.3, field: 0.5, homeField: 0.5, survey: { trees: [], rocks: [], dark: [], damaged: [], fieldWork: 0, k: 0 }, nextJob: 0 });
+    prosperity: 0.3, field: 0.5, homeField: 0.5, survey: { trees: [], rocks: [], dark: [], damaged: [], clear: [], fieldWork: 0, k: 0 }, nextJob: 0 });
 }
 const settlements = () => Object.values(S.settlements);
 const alive = s => s.folk.filter(v => v.alive);
@@ -231,12 +232,13 @@ function tickSurvivors(g) {
 function survey(g, s) {
   const vx = s.vx, sv = vx.survey, w = g.world, at = s.bell, c = VS.claims;
   const avoid = taken(vx);
-  switch (sv.k++ % 5) {
+  switch (sv.k++ % 6) {
     case 0: { if (sv.trees.length < 4) { const t = findTree(w, c, at, 26, 16); if (t && !sv.trees.some(q => q.join() === t.join())) sv.trees.push(t); } break; }
     case 1: { if (!vx.quarry || sv.rocks.length < 2) { const r = findRock(w, c, at, 26, 14, Math.random, avoid); if (r) { sv.rocks.push(r); vx.quarry ||= r; } } break; }
     case 2: sv.fieldWork = countFieldWork((x, y, z) => w.get(x, y, z), vx.fields); break;
     case 3: { const spots = lampSpots(s); const d = darkSpot((x, y, z) => w.get(x, y, z), spots); sv.dark = d ? [d] : []; break; }
-    case 4: { sv.damaged = []; for (const j of vx.jobs) if (j.done && j.kind === 'house') { sv.damaged.push(...damaged(j, w, c, 2, (g.ticks / 7) | 0)); if (sv.damaged.length > 3) break; } break; }
+    case 4: { sv.damaged = []; for (const j of vx.jobs) if (j.done && (j.kind === 'house' || j.kind === 'expand')) { sv.damaged.push(...damaged(j, w, c, 2, (g.ticks / 7) | 0)); if (sv.damaged.length > 3) break; } break; }
+    case 5: { sv.clear ||= []; if (sv.clear.length < 4) { const cl = findClearSpot(w, c, at, 22, 12); if (cl && !sv.clear.some(q => q.join() === cl.join())) sv.clear.push(cl); } break; }
   }
   // a quarry pit where the land shows no stone: dig at a free spot near the edge
   if (!vx.quarry && sv.k > 15) { const q = findSite((x, y, z) => w.get(x, y, z), at, 3, { taken: avoid, claims: c, world: w, ticks: g.ticks, r0: 16, r1: 30, seed: 5 }); if (q) vx.quarry = [q.x, q.y, q.z]; }
@@ -271,6 +273,8 @@ function planNext(g, s) {
   if (vx.kind === 'hamlet' && !vx.founded) return;
   // the buildings grow with the family: a child, a good harvest, wealth (grow.js)
   if (planGrowth(s, get, { claimed: (x, z) => VS.claims.claimed(w, x, z, 4, g.ticks), taken: taken(vx), ticks: g.ticks })) g.events?.emit?.('folk', 'grow', s.id);
+  // autonomous village expansion powered by Rust/WASM (expand.js): yards, farm terraces, workshops, watch posts, perimeter walls
+  planNextExpansion(g, s, { claims: VS.claims, taken: taken(vx).concat([{ x0: s.bell[0] - 4, z0: s.bell[2] - 4, x1: s.bell[0] + 4, z1: s.bell[2] + 4 }]), biome: biomeAt(g, s.bell[0], s.bell[2]) });
   // fields: one per three folk (at most six), near the plaza
   if (vx.fields.length < Math.min(6, 1 + Math.floor(ad / 3))) {
     for (let k = 0; k < 6; k++) {
@@ -340,16 +344,57 @@ function upkeep(g, s) {
   if (g.ticks >= (vx.dueCamp || 0)) { vx.dueCamp = g.ticks + 400; leaveBedrolls(g, s); }
   // steps paid for while far away go in now, a few per tick, so the hamlet is seen to have grown
   for (const j of vx.jobs) if (pending(j) > 0) { advance(j, g.world, VS.claims, vx.stock, 24); break; }
-  // finished houses: their hearths and a path to the plaza
+  // finished houses & expansion structures: their hearths, chests, and a paved path to the plaza
   for (const j of vx.jobs) if (j.done && !j.after) {
     j.after = true;
-    if (j.kind === 'house') {
+    if (j.kind === 'house' || j.kind === 'expand') {
       for (const [x, y, z, b] of j.steps) if (potKind(b)) vx.pots.push([x, y, z]); else if (isHearth(b)) vx.hearths.push([x, y, z]); else if (isChest(b)) vx.stores.push([x, y, z]);
-      if (j.door) vx.jobs.push(pathJob(g, s, j));
+      if (j.door && j.role !== 'path' && j.role !== 'clear_plot') {
+        const pj = j.kind === 'expand' ? planExpansionJob(g, s, 'path', { from: j.door, to: s.bell, claims: VS.claims }) : pathJob(g, s, j);
+        if (pj) vx.jobs.push(pj);
+      }
       g.events?.emit?.('folk', 'built', s.id, j.id);
     }
   }
-  if (vx.jobs.length > 40) vx.jobs = vx.jobs.filter(j => !j.done || j.kind === 'house' || j.kind === 'grow' || j.kind === 'project');
+  if (vx.jobs.length > 40) vx.jobs = vx.jobs.filter(j => !j.done || j.kind === 'house' || j.kind === 'grow' || j.kind === 'project' || j.kind === 'expand');
+  // Rust/WASM batch scheduler & spatial task assignment across live villagers of this settlement
+  if (!vx.econ && g.ticks >= (vx.dueBatch || 0)) {
+    vx.dueBatch = g.ticks + 20;
+    const entries = [];
+    for (const v of s.folk) {
+      if (!v.alive || v.hidden || v.townRole) continue;
+      const e = folkEntity(v.fid); if (!e || e.dead) continue;
+      const inv = v.inv || (v.inv = { wood: 0, stone: 0, raw: 0 });
+      const job = vx.jobs.find(j => !j.done && j.ap < j.steps.length);
+      const lack = job ? needOf(job, vx.stock) : null;
+      const t = e.vai?.threat;
+      entries.push({ v, e, threat: t ? Math.max(0, 1 - t.d / 12) : 0, place: 0.35 + 0.4 * (vx.field ?? 0.5), others: e.vai?.others || 0, full: (inv.wood + inv.stone + inv.raw) / 24, carryNeeded: !!lack && (inv[lack] || 0) >= 2, inside: false, hurt: e.health < (e.maxHealth ?? e.def?.health ?? 20) * 0.7 });
+    }
+    if (entries.length >= 2) {
+      const sv = vx.survey, job = vx.jobs.find(j => !j.done && j.ap < j.steps.length);
+      const m = job ? nextMat(job) : undefined, lack = job ? needOf(job, vx.stock) : null;
+      const sCtx = {
+        time: g.time, dusk: ((g.time % 24000) > 10500 && (g.time % 24000) < 13500) || g.daylight < 0.35,
+        food: s.food, wood: vx.stock.wood, stone: vx.stock.stone, craft: vx.stock.craft || 0, raw: vx.stock.raw + (vx.potReady ? 3 : 0),
+        build: job && canPay(vx.stock, m ?? null) ? job : null, buildNeeds: lack,
+        fields: sv.fieldWork, trees: sv.trees.length, rocks: sv.rocks.length + (vx.quarry ? 1 : 0),
+        dark: sv.dark.length, torches: vx.stock.wood >= 1, damaged: sv.damaged.length,
+        pot: vx.pots.length + vx.hearths.length > 0, seats: (s.seats?.length || 0) + (s.warm?.length || 0),
+        clearSpots: sv.clear?.length || 0, craftNeed: (vx.stock.craft || 0) < 4 || lack === 'craft',
+      };
+      const tasks = [];
+      for (const t of sv.trees) tasks.push({ x: t[0], y: t[1], z: t[2], actName: 'chop', priority: 1, ref: t });
+      for (const r of sv.rocks) tasks.push({ x: r[0], y: r[1], z: r[2], actName: 'mine', priority: 1, ref: r });
+      for (const cl of sv.clear || []) tasks.push({ x: cl[0], y: cl[1], z: cl[2], actName: 'clear', priority: 1, ref: cl });
+      scheduleVillageBatch(sCtx, entries, tasks, 20);
+      for (const it of entries) {
+        it.v._rustAct = it.chosen;
+        it.v._rustAt = g.ticks;
+        it.v._rustTask = it.task?.ref || null;
+        if (it.e.vai && it.othersOut !== undefined) { it.e.vai.others = it.othersOut; if (it.peer) it.e.vai.peer = it.peer; }
+      }
+    }
+  }
 }
 
 // ---------- store chests, the camp, roads ----------
@@ -933,6 +978,7 @@ function ctxFor(g, s, v, e, E) {
     fields: sv.fieldWork, trees: sv.trees.length, rocks: sv.rocks.length + (vx.quarry ? 1 : 0), dark: sv.dark.length, torches: vx.stock.wood >= 1,
     seats: (s.seats?.length || 0) + (s.warm?.length || 0), hurt: e.health < (e.maxHealth ?? e.def?.health ?? 20) * 0.7,
     damaged: sv.damaged.length, pot: vx.pots.length + vx.hearths.length > 0, raw: vx.stock.raw + (vx.potReady ? 3 : 0), full: (inv.wood + inv.stone + inv.raw) / 24, others: e.vai?.others || 0,
+    clearSpots: sv.clear?.length || 0, craftNeed: (vx.stock.craft || 0) < 4 || lack === 'craft',
   };
 }
 // a goal for an action (a block to walk to) and its arrival distance
@@ -954,6 +1000,8 @@ function goalFor(g, s, v, act, e) {
     case 'cook': { const at = vx.pots[0] || vx.hearths[0]; return at ? [at, 2] : null; }
     case 'repair': { const d = sv.damaged.shift(); if (!d) return null; act.step = d; return [[d[0], d[1], d[2]], 3]; }
     case 'light': { const d = sv.dark.shift(); if (!d) return null; act.at = d; return [d, 2]; }
+    case 'craft': return [v.work || store, 2.2];
+    case 'clear': { const cl = v._rustTask || (sv.clear && sv.clear.shift()); v._rustTask = null; if (!cl) return null; act.at = cl; return [cl, 2.4]; }
     case 'socialize': case 'trade_folk': return [s.bell, 3 + (v.fid % 3)];
     case 'gift': return act.to ? [act.to, 2.2] : null;
     default: return null;
@@ -1023,6 +1071,8 @@ function doAct(g, s, v, e, act, c) {
       if (vx.stock.raw >= COOK_RAW) { vx.stock.raw -= COOK_RAW; s.food = Math.min(64, s.food + COOK_FOOD); P?.burst(e.pos.x, e.pos.y + 1.8, e.pos.z, 0xc0c0c0, 8, 0.05); } return 'done'; }
     case 'repair': { const [x, y, z, b] = act.step; if (w.get(x, y, z) === 0 && !VS.claims.player(w, x, y, z) && pay(vx.stock, matOfStep(b))) { VS.claims.mark(x, y, z); w.set(x, y, z, b); swing(); } return 'done'; }
     case 'light': { const [x, y, z] = act.at; if (w.get(x, y, z) === 0 && !VS.claims.player(w, x, y, z) && vx.stock.wood >= 1 && vx.lights < 24) { vx.stock.wood--; vx.lights++; VS.claims.mark(x, y, z); w.set(x, y, z, B.torch); swing(); } return 'done'; }
+    case 'craft': { if (wait(act, g, 35)) return 'busy'; swing(); if (doCraft(vx.stock)) { P?.burst(e.pos.x, e.pos.y + 1.8, e.pos.z, 0xffd870, 6, 0.08); g.audio?.play?.('click'); } return 'done'; }
+    case 'clear': { if (wait(act, g, 20)) return 'busy'; swing(); const r = doClear(w, VS.claims, act.at); inv.wood += r.wood; inv.stone += r.stone; return 'done'; }
     case 'trade_folk': {
       // a swap at the bell: what one carries most of for what the other carries most of
       const o = e.vai?.peer?.folk; if (!o || !o.inv) return 'stay';
@@ -1042,7 +1092,7 @@ import { pickSeat, claimSeat, freeSeat, pickWarm, sitOn, standUp, heal, indoors,
 function wait(act, g, n) { if (act.w0 === undefined) act.w0 = g.ticks; return g.ticks - act.w0 < n; }
 function restocked(s, v) { const b = restockBonus(s.vx?.prosperity ?? 0); if (b) for (const o of v.offers) o.uses = -b; if (s.vx?.econ) applyEconDemand(s.vx.econ, v); }
 
-const REACH_ACTS = new Set(['build', 'repair', 'light', 'chop', 'mine', 'farm']);
+const REACH_ACTS = new Set(['build', 'repair', 'light', 'chop', 'mine', 'farm', 'clear', 'craft']);
 function live(E, e, c, g, v) {
   if (e.vai?.door) closeBehind(g, e);
   if (e.sit && v.act?.name !== 'rest') { e.sit = false; const s0 = S.settlements[v.sid]; if (s0) freeSeat(s0, v); }   // up from the chair when the rest is over (or interrupted)
@@ -1106,8 +1156,9 @@ function live(E, e, c, g, v) {
   return { mx: 0, mz: 0 };
 }
 function think(g, s, v, e, E) {
-  const ctx = ctxFor(g, s, v, e, E);
-  const pick = chooseAction(v, ctx);
+  // Use Rust/WASM batch scheduler result when freshly computed this settlement cycle; else local chooseAction
+  const freshRust = v._rustAct && (g.ticks - (v._rustAt ?? -999) <= 25);
+  const pick = freshRust ? { name: v._rustAct } : chooseAction(v, ctxFor(g, s, v, e, E));
   // a gift now and then for the one they think well of
   const p = g.player, day = Math.floor(g.ticks / 24000);
   if (p && v.gift !== day && !v.baby && pick.name !== 'flee' && pick.name !== 'defend' && g.daylight > 0.5 && hyp(p.pos.x - e.pos.x, p.pos.z - e.pos.z) < 10) {
@@ -1264,6 +1315,7 @@ export const villagersSystem = system({
   },
   onNeighbor(g, x, y, z, old, b, side) {
     if (side) return;
+    invalidatePathGrid();
     if (b === B.hearth_bell && !VS.claims.mine(x, y, z)) for (const s of settlements()) if (s.dormant && s.vx?.dorm && hyp(s.bell[0] - x, s.bell[2] - z) < s.r) s.vx.dorm.bell = [x, y, z];   // a bell rung back into a dead village
     if (BLOCKS[b]?.bed && !VS.claims.mine(x, y, z)) for (const s of settlements()) if (s.dormant && s.vx?.dorm && hyp(s.bell[0] - x, s.bell[2] - z) < s.r) s.vx.dorm.beds = (s.vx.dorm.beds || 0) + 1;
     if (old === B.hearth_bell && b !== B.hearth_bell) VS.claims.uninvite(x, y, z);

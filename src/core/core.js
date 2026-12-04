@@ -272,3 +272,92 @@ export function synthLongHall(left, right, sr, rt60 = 9.5, wet = 0.82, dampHz = 
   return copyStereo(X.synth_process_long_hall(n, sr, rt60, wet, dampHz, modDepth));
 }
 export const hasDread = () => !!(X && X.synth_render_dread_track);
+
+// ---------- villager work, expansion, pathing & coarse simulation (core/src/villagers.rs) ----------
+export const hasVillagers = () => !!(useWasm() && X && X.vill_sched_run);
+
+export function villScheduleBatch(ctx24, folkIn, n) {
+  if (!hasVillagers() || !(n > 0)) return null;
+  const ctxPtr = X.vill_sched_ctx();
+  new Float32Array(mem.buffer, ctxPtr, 24).set(ctx24.subarray ? ctx24.subarray(0, 24) : ctx24.slice(0, 24));
+  const inPtr = X.vill_sched_alloc(n | 0);
+  new Float32Array(mem.buffer, inPtr, n * 16).set(folkIn.subarray ? folkIn.subarray(0, n * 16) : folkIn);
+  const done = X.vill_sched_run(n | 0);
+  const b = mem.buffer;
+  return {
+    n: done,
+    needs: new Float32Array(b, X.vill_sched_needs(), done * 6).slice(),
+    acts: new Uint32Array(b, X.vill_sched_acts(), done * 2).slice(),
+  };
+}
+
+export function villSpatialAssign(folkPos, nFolk, taskIn, nTasks, cellShift = 3, peerR = 4.0) {
+  if (!hasVillagers() || !(nFolk > 0)) return null;
+  X.vill_spatial_alloc(nFolk | 0, nTasks | 0);
+  new Float32Array(mem.buffer, X.vill_spatial_folk(), nFolk * 4).set(folkPos.subarray ? folkPos.subarray(0, nFolk * 4) : folkPos);
+  if (nTasks > 0) new Float32Array(mem.buffer, X.vill_spatial_tasks(), nTasks * 5).set(taskIn.subarray ? taskIn.subarray(0, nTasks * 5) : taskIn);
+  const assigned = X.vill_spatial_run(nFolk | 0, nTasks | 0, cellShift | 0, peerR);
+  const b = mem.buffer;
+  return {
+    assigned,
+    peers: new Int32Array(b, X.vill_spatial_peers(), nFolk * 2).slice(),
+    tasks: new Int32Array(b, X.vill_spatial_assigned(), nFolk).slice(),
+  };
+}
+
+export function villPathGrid(px, py, pz) {
+  if (!hasVillagers()) return null;
+  const ptr = X.vill_path_init(px | 0, py | 0, pz | 0);
+  return new Uint8Array(mem.buffer, ptr, px * py * pz);
+}
+
+export function villPathFind(sx, sy, sz, gx, gy, gz, maxExp = 600, reach = 1) {
+  if (!hasVillagers()) return null;
+  const n = X.vill_path_find(sx | 0, sy | 0, sz | 0, gx | 0, gy | 0, gz | 0, maxExp | 0, reach | 0);
+  const partial = X.vill_path_partial() !== 0;
+  if (!n) return { waypoints: new Int32Array(0), count: 0, partial };
+  return {
+    waypoints: new Int32Array(mem.buffer, X.vill_path_out(), n * 3).slice(),
+    count: n,
+    partial,
+  };
+}
+
+export function villSiteGrid(ox, oz, w, h) {
+  if (!hasVillagers()) return null;
+  const n = X.vill_site_init(ox | 0, oz | 0, w | 0, h | 0);
+  const b = mem.buffer;
+  return {
+    heights: new Int16Array(b, X.vill_site_heights(), n),
+    flags: new Uint8Array(b, X.vill_site_flags(), n),
+  };
+}
+
+export function villFindSite(bx, bz, foot, r0 = 8, r1 = 36, seed = 1) {
+  if (!hasVillagers()) return null;
+  if (!X.vill_find_site(bx | 0, bz | 0, foot | 0, r0 | 0, r1 | 0, seed >>> 0)) return null;
+  const out = new Int32Array(mem.buffer, X.vill_site_out(), 4);
+  return { x: out[0], y: out[1], z: out[2], door: out[3] };
+}
+
+export function villPlanStructure(kind, cx, cy, cz, dx = 1, dz = 0, p0 = 4, p1 = 4) {
+  if (!hasVillagers()) return null;
+  const n = X.vill_plan_structure(kind | 0, cx | 0, cy | 0, cz | 0, dx | 0, dz | 0, p0 | 0, p1 | 0);
+  if (!n) return { steps: new Int32Array(0), count: 0 };
+  return {
+    steps: new Int32Array(mem.buffer, X.vill_plan_out(), n * 4).slice(),
+    count: n,
+  };
+}
+
+export function villCoarseSim(state16, folkProfs, jobMats) {
+  if (!hasVillagers()) return null;
+  const na = folkProfs.length, ns = jobMats.length;
+  X.vill_coarse_alloc(na, ns);
+  const sp = X.vill_coarse_state();
+  new Float32Array(mem.buffer, sp, 16).set(state16.subarray ? state16.subarray(0, 16) : state16.slice(0, 16));
+  if (na > 0) new Uint8Array(mem.buffer, X.vill_coarse_folk(), na).set(folkProfs);
+  if (ns > 0) new Uint8Array(mem.buffer, X.vill_coarse_mats(), ns).set(jobMats);
+  const paid = X.vill_coarse_run(na);
+  return { paid, state: new Float32Array(mem.buffer, X.vill_coarse_state(), 16).slice() };
+}

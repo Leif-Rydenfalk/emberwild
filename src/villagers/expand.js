@@ -1,0 +1,522 @@
+// Villager work, crafting, clearing, and autonomous settlement expansion powered by Rust/WASM
+// (core/src/villagers.rs via src/core/core.js). Falls back cleanly to pure JS if WASM is not loaded.
+//
+// Responsibilities:
+//   - Batch utility scheduling & spatial peer/task assignment (villScheduleBatch, villSpatialAssign)
+//   - Fast local 3D voxel A* pathing (villPathFind)
+//   - Spiral flatness site search (villFindSite)
+//   - Procedural expansion build jobs: walls, yards, watch posts, workshops, farm terraces, paths, clear plots
+//   - Real village crafting (wood + stone -> craft stock) and plot clearing chores
+import { BLOCKS, BY_NAME as B } from '../blocks.js';
+import {
+  hasVillagers, villScheduleBatch, villSpatialAssign,
+  villPathGrid, villPathFind, villSiteGrid, villFindSite, villPlanStructure,
+} from '../core/core.js';
+import { groundAt } from './build.js';
+import { chooseAction, tickNeeds, freshNeeds, isGuard } from './needs.js';
+import { astar } from './path.js';
+
+// ---------- Enum mirrors (must match core/src/villagers.rs) ----------
+export const ACTION_NAMES = [
+  'wander', 'flee', 'defend', 'sleep', 'shelter', 'eat', 'rest', 'work',
+  'farm', 'chop', 'mine', 'build', 'haul', 'cook', 'repair', 'light',
+  'craft', 'clear', 'socialize', 'trade_folk',
+];
+export const ACTION_IDS = Object.fromEntries(ACTION_NAMES.map((n, i) => [n, i]));
+
+export const PROF_IDS = {
+  none: 0, farmer: 1, shepherd: 2, fisherman: 3, butcher: 4, mason: 5,
+  toolsmith: 6, weaponsmith: 7, armorer: 8, fletcher: 9, leatherworker: 10,
+  cleric: 11, librarian: 12, cartographer: 13,
+};
+
+export const PLAN_KINDS = {
+  wall: 0, yard: 1, watch_post: 2, path: 3, clear_plot: 4, workshop: 5, farm_terrace: 6,
+};
+
+// Site grid flags (match core/src/villagers.rs)
+const SITE_NATURAL = 1 << 0;
+const SITE_LIQUID = 1 << 1;
+const SITE_CLAIMED = 1 << 2;
+const SITE_TAKEN = 1 << 3;
+const SITE_SOLID_ABOVE = 1 << 4;
+
+// Voxel path cell codes (match core/src/villagers.rs)
+const CELL_AIR = 0;
+const CELL_FLOOR = 1;
+const CELL_DOOR = 2;
+const CELL_HAZARD = 3;
+const CELL_WALL = 4;
+const CELL_AVOID = 5;
+
+const nameOf = id => BLOCKS[id]?.name || '';
+const isNaturalGround = id => /^(grass|dirt|snowy_grass|coarse_dirt|podzol|sand|red_sand|gravel|mud)$/.test(nameOf(id));
+const isDoor = id => !!BLOCKS[id]?.door || /door/.test(nameOf(id));
+const isFullFloor = id => {
+  const d = BLOCKS[id];
+  if (!d || !d.solid || d.liquid || /fence|wall/.test(d.name)) return false;
+  return d.shape !== 'boxes' || (d.boxes || []).some(b => b[0] <= 0 && b[2] <= 0 && b[3] >= 16 && b[5] >= 16);
+};
+const isBrush = id => id > 0 && (/tall_grass|fern|flower|shrub|bush|dead_bush|mushroom|vine|snow_layer|bramble/.test(nameOf(id)) || (BLOCKS[id]?.replaceable && !BLOCKS[id]?.liquid));
+
+// ---------- Biome & prosperity palette mapping for Rust abstract block roles ----------
+export function paletteFor(biome = 'plains', prosperity = 0.4) {
+  const b = String(biome || 'plains').toLowerCase();
+  const cold = /pine|taiga|snow|tundra|frost/.test(b);
+  const birch = /birch|meadow/.test(b);
+  const arid = /desert|savanna|mesa|badlands/.test(b);
+  const lush = prosperity >= 0.55;
+
+  const log = (cold ? B.pine_log : birch ? B.birch_log : B.oak_log) ?? B.oak_log;
+  const plank = (cold ? B.pine_planks : birch ? B.birch_planks : B.oak_planks) ?? B.oak_planks;
+  const stoneBase = (arid ? B.sandstone : lush ? B.stone_bricks : B.cobblestone) ?? B.cobblestone;
+  const stoneBrick = (arid ? B.sandstone : B.stone_bricks ?? B.cobblestone) ?? stoneBase;
+  const slab = B.oak_slab ?? B.stone_slab ?? plank;
+  const fence = B.oak_fence ?? B.cobblestone_wall ?? plank;
+  const doorBot = B.oak_door_b ?? B.oak_door ?? 0;
+  const doorTop = B.oak_door_t ?? 0;
+  const torch = B.torch ?? B.lantern ?? 0;
+  const lantern = (lush ? (B.lantern ?? B.old_lantern) : (B.old_lantern ?? B.lantern)) ?? torch;
+  const chest = B.chest ?? B.barrel ?? plank;
+  const craftStation = B.crafting_table ?? B.smithing_table ?? B.anvil ?? plank;
+  const hearth = B.campfire ?? B.kiln ?? torch;
+  const path = B.trodden_path ?? B.gravel ?? B.cobblestone;
+  const bridge = plank ?? B.cobblestone;
+  const farmland = B.farmland ?? B.dirt;
+  const water = B.water ?? 0;
+  const crop = B.wheat_0 ?? B.carrots_0 ?? 0;
+  const ladder = B.ladder ?? 0;
+
+  return [
+    0,            // 0  ROLE_CLEAR
+    stoneBase,    // 1  ROLE_STONE_BASE
+    stoneBrick,   // 2  ROLE_STONE_BRICK
+    log,          // 3  ROLE_LOG
+    plank,        // 4  ROLE_PLANK
+    slab,         // 5  ROLE_SLAB
+    fence,        // 6  ROLE_FENCE
+    doorBot,      // 7  ROLE_DOOR_BOT
+    doorTop,      // 8  ROLE_DOOR_TOP
+    torch,        // 9  ROLE_TORCH
+    lantern,      // 10 ROLE_LANTERN
+    chest,        // 11 ROLE_CHEST
+    craftStation, // 12 ROLE_CRAFT_STATION
+    hearth,       // 13 ROLE_HEARTH
+    path,         // 14 ROLE_PATH
+    bridge,       // 15 ROLE_BRIDGE
+    farmland,     // 16 ROLE_FARMLAND
+    water,        // 17 ROLE_WATER
+    crop,         // 18 ROLE_CROP
+    ladder,       // 19 ROLE_LADDER
+  ];
+}
+
+// ---------- 1. Batch Utility Scheduler & Spatial Assignment (Rust/WASM with JS fallback) ----------
+const CTX_BUF = new Float32Array(24);
+let FOLK_BUF = new Float32Array(64 * 16);
+let POS_BUF = new Float32Array(64 * 4);
+let TASK_BUF = new Float32Array(64 * 5);
+
+const NEED_CODE = { wood: 1, stone: 2, craft: 3 };
+
+// entries: [{ v, e, threat, place, others, full, carryNeeded, inside, hurt }]
+// tasks:   [{ x, y, z, actName, priority, ref }]
+export function scheduleVillageBatch(sCtx, entries, tasks = [], dt = 10) {
+  const n = entries.length;
+  if (!n) return { wasm: false, assigned: 0 };
+
+  if (hasVillagers()) {
+    if (FOLK_BUF.length < n * 16) FOLK_BUF = new Float32Array(n * 16);
+    if (POS_BUF.length < n * 4) POS_BUF = new Float32Array(n * 4);
+    const m = tasks.length;
+    if (TASK_BUF.length < m * 5) TASK_BUF = new Float32Array(Math.max(1, m) * 5);
+
+    CTX_BUF.fill(0);
+    CTX_BUF[0] = sCtx.time ?? 6000;
+    CTX_BUF[1] = sCtx.dusk ? 1 : 0;
+    CTX_BUF[2] = sCtx.food || 0;
+    CTX_BUF[3] = sCtx.wood || 0;
+    CTX_BUF[4] = sCtx.stone || 0;
+    CTX_BUF[5] = sCtx.craft || 0;
+    CTX_BUF[6] = sCtx.raw || 0;
+    CTX_BUF[7] = sCtx.build ? 1 : 0;
+    CTX_BUF[8] = NEED_CODE[sCtx.buildNeeds] || 0;
+    CTX_BUF[9] = sCtx.fields || 0;
+    CTX_BUF[10] = sCtx.trees || 0;
+    CTX_BUF[11] = sCtx.rocks || 0;
+    CTX_BUF[12] = sCtx.dark || 0;
+    CTX_BUF[13] = sCtx.torches ? 1 : 0;
+    CTX_BUF[14] = sCtx.damaged || 0;
+    CTX_BUF[15] = sCtx.pot ? 1 : 0;
+    CTX_BUF[16] = sCtx.seats || 0;
+    CTX_BUF[17] = sCtx.clearSpots || 0;
+    CTX_BUF[18] = sCtx.craftNeed ? 1 : 0;
+    CTX_BUF[19] = dt;
+
+    for (let i = 0; i < n; i++) {
+      const it = entries[i], v = it.v;
+      const nd = v.n || (v.n = freshNeeds(v.seed));
+      const b = i * 16;
+      FOLK_BUF[b] = nd.food;
+      FOLK_BUF[b + 1] = nd.rest;
+      FOLK_BUF[b + 2] = nd.safety;
+      FOLK_BUF[b + 3] = nd.comfort;
+      FOLK_BUF[b + 4] = nd.work;
+      FOLK_BUF[b + 5] = nd.company;
+      FOLK_BUF[b + 6] = PROF_IDS[v.prof || 'none'] ?? 0;
+      const flags = (v.baby ? 1 : 0) | (v.simple ? 2 : 0) | (isGuard(v) ? 4 : 0)
+        | (v.work ? 8 : 0) | (v.want ? 16 : 0) | (it.hurt ? 32 : 0) | (it.inside ? 64 : 0);
+      FOLK_BUF[b + 7] = flags;
+      FOLK_BUF[b + 8] = ACTION_IDS[v.act?.name || 'wander'] ?? 0;
+      FOLK_BUF[b + 9] = it.threat || 0;
+      FOLK_BUF[b + 10] = it.place ?? 0.5;
+      FOLK_BUF[b + 11] = it.others || 0;
+      FOLK_BUF[b + 12] = it.full || 0;
+      FOLK_BUF[b + 13] = it.carryNeeded ? 1 : 0;
+      FOLK_BUF[b + 14] = 0;
+      FOLK_BUF[b + 15] = 0;
+    }
+
+    const res = villScheduleBatch(CTX_BUF, FOLK_BUF, n);
+    if (res) {
+      for (let i = 0; i < n; i++) {
+        const it = entries[i], v = it.v, nd = v.n, nb = i * 6;
+        nd.food = res.needs[nb];
+        nd.rest = res.needs[nb + 1];
+        nd.safety = res.needs[nb + 2];
+        nd.comfort = res.needs[nb + 3];
+        nd.work = res.needs[nb + 4];
+        nd.company = res.needs[nb + 5];
+        const actId = res.acts[i * 2];
+        it.chosen = ACTION_NAMES[actId] || 'wander';
+        it.score = res.acts[i * 2 + 1] / 1000;
+
+        const pb = i * 4, pos = it.e?.pos;
+        POS_BUF[pb] = pos?.x || 0;
+        POS_BUF[pb + 1] = pos?.y || 0;
+        POS_BUF[pb + 2] = pos?.z || 0;
+        POS_BUF[pb + 3] = actId;
+      }
+
+      for (let t = 0; t < m; t++) {
+        const tk = tasks[t], tb = t * 5;
+        TASK_BUF[tb] = tk.x;
+        TASK_BUF[tb + 1] = tk.y;
+        TASK_BUF[tb + 2] = tk.z;
+        TASK_BUF[tb + 3] = ACTION_IDS[tk.actName] ?? -1;
+        TASK_BUF[tb + 4] = tk.priority ?? 1;
+      }
+
+      const sp = villSpatialAssign(POS_BUF, n, TASK_BUF, m, 3, 4.0);
+      if (sp) {
+        for (let i = 0; i < n; i++) {
+          entries[i].othersOut = sp.peers[i * 2];
+          const pi = sp.peers[i * 2 + 1];
+          entries[i].peer = pi >= 0 ? entries[pi].e : null;
+          const ti = sp.tasks[i];
+          entries[i].task = ti >= 0 ? tasks[ti] : null;
+        }
+        return { wasm: true, assigned: sp.assigned };
+      }
+      return { wasm: true, assigned: 0 };
+    }
+  }
+
+  // Pure JS fallback when WASM is unavailable
+  const used = new Uint8Array(tasks.length);
+  let assigned = 0;
+  for (let i = 0; i < n; i++) {
+    const it = entries[i], v = it.v;
+    v.n ||= freshNeeds(v.seed);
+    tickNeeds(v.n, { act: v.act?.name, threat: it.threat || 0, place: it.place ?? 0.5, others: it.others || 0 }, dt);
+    const pick = chooseAction(v, { ...sCtx, threat: it.threat || 0, inside: !!it.inside, hurt: !!it.hurt, full: it.full || 0, carry: !!it.carryNeeded, others: it.others || 0 });
+    it.chosen = pick.name;
+    it.score = pick.score;
+    it.othersOut = it.others || 0;
+    it.peer = null;
+    let bestT = -1, bestV = -Infinity;
+    const pos = it.e?.pos || { x: 0, y: 0, z: 0 };
+    for (let t = 0; t < tasks.length; t++) {
+      if (used[t] || tasks[t].actName !== pick.name) continue;
+      const tk = tasks[t];
+      const d = Math.hypot(tk.x - pos.x, (tk.y - pos.y) * 2, tk.z - pos.z);
+      const val = (tk.priority ?? 1) * 12 - d;
+      if (val > bestV) { bestV = val; bestT = t; }
+    }
+    if (bestT >= 0) { used[bestT] = 1; it.task = tasks[bestT]; assigned++; }
+    else it.task = null;
+  }
+  return { wasm: false, assigned };
+}
+
+// ---------- 2. Fast Local 3D Voxel A* Pathfinder (Rust/WASM with JS fallback) ----------
+export function rustAstar(get, from, goal, maxExp = 600, reach = 1, avoid = null) {
+  if (!hasVillagers()) return astar(get, from, goal, maxExp, reach + 0.5, avoid);
+  const [sx, sy, sz] = from, [gx, gy, gz] = goal;
+  const minX = Math.min(sx, gx) - 6, maxX = Math.max(sx, gx) + 6;
+  const minZ = Math.min(sz, gz) - 6, maxZ = Math.max(sz, gz) + 6;
+  const minY = Math.min(sy, gy) - 4, maxY = Math.max(sy, gy) + 5;
+  const px = maxX - minX + 1, py = maxY - minY + 1, pz = maxZ - minZ + 1;
+  // Cap local volume so packing stays tiny (far goals fall back to sparse astar)
+  if (px > 40 || pz > 40 || py > 18 || px * py * pz > 18000) {
+    return astar(get, from, goal, maxExp, reach + 0.5, avoid);
+  }
+  const grid = villPathGrid(px, py, pz);
+  if (!grid) return astar(get, from, goal, maxExp, reach + 0.5, avoid);
+
+  let o = 0;
+  for (let y = 0; y < py; y++) {
+    const wy = minY + y;
+    for (let z = 0; z < pz; z++) {
+      const wz = minZ + z;
+      for (let x = 0; x < px; x++) {
+        const wx = minX + x;
+        const id = get(wx, wy, wz);
+        let code = CELL_AIR;
+        if (id < 0 || BLOCKS[id]?.liquid) code = CELL_HAZARD;
+        else if (id > 0) {
+          if (isDoor(id)) code = CELL_DOOR;
+          else if (isFullFloor(id)) code = CELL_FLOOR;
+          else if (BLOCKS[id]?.solid) code = CELL_WALL;
+        }
+        if (code === CELL_AIR && avoid && avoid.size) {
+          const k = ((wx + 32768) * 65536 + (wz + 32768)) * 512 + (wy + 128);
+          if (avoid.has(k)) code = CELL_AVOID;
+        }
+        grid[o++] = code;
+      }
+    }
+  }
+
+  const r = villPathFind(sx - minX, sy - minY, sz - minZ, gx - minX, gy - minY, gz - minZ, maxExp, reach);
+  if (!r || !r.count) return null;
+  const out = [];
+  for (let i = 0; i < r.count; i++) {
+    out.push([r.waypoints[i * 3] + minX, r.waypoints[i * 3 + 1] + minY, r.waypoints[i * 3 + 2] + minZ]);
+  }
+  if (r.partial) out.partial = true;
+  return out;
+}
+
+// ---------- 3. Site Grid & Fast Site Finder (Rust/WASM with JS fallback) ----------
+export function fillSiteGrid(w, claims, bell, taken = [], r = 30, ticks = 0) {
+  const ox = Math.floor(bell[0]) - r, oz = Math.floor(bell[2]) - r;
+  const size = r * 2 + 1;
+  const get = (x, y, z) => w.get(x, y, z);
+
+  const g = hasVillagers() ? villSiteGrid(ox, oz, size, size) : { heights: new Int16Array(size * size), flags: new Uint8Array(size * size) };
+  const { heights, flags } = g;
+  heights.fill(-32768);
+  flags.fill(0);
+
+  for (let lz = 0; lz < size; lz++) {
+    const wz = oz + lz;
+    for (let lx = 0; lx < size; lx++) {
+      const wx = ox + lx;
+      const idx = lz * size + lx;
+      const gy = groundAt(get, wx, wz, bell[1] + 14);
+      if (gy === -Infinity) continue;
+      heights[idx] = gy;
+      const groundId = w.get(wx, gy, wz);
+      const upId = w.get(wx, gy + 1, wz);
+      let fl = 0;
+      if (isNaturalGround(groundId)) fl |= SITE_NATURAL;
+      if (BLOCKS[groundId]?.liquid || BLOCKS[upId]?.liquid) fl |= SITE_LIQUID;
+      if (upId > 0 && BLOCKS[upId]?.solid && !isBrush(upId)) fl |= SITE_SOLID_ABOVE;
+      if (claims && (claims.player(w, wx, gy, wz) || claims.player(w, wx, gy + 1, wz) || claims.claimed(w, wx, wz, 2, ticks))) fl |= SITE_CLAIMED;
+      for (let ti = 0; ti < taken.length; ti++) {
+        const b = taken[ti];
+        if (wx >= b.x0 - 2 && wx <= b.x1 + 2 && wz >= b.z0 - 2 && wz <= b.z1 + 2) { fl |= SITE_TAKEN; break; }
+      }
+      flags[idx] = fl;
+    }
+  }
+  return { ox, oz, size, heights, flags, wasm: hasVillagers() };
+}
+
+export function findExpansionSite(w, claims, bell, foot, { taken = [], r0 = 8, r1 = 28, seed = 1, ticks = 0 } = {}) {
+  const grid = fillSiteGrid(w, claims, bell, taken, Math.min(34, r1 + 4), ticks);
+  if (grid.wasm) {
+    return villFindSite(Math.floor(bell[0]), Math.floor(bell[2]), foot, r0, r1, seed >>> 0);
+  }
+  // Pure JS fallback over the same grid
+  const half = Math.max(1, foot >> 1);
+  let best = null, bestScore = Infinity;
+  for (let r = Math.max(4, r0); r <= r1; r += 3) {
+    const n = Math.max(8, Math.round(r * 0.85));
+    for (let k = 0; k < n; k++) {
+      const a = (k / n) * Math.PI * 2 + r * 0.37 + seed * 0.011;
+      const wx = Math.round(bell[0] + Math.cos(a) * r), wz = Math.round(bell[2] + Math.sin(a) * r);
+      let minY = Infinity, maxY = -Infinity, cy = 0, ok = true;
+      for (let dx = -(half + 1); dx <= half + 1 && ok; dx++) for (let dz = -(half + 1); dz <= half + 1 && ok; dz++) {
+        const lx = wx + dx - grid.ox, lz = wz + dz - grid.oz;
+        if (lx < 0 || lz < 0 || lx >= grid.size || lz >= grid.size) { ok = false; break; }
+        const idx = lz * grid.size + lx, gy = grid.heights[idx], fl = grid.flags[idx];
+        if (gy === -32768 || (fl & (SITE_LIQUID | SITE_CLAIMED | SITE_TAKEN))) { ok = false; break; }
+        if (Math.abs(dx) <= half && Math.abs(dz) <= half) {
+          if (!(fl & SITE_NATURAL) || (fl & SITE_SOLID_ABOVE)) { ok = false; break; }
+          if (gy < minY) minY = gy; if (gy > maxY) maxY = gy;
+          if (dx === 0 && dz === 0) cy = gy;
+        }
+      }
+      if (!ok || maxY - minY > 2) continue;
+      const sc = (maxY - minY) * 20 + r;
+      if (sc < bestScore) {
+        bestScore = sc;
+        const dx = bell[0] - wx, dz = bell[2] - wz;
+        const door = Math.abs(dx) > Math.abs(dz) ? (dx > 0 ? 0 : 1) : (dz > 0 ? 2 : 3);
+        best = { x: wx, y: cy, z: wz, door };
+      }
+    }
+  }
+  return best;
+}
+
+// ---------- 4. Procedural Expansion Build Job Planner (Rust/WASM with JS fallback) ----------
+export function planExpansionJob(g, s, kind, opts = {}) {
+  const kindId = PLAN_KINDS[kind];
+  if (kindId === undefined || !s?.bell || !g?.world) return null;
+  const w = g.world, claims = opts.claims || g.villagers?.claims;
+  const taken = opts.taken || [];
+  const foot = kind === 'workshop' ? 9 : kind === 'farm_terrace' ? 7 : kind === 'yard' ? 7 : kind === 'watch_post' ? 5 : 5;
+
+  let cx = opts.x, cy = opts.y, cz = opts.z;
+  let dx = opts.dx ?? 1, dz = opts.dz ?? 0;
+  let p0 = opts.p0 ?? (kind === 'wall' ? 5 : kind === 'yard' ? 3 : kind === 'watch_post' ? 5 : kind === 'clear_plot' ? 3 : 4);
+  let p1 = opts.p1 ?? (kind === 'wall' ? 4 : 0);
+
+  if (kind === 'path') {
+    cx = opts.from?.[0] ?? s.bell[0];
+    cy = opts.from?.[1] ?? (s.bell[1] - 1);
+    cz = opts.from?.[2] ?? s.bell[2];
+    p0 = opts.to?.[0] ?? (cx + 12);
+    p1 = opts.to?.[2] ?? cz;
+    dx = p0 - cx; dz = p1 - cz;
+    fillSiteGrid(w, claims, s.bell, [], 34, g.ticks | 0);
+  } else if (cx === undefined || cz === undefined) {
+    const site = findExpansionSite(w, claims, s.bell, foot, { taken, r0: opts.r0 ?? 10, r1: opts.r1 ?? 28, seed: opts.seed ?? ((s.vx?.jobs?.length || 0) * 19 + 7), ticks: g.ticks | 0 });
+    if (!site) return null;
+    cx = site.x; cy = site.y; cz = site.z;
+    dx = cx - s.bell[0]; dz = cz - s.bell[2];
+  } else {
+    fillSiteGrid(w, claims, s.bell, taken, 32, g.ticks | 0);
+    if (cy === undefined) cy = groundAt((ax, ay, az) => w.get(ax, ay, az), cx, cz, s.bell[1] + 10);
+    if (cy === -Infinity) return null;
+  }
+
+  const pal = paletteFor(opts.biome || 'plains', s.vx?.prosperity ?? 0.4);
+  const steps = [];
+  if (hasVillagers()) {
+    const plan = villPlanStructure(kindId, cx, cy, cz, dx, dz, p0, p1);
+    if (plan && plan.count > 0) {
+      for (let i = 0; i < plan.count; i++) {
+        const b = i * 4;
+        const x = plan.steps[b], y = plan.steps[b + 1], z = plan.steps[b + 2], role = plan.steps[b + 3];
+        const blk = pal[role] ?? 0;
+        if (role !== 0 && !blk) continue;
+        if (w.get(x, y, z) === blk) continue;
+        steps.push([x, y, z, blk]);
+      }
+    }
+  } else {
+    // Minimal JS fallback when WASM is off
+    const r = Math.max(2, Math.min(4, p0));
+    const wallBlk = pal[1] || B.cobblestone, postBlk = pal[3] || B.oak_log, pathBlk = pal[14] || B.gravel;
+    if (kind === 'clear_plot') {
+      for (let ox = -r; ox <= r; ox++) for (let oz = -r; oz <= r; oz++) for (let yy = cy + 3; yy >= cy + 1; yy--) if (w.get(cx + ox, yy, cz + oz) !== 0) steps.push([cx + ox, yy, cz + oz, 0]);
+    } else if (kind === 'path') {
+      const n = Math.max(2, Math.max(Math.abs(p0 - cx), Math.abs(p1 - cz)));
+      for (let k = 1; k < n; k++) steps.push([Math.round(cx + (p0 - cx) * k / n), cy, Math.round(cz + (p1 - cz) * k / n), pathBlk]);
+    } else {
+      for (let ox = -r; ox <= r; ox++) for (let oz = -r; oz <= r; oz++) {
+        if (Math.abs(ox) === r || Math.abs(oz) === r) steps.push([cx + ox, cy + 1, cz + oz, ox === r && oz === r ? postBlk : wallBlk]);
+      }
+    }
+  }
+  if (!steps.length) return null;
+
+  const half = Math.max(2, foot >> 1);
+  const box = kind === 'path' || kind === 'clear_plot' ? null : { x0: cx - half, z0: cz - half, x1: cx + half, z1: cz + half, y: cy };
+  return {
+    id: `exp:${kind}:${s.id}:${(s.vx?.jobs?.length || 0)}:${g.ticks | 0}`,
+    kind: 'expand',
+    role: kind,
+    box,
+    y: cy,
+    door: box ? [cx, cy + 1, cz] : null,
+    steps,
+    i: 0,
+    ap: 0,
+    placed: 0,
+    skipped: 0,
+    scaffold: [],
+    done: false,
+    beds: 0,
+  };
+}
+
+// ---------- Autonomous Settlement Expansion Progression ----------
+export const EXPAND = { retry: 1600, maxWalls: 4, maxWatch: 2, maxTerraces: 2 };
+export function chooseExpansion(s) {
+  const vx = s?.vx;
+  if (!vx || !vx.founded || s.dormant || vx.econ) return null;
+  if ((vx.jobs || []).some(j => (j.kind === 'expand' || j.kind === 'house') && !j.done)) return null;
+  const adults = (s.folk || []).filter(v => v.alive && !v.baby).length;
+  const houses = (vx.jobs || []).filter(j => j.done && j.kind === 'house').length;
+  const doneOf = role => (vx.jobs || []).filter(j => j.done && j.kind === 'expand' && j.role === role).length;
+  const p = vx.prosperity || 0;
+
+  if (adults >= 3 && houses >= 1 && doneOf('yard') < 1) return 'yard';
+  if (adults >= 4 && doneOf('farm_terrace') < Math.min(EXPAND.maxTerraces, 1 + Math.floor(adults / 6))) return 'farm_terrace';
+  if (adults >= 5 && p >= 0.42 && doneOf('workshop') < 1) return 'workshop';
+  if (adults >= 5 && doneOf('watch_post') < Math.min(EXPAND.maxWatch, 1 + Math.floor(adults / 9))) return 'watch_post';
+  if (adults >= 6 && p >= 0.48 && doneOf('wall') < Math.min(EXPAND.maxWalls, 1 + Math.floor((adults - 4) / 2))) return 'wall';
+  return null;
+}
+
+export function planNextExpansion(g, s, { claims, taken = [], biome = 'plains' } = {}) {
+  const vx = s?.vx;
+  if (!vx || (g.ticks | 0) < (vx.nextExpand || 0)) return null;
+  const kind = chooseExpansion(s);
+  if (!kind) return null;
+  vx.nextExpand = (g.ticks | 0) + EXPAND.retry;
+  const job = planExpansionJob(g, s, kind, { claims, taken, biome });
+  if (!job) return null;
+  vx.jobs.push(job);
+  if (kind === 'farm_terrace' && job.box) {
+    (vx.fields ||= []).push({ x: (job.box.x0 + job.box.x1) >> 1, y: job.y, z: (job.box.z0 + job.box.z1) >> 1 });
+  }
+  g.events?.emit?.('folk', 'expand', s.id, kind, job.id);
+  return job;
+}
+
+// ---------- Real Crafting & Clearing Chores ----------
+export const CRAFT_WOOD = 2, CRAFT_STONE = 2, CRAFT_OUT = 3;
+export function doCraft(stock) {
+  if (!stock || (stock.wood || 0) < CRAFT_WOOD || (stock.stone || 0) < CRAFT_STONE) return 0;
+  stock.wood -= CRAFT_WOOD;
+  stock.stone -= CRAFT_STONE;
+  stock.craft = (stock.craft || 0) + CRAFT_OUT;
+  return CRAFT_OUT;
+}
+
+export function findClearSpot(w, claims, at, r = 20, tries = 16, rnd = Math.random) {
+  for (let k = 0; k < tries; k++) {
+    const x = Math.round(at[0] + (rnd() * 2 - 1) * r), z = Math.round(at[2] + (rnd() * 2 - 1) * r);
+    const y = groundAt((a, b, c) => w.get(a, b, c), x, z, at[1] + 8);
+    if (y === -Infinity) continue;
+    const up = w.get(x, y + 1, z);
+    if (isBrush(up) && claims?.free(w, x, y + 1, z) !== false) return [x, y + 1, z];
+  }
+  return null;
+}
+
+export function doClear(w, claims, at) {
+  const [x, y, z] = at;
+  const id = w.get(x, y, z);
+  if (id <= 0 || claims?.free(w, x, y, z) === false) return { wood: 0, stone: 0 };
+  if (!isBrush(id) && !/_log$/.test(nameOf(id))) return { wood: 0, stone: 0 };
+  w.set(x, y, z, 0);
+  claims?.mark?.(x, y, z);
+  return { wood: /_log$/.test(nameOf(id)) ? 2 : 1, stone: 0 };
+}
