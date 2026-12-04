@@ -11,6 +11,14 @@ Leif Rydenfalk's words, verbatim:
 - "it should still have the exact same pixel art look but move in unison with the filter" /Leif Rydenfalk
 - "the pixel filter and the sky shoudl rotate with eachtoehr" /Leif Rydenfalk
 
+## 2026-12-05: Classic progression in parallel with the dark-fantasy living story architecture
+
+Leif Rydenfalk's words, verbatim:
+- "how does it become a darkfantasy story of armies and kingdoms and lore and villages and scary witches and bosses and enemies of great power and warlards and monsters?" /Leif Rydenfalk
+- "we still follow the original minecraft story also. teh exact miencraft progression. with all of these new things running in parallel. i like thsi a lot note down your words verbatim as something gemini neon ccame up wuth and i relly liked it. Leif RYdenfalk raelly liked it" /Leif Rydenfalk
+
+- **Gemini 4 Neon's Dark-Fantasy Living Story Architecture (verbatim, endorsed by Leif Rydenfalk)**: Full 4-layer causal spine (`loregen.rs` → `kingdoms.rs` → `villagers.rs` → `magic.rs`), active antagonist tiers (scary witches/fen-covens, night monster ecology, named Warlords with supply-road armies, ancient Great Powers/Bosses), living kingdoms & sovereign ladder, and emergent 5-act dark-fantasy saga running in parallel with the exact classic Minecraft progression — saved verbatim in `docs/DARK-FANTASY-STORY-ARCHITECTURE.md`. (Gemini 4 Neon)
+
 ## 2026-12-04: Saving villagers makes you their leader
 
 Leif Rydenfalk's words, verbatim: "when you kill amonter and save villagers and they are nearby they start respecitng you as aleader and
