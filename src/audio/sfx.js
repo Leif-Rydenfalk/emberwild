@@ -279,14 +279,15 @@ const L = (l, v, x = {}) => ({ l, v, ...x });
 // slot thumps: heavier things sound lower (metal, stone), light things higher (paper, cloth, plants)
 export const UI_FAMILY_RATE = { ores: 0.78, ingots: 0.8, gems: 1.15, coins: 1.2, keys: 1.25, books: 0.92, papers: 1.25, flowers: 1.2, seeds: 1.18, fibres: 1.15, food: 1, flasks: 1.2, arrows: 1.1, scraps: 0.9, block: 0.85, tool: 0.9 };
 let popAt = -1e9, popRun = 0;
-export function popRate(now = performance.now(), r = Math.random()) {
+export function popRate(now = performance.now(), r = Math.random(), r2 = Math.random()) {
   popRun = now - popAt < 450 ? Math.min(8, popRun + 1) : 0; popAt = now;
-  return (1.55 + 0.3 * r) * Math.pow(2, popRun / 18);
+  // classic-style randomness: a triangular spread round the middle, so no two pops sound quite alike (about 1.0 .. 2.4)
+  return 1.7 * (1 + 0.4 * (r - r2)) * Math.pow(2, popRun / 18);
 }
 export const SAMPLED = {
   // the item pickup pop (Leif 2026-12-04: "a satisfying item pickup sound like in minecraft the classic *pop*"): the
   // recorded plop pitched well up (a short bright pop), louder than UI ticks; a quick run of pickups climbs in pitch
-  item_pop: () => L([['pickup', popRate(), 1]], 0.34, { bus: 'ui' }),
+  item_pop: () => L([['pickup', popRate(), 1]], 0.29 + 0.1 * Math.random(), { bus: 'ui' }),
   click: () => L([['ui_tick', 1, 1]], 0.12, { bus: 'ui' }),
   pop: () => L([['pickup', 1.1 * (1 + (Math.random() - Math.random()) * 0.35), 1]], 0.14, { bus: 'ui' }),   // classic: pickup pitch wanders
   xp: (o) => L([['orb', 1.15 * (0.55 + Math.random() * 0.7), 1]], 0.08 + Math.min(0.05, (o.size ?? 1) / 200), { bus: 'ui' }),   // classic: a bright chime, pitch 0.55-1.25

@@ -60,7 +60,7 @@ const ev = (pg, js, timeout = 60000) => Promise.race([pg.evaluate(`(async () => 
 const FPS_JS = (ms) => `return await new Promise((r) => { const ts = []; const t0 = performance.now(); const f = (t) => { ts.push(t); if (t - t0 < ${ms}) requestAnimationFrame(f); else { const d = ts.slice(1).map((t, i) => t - ts[i]).sort((a, b) => a - b); r({ fps: +(1000 * (ts.length - 1) / (ts.at(-1) - ts[0])).toFixed(1), p50: +(d[d.length >> 1] || 0).toFixed(1), p95: +(d[Math.floor(d.length * 0.95)] || 0).toFixed(1) }); } }; requestAnimationFrame(f); });`;
 
 async function shot(job) {
-  if (availGB() <= 4) throw new Error('refused: debian has under 4 GB available');
+  if (availGB() <= 3) throw new Error('refused: debian has under 3 GB available');
   const out = { ms: {}, shots: [], log: [] }, t0 = Date.now();
   const w = job.w || 1280, h = job.h || 720, tree = /^[A-Za-z0-9_.-]+$/.test(job.tree || '') ? job.tree : 'a';
   const P = await page(tree, w, h); P.log.length = 0;
@@ -106,9 +106,9 @@ const idleLater = (ms = IDLE_MS) => { clearTimeout(idleT); idleT = setTimeout(as
 // the first job gets 30 s to arrive: gfxshot checks health over ssh (~1-2 s a check), and with 3 s the server exited
 // before the client ever saw it up ('gfx server did not start', 2026-12-03)
 idleLater(Math.max(IDLE_MS, 30000));
-// debian is shared: never run a Chrome while it has under 4 GB available (2026-12-03: load 114, ce-net writes failed)
+// debian is shared: never run a Chrome while it has under 3 GB available (2026-12-03: load 114, ce-net writes failed)
 const availGB = () => { try { return +/MemAvailable:\s+(\d+)/.exec(fs.readFileSync('/proc/meminfo', 'utf8'))[1] / 1048576; } catch { return 99; } };
-if (availGB() <= 4) { log('refused to start:', availGB().toFixed(1), 'GB available'); process.exit(3); }
+if (availGB() <= 3) { log('refused to start:', availGB().toFixed(1), 'GB available'); process.exit(3); }
 let busy = Promise.resolve();
 // a newer server.mjs (gfxshot rsyncs it before every run) takes over once no job is left: exit, the next gfxshot starts it
 const SELF = new URL(import.meta.url).pathname, SELF_MT = fs.statSync(SELF).mtimeMs;

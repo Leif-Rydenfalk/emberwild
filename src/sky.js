@@ -687,24 +687,25 @@ export class Sky {
     }
     const sg = new THREE.BufferGeometry();
     sg.setAttribute('position', new THREE.BufferAttribute(sp, 3)); sg.setAttribute('color', new THREE.BufferAttribute(sc, 3)); sg.setAttribute('px', new THREE.BufferAttribute(ss, 1));
-    this.starU = { fade: { value: 0 }, ratio: { value: 1 }, time: this.u.time, exposure: this.u.exposure, toneInline: this.u.toneInline, volTex: this.u.volTex, volRes: this.u.volRes, volOn: this.u.volOn };
+    this.starU = { res: { value: new THREE.Vector2(1, 1) }, fade: { value: 0 }, ratio: { value: 1 }, time: this.u.time, exposure: this.u.exposure, toneInline: this.u.toneInline, volTex: this.u.volTex, volRes: this.u.volRes, volOn: this.u.volOn };
     this.stars = new THREE.Points(sg, new THREE.ShaderMaterial({
       uniforms: this.starU, vertexColors: true, ...SKYOBJ,
       // twinkle (Leif: "stars with twinkle"): a slow 0.13-0.3 Hz breath of +-6 % on the small stars (+-18 % at 1 Hz read as flicker in the frame-diff probe) from their own phase; the
       // big ones hold steady (no per-frame noise anywhere: the sky must not flicker)
-      // r15: pixel-art stars. Each star snaps to the centre of its cell on the dome's equi-angular cube grid (same cell angle and
-      // face split as the dome shader, SKY_PX 220), so it sits on a fixed sky pixel and never drifts sub-pixel as you turn; it is a
-      // hard 1 px (2 px for the rare big ones) square, half the old size, and brighter (HDR below).
-      vertexShader: `attribute float px; uniform float ratio, time; varying vec3 vC; varying float vHy;
-        vec3 cellCentre(vec3 d){ float ca = 2.0 / (projectionMatrix[1][1] * 220.0); vec3 a3 = abs(d); int fc; vec2 fu;
-          if (a3.y >= a3.x && a3.y >= a3.z) { fc = d.y > 0.0 ? 0 : 1; fu = d.xz / a3.y; } else if (a3.x >= a3.z) { fc = d.x > 0.0 ? 2 : 3; fu = d.zy / a3.x; } else { fc = d.z > 0.0 ? 4 : 5; fu = d.xy / a3.z; }
-          float cq = 1.5708 / (2.0 * max(floor(0.7854 / ca), 1.0)); vec2 ic = floor(atan(fu) / cq), uc = tan((ic + 0.5) * cq);
-          return normalize(fc == 0 ? vec3(uc.x, 1.0, uc.y) : fc == 1 ? vec3(uc.x, -1.0, uc.y) : fc == 2 ? vec3(1.0, uc.y, uc.x) : fc == 3 ? vec3(-1.0, uc.y, uc.x) : fc == 4 ? vec3(uc.x, uc.y, 1.0) : vec3(uc.x, uc.y, -1.0)); }
+      // pixel-art stars that move smoothly (Leif 2026-12-04: "the stars need to move across the sky smoothly like stars in
+      // unison not like the grid"): no snapping to a sky grid. Each star keeps its exact projected centre; the fragment
+      // shader draws a small square there with each pixel's true coverage, so it glides between pixels as the whole field
+      // turns together (the same energy at every sub-pixel position: no hopping, no flicker). 1 px, 2 px for the rare big.
+      vertexShader: `attribute float px; uniform float ratio, time; uniform vec2 res; varying vec3 vC; varying float vHy, vS; varying vec2 vAt;
         void main(){ float ph = fract(sin(dot(position.xz, vec2(12.9898, 78.233))) * 43758.5453); float tw = px < 1.5 ? 1.0 + 0.06 * sin(time * (0.8 + 1.2 * ph) + ph * 6.2832) : 1.0; vC = color * tw;
-          gl_PointSize = px > 2.5 ? max(2.0, floor(1.5 * ratio + 0.5)) : max(1.0, floor(0.7 * ratio + 0.5));
-          vec3 dc = cellCentre(normalize(mat3(modelMatrix) * position)); vHy = dc.y; gl_Position = projectionMatrix * vec4(mat3(viewMatrix) * dc, 0.0); gl_Position.z = gl_Position.w * 0.9999; }`,      fragmentShader: `uniform float fade, volOn; uniform sampler2D volTex; uniform vec2 volRes; varying vec3 vC; varying float vHy; ${TONE_GLSL} void main(){ if (vHy < -0.02) discard; float hz = smoothstep(-0.02, 0.04, vHy); float cl = volOn > 0.5 ? texture2D(volTex, gl_FragCoord.xy * volRes).a : 0.0; gl_FragColor = vec4(ewOut(vC * vC * 4.6), fade * hz * (1.0 - cl)); }`,   // no stars below the horizon (a hole in the ground must not show them); HDR stars (r15: 2.6 -> 4.6, brighter): crisp, the brightest bloom a little; hidden by clouds
+          vS = px > 2.5 ? max(2.0, floor(1.5 * ratio + 0.5)) : max(1.0, floor(0.7 * ratio + 0.5)); gl_PointSize = vS + 2.0;
+          vec3 d = normalize(mat3(modelMatrix) * position); vHy = d.y; gl_Position = projectionMatrix * vec4(mat3(viewMatrix) * d, 0.0); gl_Position.z = gl_Position.w * 0.9999;
+          vAt = (gl_Position.xy / gl_Position.w * 0.5 + 0.5) * res; }`,
+      fragmentShader: `uniform float fade, volOn; uniform sampler2D volTex; uniform vec2 volRes; varying vec3 vC; varying float vHy, vS; varying vec2 vAt; ${TONE_GLSL} void main(){ if (vHy < -0.02) discard; vec2 cv = clamp(vec2(0.5 * (vS + 1.0)) - abs(gl_FragCoord.xy - vAt), 0.0, 1.0); float cover = cv.x * cv.y; if (cover <= 0.0) discard; float hz = smoothstep(-0.02, 0.04, vHy); float cl = volOn > 0.5 ? texture2D(volTex, gl_FragCoord.xy * volRes).a : 0.0; gl_FragColor = vec4(ewOut(vC * vC * 4.6), fade * hz * (1.0 - cl) * cover); }`,   // no stars below the horizon (a hole in the ground must not show them); HDR stars (r15: 2.6 -> 4.6, brighter): crisp, the brightest bloom a little; hidden by clouds
     }));
     this.stars.renderOrder = -9; this.stars.frustumCulled = false; scene.add(this.stars);
+    const vp = new THREE.Vector4();
+    this.stars.onBeforeRender = (r) => { r.getCurrentViewport(vp); this.starU.res.value.set(vp.z, vp.w); };   // the target's size in pixels
   }
 
   // The weather maps (CLOUD_FIELD weatherAt): 256 x 256 RGBA texels, 12 blocks each, tiling over 3 km.

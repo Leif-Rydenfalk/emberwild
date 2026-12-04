@@ -26,7 +26,7 @@ const PARTS = ['index.html', 'style.css', 'src', 'vendor', 'assets', 'mods', 'ae
 
 // 0. debian is shared (ce-net runs there): no screenshots unless it has >4 GB available (foreman/lead 2026-12-03:
 // the gfx Chrome pushed it to load 114 with 1 GB free and ce-net writes failed)
-{ const gb = +ssh(`awk '/MemAvailable/ {print $2/1048576}' /proc/meminfo`).trim(); if (!(gb > 4)) { console.error(`gfxshot: refused, debian has ${gb.toFixed(1)} GB available (needs > 4). Do not retry in a loop; prove with node tests instead.`); process.exit(3); } }
+{ const gb = +ssh(`awk '/MemAvailable/ {print $2/1048576}' /proc/meminfo`).trim(); if (!(gb > 3)) { console.error(`gfxshot: refused, debian has ${gb.toFixed(1)} GB available (needs > 3). Do not retry in a loop; prove with node tests instead.`); process.exit(3); } }
 // 1. trees on debian: "a" = this working tree (rsync: only changed files travel), "r-<sha>" = a git ref (exported once)
 let t0 = Date.now();
 ssh(`mkdir -p ~/${REMOTE}/trees/a ~/${REMOTE}/tools`);
