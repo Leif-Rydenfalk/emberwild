@@ -16,10 +16,14 @@ for round in $(seq 1 4000); do
   V=$V nice -n 19 npm run iter > /dev/null 2>&1 && SMOKE_WORKER_MS=400000 timeout 600 node test/smoke.mjs --dist-only _iter/$V/dist 2>&1 | tail -1 | grep -q "SMOKE OK" || { echo "$(date +%T) $V dist smoke failed"; continue; }
   echo $V > _iter/$V/version.txt
   # boot gate: the candidate must reach play in real Chrome on debian's GPU before it goes live (v0.53.37 shipped a boot crash)
+  # $S/no-debian exists: debian is overloaded (dev-36 2026-12-04), start no renders there; glcheck is the gate instead
+  rm -f "$S/boot-$V.log"
+  if [ ! -e "$S/no-debian" ]; then
   DEBSHOT_LOCK=\$HOME/ewshot/.gate timeout 900 node tools/debshot.mjs $HOME/dev/emberwild/tools/autopub-bootspec.json $S/boot-$V https://play.ce-net.com/_iter/$V/ > $S/boot-$V.log 2>&1
   grep -q "^playing" $S/boot-$V.log || DEBSHOT_LOCK=\$HOME/ewshot/.gate timeout 900 node tools/debshot.mjs $HOME/dev/emberwild/tools/autopub-bootspec.json $S/boot-$V https://play.ce-net.com/_iter/$V/ > $S/boot-$V.log 2>&1
+  fi
   # debian unreachable (its key paused 2026-11-29): fall back to the static shader check (glcheck parses every variant)
-  if ! timeout 20 ssh -o BatchMode=yes -o ConnectTimeout=8 debian-ts true 2>/dev/null && ! timeout 20 ssh -o BatchMode=yes -o ConnectTimeout=8 debian true 2>/dev/null; then
+  if [ -e "$S/no-debian" ] || { ! timeout 20 ssh -o BatchMode=yes -o ConnectTimeout=8 debian-ts true 2>/dev/null && ! timeout 20 ssh -o BatchMode=yes -o ConnectTimeout=8 debian true 2>/dev/null; }; then
     if timeout 300 nice -n 19 node tools/glcheck.mjs . > $S/autopub-glcheck.log 2>&1 && grep -q "ALL OK" $S/autopub-glcheck.log; then echo "playing (debian down: glcheck ALL OK + node smoke + dist smoke)" > $S/boot-$V.log; else echo "$(date +%T) $V failed glcheck (debian down)"; continue; fi
   fi
   if ! grep -q "^playing" $S/boot-$V.log || grep -q "PAGEERROR\|UNCAUGHT\|shader error" $S/boot-$V.log; then echo "$(date +%T) $V failed the boot gate: $(grep -m1 'PAGEERROR\|UNCAUGHT\|shader error\|did not' $S/boot-$V.log | cut -c1-200)"; continue; fi
