@@ -804,3 +804,157 @@ export function physBoxFree(world, x0, y0, z0, x1, y1, z1, BLOCKS, orient, conne
   }
   return null;
 }
+
+// ---------- Home Aura Field (core/src/aura.rs) ----------
+export const hasAura = () => !!(X && X.aura_scan && X.aura_enc_run);
+
+let auraTablesN = -1;
+const AURA_MAX_ASP = 32;
+
+export function auraSyncTables(BLOCKS, orient, emanationOf, nAsp) {
+  if (!hasAura()) return false;
+  if (auraTablesN === BLOCKS.length) return true;
+  const N = 65536;
+  const fl = new Uint8Array(N);
+  const light = new Float64Array(N);
+  const pow = new Float64Array(N);
+  const start = new Uint32Array(N + 1);
+  const idx = [], val = [];
+  const of0 = orient?.ORIENT_FIRST ?? 1e9, of1 = orient?.ORIENT_LAST ?? -1, oBase = orient?.BASE;
+
+  for (let id = 1; id < BLOCKS.length && id < N; id++) {
+    start[id] = idx.length;
+    const d = BLOCKS[id]; if (!d) continue;
+    let f = 0;
+    if (d.solid || d.door || d.name === 'glass_pane') f |= 1;
+    if (d.opaque) f |= 2;
+    const e = emanationOf(id);
+    if (e && !e.trace) {
+      f |= 4;
+      light[id] = e.light || 0;
+      pow[id] = e.pow || 0;
+      for (const [ai, v] of e.nz) { idx.push(ai); val.push(v); }
+    }
+    fl[id] = f;
+  }
+  const endE = idx.length;
+  for (let id = BLOCKS.length; id <= N; id++) start[id] = endE;
+
+  X.aura_emit_alloc(endE, nAsp);
+  const bp = X.aura_base_ptr(), fp = X.aura_fl_ptr(), lp = X.aura_light_ptr(), pp = X.aura_pow_ptr();
+  const sp = X.aura_emit_start_ptr(), ip = X.aura_emit_idx_ptr(), vp = X.aura_emit_val_ptr();
+  const base = new Uint16Array(mem.buffer, bp, N);
+  for (let id = 0; id < N; id++) base[id] = (id >= of0 && id <= of1 && oBase?.[id] !== undefined) ? oBase[id] : id;
+  new Uint8Array(mem.buffer, fp, N).set(fl);
+  new Float64Array(mem.buffer, lp, N).set(light);
+  new Float64Array(mem.buffer, pp, N).set(pow);
+  new Uint32Array(mem.buffer, sp, N + 1).set(start);
+  if (endE > 0) {
+    new Uint8Array(mem.buffer, ip, endE).set(idx);
+    new Float64Array(mem.buffer, vp, endE).set(val);
+  }
+  auraTablesN = BLOCKS.length;
+  return true;
+}
+
+let auraWorld = null, auraDim = 0, auraChunksVer = -1;
+const auraHooked = new WeakSet();
+
+export function auraBindWorld(world) {
+  if (!world) return false;
+  if (!Array.isArray(world.blockListeners)) {
+    X.aura_clear_world();
+    auraWorld = null; auraDim = 0; auraChunksVer = -1;
+    return false;
+  }
+  const dim = world.dim | 0, ver = world.chunks?.ver ?? 0;
+  if (world !== auraWorld || dim !== auraDim || ver !== auraChunksVer) {
+    X.aura_clear_world();
+    auraWorld = world; auraDim = dim; auraChunksVer = ver;
+  }
+  if (!auraHooked.has(world)) {
+    auraHooked.add(world);
+    world.blockListeners.push((x, y, z, old, b) => {
+      if (world === auraWorld && X?.aura_set_cell) X.aura_set_cell(Math.floor(x), Math.floor(y), Math.floor(z), b | 0);
+    });
+  }
+  return true;
+}
+
+export function auraSetCell(world, x, y, z, b) {
+  if (hasAura() && world === auraWorld && b !== undefined) {
+    X.aura_set_cell(Math.floor(x), Math.floor(y), Math.floor(z), b | 0);
+  }
+}
+
+function auraFillSection(world, cx, cy, cz) {
+  if (world?.section) {
+    const sec = world.section(cx << 4, cy << 4, cz << 4);
+    if (!sec) { X.aura_put_unloaded(cx, cy, cz); return; }
+    if (sec.uniform) { X.aura_put_uniform(cx, cy, cz, sec.id); return; }
+    const sp = X.aura_stage_ptr();
+    const stage = new Uint16Array(mem.buffer, sp, 4096);
+    sec.decode(stage, 0);
+    X.aura_put_raw(cx, cy, cz, 1);
+    return;
+  }
+  const sp = X.aura_stage_ptr();
+  const stage = new Uint16Array(mem.buffer, sp, 4096);
+  const bx = cx << 4, by = cy << 4, bz = cz << 4;
+  let i = 0, first = -2, same = true;
+  for (let ly = 0; ly < 16; ly++) {
+    const wy = by + ly;
+    for (let lz = 0; lz < 16; lz++) {
+      const wz = bz + lz;
+      for (let lx = 0; lx < 16; lx++) {
+        const id = world.get(bx + lx, wy, wz);
+        const v = id < 0 ? 0xffff : (id & 0xffff);
+        if (i === 0) first = v; else if (same && v !== first) same = false;
+        stage[i++] = v;
+      }
+    }
+  }
+  if (same) {
+    if (first === 0xffff) X.aura_put_unloaded(cx, cy, cz);
+    else X.aura_put_uniform(cx, cy, cz, first);
+  } else {
+    X.aura_put_raw(cx, cy, cz, 0);
+  }
+}
+
+export function auraScan(world, cx, cy, cz, rawOut, BLOCKS, orient, emanationOf) {
+  auraSyncTables(BLOCKS, orient, emanationOf, rawOut.length);
+  if (!auraBindWorld(world)) return null;
+  for (let guard = 0; guard < 64; guard++) {
+    const status = X.aura_scan(cx | 0, cy | 0, cz | 0);
+    if (status === 0) {
+      const op = X.aura_out_f64_ptr();
+      const out = new Float64Array(mem.buffer, op, AURA_MAX_ASP + 4);
+      const n = out[AURA_MAX_ASP + 2] | 0;
+      if (n > 0) for (let i = 0; i < rawOut.length; i++) rawOut[i] = out[i];
+      return { n, pow: out[AURA_MAX_ASP], light: out[AURA_MAX_ASP + 1] };
+    }
+    const mp = X.aura_meta_ptr();
+    const meta = new Int32Array(mem.buffer, mp, 4);
+    auraFillSection(world, meta[1], meta[2], meta[3]);
+  }
+  return null;
+}
+
+export function auraEnclosure(world, qx, qy, qz, BLOCKS, orient, emanationOf, nAsp) {
+  auraSyncTables(BLOCKS, orient, emanationOf, nAsp);
+  if (!auraBindWorld(world)) return null;
+  X.aura_enc_start(qx, qy, qz);
+  for (let guard = 0; guard < 256; guard++) {
+    const status = X.aura_enc_run();
+    if (status === 0) {
+      const op = X.aura_out_f64_ptr();
+      const v = new Float64Array(mem.buffer, op, AURA_MAX_ASP + 4)[AURA_MAX_ASP + 3];
+      return +v.toFixed(3);
+    }
+    const mp = X.aura_meta_ptr();
+    const meta = new Int32Array(mem.buffer, mp, 4);
+    auraFillSection(world, meta[1], meta[2], meta[3]);
+  }
+  return null;
+}

@@ -9,6 +9,8 @@
 // time-out. Nothing runs per frame: queries come from spawning, enchanting, resting items and the rare mote.
 // Pure logic (no document, no three.js): the same code runs in the browser, the MP server and node tests.
 import { BLOCKS } from '../blocks.js';
+import * as OR from '../orient.js';
+import * as core from '../core/core.js';
 import { ASPECTS } from './aspects.js';
 import { emanationOf, AK, AI } from './emanation.js';
 import { ESS_EMIT } from './essence.js';
@@ -77,6 +79,7 @@ export class AuraField {
     const touchesWall = old === undefined || wallish(old) !== wallish(b) || opaque(old) !== opaque(b);
     if (!touchesEm && !touchesWall) return false;
     if (touchesEm) this.cells.delete(this.dimKey() + Math.floor(x / CELL) + ',' + Math.floor(y / CELL) + ',' + Math.floor(z / CELL));
+    if (b !== undefined) core.auraSetCell(this.world, x, y, z, b);
     const rk = this.dimKey() + (x >> 4) + ',' + (y >> 4) + ',' + (z >> 4);
     this.epochs.set(rk, (this.epochs.get(rk) || 0) + 1);
     return true;
@@ -111,20 +114,40 @@ export class AuraField {
   }
   // living things on top of the cached block field (HOOKS.fieldAt: pets at home); never cached, they move
   living(x, y, z, f) { for (const h of HOOKS.fieldAt) { const r = h(this, x, y, z, f); if (r) f = r; } return f; }
+  hasEssInBox(cx, cy, cz) {
+    if (!this.ess) return false;
+    const dim = this.world?.dim | 0;
+    const x0 = (cx - SPAN) * CELL, x1 = (cx + SPAN) * CELL + CELL - 1;
+    const y0 = (cy - SPAN) * CELL, y1 = (cy + SPAN) * CELL + CELL - 1;
+    const z0 = (cz - SPAN) * CELL, z1 = (cz + SPAN) * CELL + CELL - 1;
+    for (let sy = y0 >> 4; sy <= y1 >> 4; sy++)
+      for (let sz = z0 >> 4; sz <= z1 >> 4; sz++)
+        for (let sx = x0 >> 4; sx <= x1 >> 4; sx++)
+          if (this.ess.hasSection(dim, sx << 4, sy << 4, sz << 4)) return true;
+    return false;
+  }
   compute(cx, cy, cz) {
     const qx = cx * CELL + CELL / 2, qy = cy * CELL + CELL / 2, qz = cz * CELL + CELL / 2;
     const raw = new Float64Array(AK.length);
     let n = 0, light = 0, pow = 0;
-    for (let dy = -SPAN; dy <= SPAN; dy++) for (let dz = -SPAN; dz <= SPAN; dz++) for (let dx = -SPAN; dx <= SPAN; dx++) {
-      const em = this.cell(cx + dx, cy + dy, cz + dz).em;
-      for (let i = 0; i < em.length; i += 4) {
-        const ex = em[i] - qx, ey = em[i + 1] - qy, ez = em[i + 2] - qz, d = Math.sqrt(ex * ex + ey * ey + ez * ez);
-        if (d > R) continue;
-        const e = em[i + 3], wgt = (1 - d / R) / (1 + (d / FALL) * (d / FALL));
-        for (const [ai, v] of e.nz) raw[ai] += v * wgt;
-        if (e.pow) pow += e.pow * wgt;
-        if (e.light) light = Math.max(light, e.light - d);
-        n++;
+    let scanned = null;
+    if (core.useWasm() && core.hasAura() && !this.hasEssInBox(cx, cy, cz)) {
+      scanned = core.auraScan(this.world, cx, cy, cz, raw, BLOCKS, OR, emanationOf);
+    }
+    if (scanned) {
+      n = scanned.n; pow = scanned.pow; light = scanned.light;
+    } else {
+      for (let dy = -SPAN; dy <= SPAN; dy++) for (let dz = -SPAN; dz <= SPAN; dz++) for (let dx = -SPAN; dx <= SPAN; dx++) {
+        const em = this.cell(cx + dx, cy + dy, cz + dz).em;
+        for (let i = 0; i < em.length; i += 4) {
+          const ex = em[i] - qx, ey = em[i + 1] - qy, ez = em[i + 2] - qz, d = Math.sqrt(ex * ex + ey * ey + ez * ez);
+          if (d > R) continue;
+          const e = em[i + 3], wgt = (1 - d / R) / (1 + (d / FALL) * (d / FALL));
+          for (const [ai, v] of e.nz) raw[ai] += v * wgt;
+          if (e.pow) pow += e.pow * wgt;
+          if (e.light) light = Math.max(light, e.light - d);
+          n++;
+        }
       }
     }
     if (!n) return NEUTRAL_FIELD;
@@ -159,6 +182,10 @@ export class AuraField {
   // a little for a porch; 0 in the open. Bounded flood fill (<= 512 cells, roof scan <= 12 up).
   enclosure(qx, qy, qz) {
     this.stats.fills++;
+    if (core.useWasm() && core.hasAura()) {
+      const v = core.auraEnclosure(this.world, qx, qy, qz, BLOCKS, OR, emanationOf, AK.length);
+      if (v !== null) return v;
+    }
     const w = this.world;
     let x0 = Math.floor(qx), y0 = Math.floor(qy) - 1, z0 = Math.floor(qz);
     // start in the air near the query point (rooms are at least two high: try the low and middle voxels)

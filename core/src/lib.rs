@@ -5,6 +5,7 @@
 //! State is one global instance (wasm is single threaded; each worker has its own instance).
 
 pub mod acoustics;
+pub mod aura;
 pub mod cull;
 pub mod fields;
 pub mod light;
