@@ -42,6 +42,17 @@ export class Horror {
   constructor(A) { this.A = A; this.fear = 0; this.told = 0; this.t = { scream: range(60, 150), breath: range(120, 260), steps: range(70, 180), bones: range(90, 220), hush: 0 }; this.beat = 0; this.hushUntil = 0; this.hushAt = -99; this.follow = null; this.walk = 0; this.n = 0; this.drone = null; }
   due(k, dt, a, b) { if ((this.t[k] -= dt) > 0) return false; this.t[k] = range(a, b); return true; }
   tell(game, kind, pos) { this.n++; try { game.events?.emit?.('fear', { kind, x: pos?.x ?? 0, y: pos?.y ?? 0, z: pos?.z ?? 0, fear: +this.fear.toFixed(2) }); } catch {} }
+  // The Sudden Breath-Hold (dark fantasy audio): drop ambient beds into a brief vacuum right before a ghost wail or unseen ambush
+  triggerHush(game, dur = 2.2, kind = 'silence') {
+    const A = this.A; if (!A) return false;
+    const now = A.now ? A.now() : 0;
+    if (now - this.hushAt <= 35 || this.t.hush > 0) return false;
+    this.hushAt = now;
+    this.hushUntil = now + Math.max(1.2, Math.min(4, dur));
+    this.t.hush = 20;
+    this.tell(game, kind, game?.player?.pos);
+    return true;
+  }
   // where the listener looks, and whether a point is out of view (behind, or in the dark beyond the light)
   unseen(game, pos) {
     const p = game.player, L = this.A.L, yaw = p?.yaw || 0, pitch = p?.pitch || 0;
@@ -59,18 +70,22 @@ export class Horror {
     lap('evil'); const dreadM = clamp(p.dread || 0);
     const base = Math.max(fearOf({ home: e.home, evil, dim: e.dim, deep: e.deep, cave: e.cave, dark: e.dark, day: game.daylight ?? e.day, deepWater: e.under && e.waterPlace === 'deep' }), e.home ? 0 : Math.max(evilHere * 0.9, dreadM * 0.8));
     // hunters you cannot see, and how close the nearest is
-    let near = 99, unseenN = 0;
+    let near = 99, unseenN = 0, dreadHunter = false;
     if (base > 0) for (const m of game.entities?.list || []) {
       if (m.dead || !m.pos || !m.def?.hostile) continue;
       const hx = m.pos.x - p.pos.x, hy = m.pos.y - p.pos.y, hz = m.pos.z - p.pos.z, d = Math.sqrt(hx * hx + hy * hy + hz * hz); if (d > 18) continue;
-      if (this.unseen(game, m.pos) || e.dark) { unseenN++; if (d < near) near = d; }
+      if (this.unseen(game, m.pos) || e.dark) {
+        unseenN++; if (d < near) near = d;
+        if (d < 11 && (m.type === 'ghost' || m.type === 'nightfiend' || m.type === 'void_watcher' || m.type === 'void_gaunt' || m.type === 'redmaw')) dreadHunter = true;
+      }
     }
+    if (dreadHunter && base > 0.25) this.triggerHush(game, range(1.8, 2.6), 'ambush');
     lap('hunt'); const target = base * (0.5 + 0.5 * clamp(1 - near / 18)) * (unseenN ? 1 : 0.75);   // the place alone carries dread (evil, the deep water); unseen hunters take it to the full
     this.fear += (target - this.fear) * Math.min(1, dt * (target > this.fear ? 0.5 : 0.15));
     if (Math.abs(this.fear - this.told) >= 0.1) { this.told = this.fear; try { game.events?.emit?.('dread', +this.fear.toFixed(2)); } catch {} }
     const f = this.fear;
-    // the beds fall away as fear rises; a sudden hush when something unseen comes close
-    if (f > 0.4 && near < 6 && now - this.hushAt > 45 && this.t.hush <= 0) { this.hushAt = now; this.hushUntil = now + range(2.2, 3.5); this.t.hush = 20; this.tell(game, 'silence', p.pos); }
+    // the beds fall away as fear rises; a sudden hush when something unseen comes close, or a tall horror closes in
+    if (f > 0.4 && near < 6) this.triggerHush(game, range(2.2, 3.5), 'silence');
     this.t.hush -= dt;
     const hushT = now < this.hushUntil ? 1 : f * 0.6;
     A.hush = (A.hush || 0) + (hushT - (A.hush || 0)) * Math.min(1, dt * (hushT > (A.hush || 0) ? 3 : 0.4));

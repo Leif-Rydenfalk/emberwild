@@ -118,9 +118,9 @@ The proposals below push Emberwild further into **melancholic, tactile, folklore
 
 ---
 
-## Prototyped & Verified on `feat/dark-fantasy-ideas`
+## Prototyped & Verified on `main`
 
-Two high-impact, zero-bloat atmospheric improvements from the ideas above are implemented and unit-tested on branch `feat/dark-fantasy-ideas`:
+Four high-impact, zero-bloat atmospheric and dark-fantasy gameplay improvements from the ideas above are implemented, unit-tested, and landed on `main`:
 
 1. **The Dying Wick — Dread-Reactive Firelight & Cursed-Ground Mist (`src/flicker.js`, `src/main.js`, `src/ambientfx.js`)** (Gemini 4 Neon):
    - Added pure `dreadFlicker(kind, seed, t, dread)` and `dreadColorShift(dread, f)` plus `FlickerField.update(t, cx, cz, dread)`—bit-for-bit identical at `dread === 0`, while high dread or unseen nearby horrors cause open flames and torch grids to suffer uneasy cold-draft gutters and subtle pale-ash shifts.
@@ -130,6 +130,14 @@ Two high-impact, zero-bloat atmospheric improvements from the ideas above are im
 2. **The Dusk Bell, Witching Hush & True Rare-Night Sky Wash (`src/systems/darkomens.js`, `src/sky.js`, `src/main.js`)** (Gemini 4 Neon):
    - Extended `Sky.update` / `toRadiance` in `src/sky.js` with pure helper `applyMoodWash(...)` so active rare nights (`red`, `green`, `silver`) ease their atmospheric tint into the night's moonlight key (`out.keyRad`), horizon fog (`out.fog`), and moonlit clouds (`u.cloudLit`)—making Blood/Red Moons, Green Fire nights, and Silver Nights transform the entire landscape, while leaving ordinary nights and daytime bit-for-bit unchanged.
    - Added `src/systems/darkomens.js` (registered as system `dark_omens`, ticking once every 2 s):
-     - **Dusk Bell**: at twilight (`11800..12400`), softly tolls a living hamlet's bronze bell, a lone belfry/castle's iron bell, or a ruined settlement's rare cracked toll (via soft structure lookup—never cold-planning on the main thread).
+     - **Dusk Bell**: at twilight (`11800..12450`), softly tolls a living hamlet's bronze bell, a lone belfry/castle's iron bell, or a ruined settlement's rare cracked toll (via soft structure lookup—never cold-planning on the main thread).
      - **Witching Hush & Pale Wicks**: around deep midnight (`17600..18600`) or under a New Moon outside home shelter, rises pale wick-motes off nearby graves/bones/soul silt and plays a rare distant Hush toll/whisper.
-     - **Dawn Relief**: at sunrise (`23200..23800`) after enduring high dread or a Red Moon outdoors, gently accelerates dread recovery and lifts warm golden dawn motes.
+     - **Dawn Relief**: at sunrise (`23100..23800`) after enduring high dread or a Red Moon outdoors, gently accelerates dread recovery and lifts warm golden dawn motes.
+
+3. **Gravestone Offerings & Answered Wishes (`src/content/relics.js`, `src/systems/offerings.js`, `src/main.js`)** (Gemini 4 Neon):
+   - Made `offering_bowl` interactive (no menu): right-clicking with a candle/torch/lumen shard/pilgrim's ash, bread/flower/honey, or gold/old coin/keeper token consumes 1 item, lifts golden pixel wicks, chimes a soft bell, eases dread and carried shadow, and grants bounded `grace` + `ward`/`luck` (once per bowl per day, saved across reloads).
+   - Breaking a grave's `offering_bowl` or `gravestone` in survival mode triggers the **Grave Chill**: raises dread, adds a touch of shadow, whispers in the dark, and chills the flame in your hand.
+
+4. **Soul-Candle Threshold Wards & Pre-Ambush Breath-Hold (`src/systems/wards.js`, `src/audio/horror.js`, `src/mobs/ghost.js`)** (Gemini 4 Neon):
+   - Placing `skull_candle`, `soul_lantern`, `soul_torch`, `soul_campfire`, or `funeral_bell` creates a tangible threshold ward: ghosts and minor undead (never elites or bosses) hesitate when stepping within 3 blocks, taking brief slowness and gentle pushback with a pale ward glint; active `ward` blessing (from Pilgrim's Ash or Offerings) carries the same soft personal ward within 4 blocks.
+   - Added `Horror.triggerHush(...)` so ambient beds suddenly drop into a brief horror vacuum right before a Ghost wails or when an unseen Nightfiend, Void Watcher, Void Gaunt, or Redmaw closes within 11 blocks in the dark.

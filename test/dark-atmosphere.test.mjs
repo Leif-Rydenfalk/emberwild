@@ -20,6 +20,9 @@ const { Creatures } = await import('../src/creatures.js');
 const { W } = await import('../src/weather.js');
 const { SERVICES } = await import('../src/registry.js');
 const { OMEN_HOURS, OMEN_CFG, bellKindFor, tickOmens, resetOmens, omenState, darkOmens } = await import('../src/systems/darkomens.js');
+const { OFFER_CFG, offeringOf, leaveOffering, onDesecrate, resetOfferings, offeringState, offerings } = await import('../src/systems/offerings.js');
+const { WARD_CFG, isWardable, wardNear, tickWards } = await import('../src/systems/wards.js');
+const { Horror } = await import('../src/audio/horror.js');
 
 test('Dying Wick: dreadFlicker matches flicker at dread 0, deepens open flames under dread, and shields lanterns', () => {
   const seed = 0x51ed270b;
@@ -207,4 +210,107 @@ test('Dark Omens: Dusk Bell, Witching Hush and Dawn Relief respect time windows,
     SERVICES.power = prevPower;
     resetOmens();
   }
+});
+
+test('Gravestone Offerings: leaving light/bread/gold eases dread with cooldown, and desecration chills the player', () => {
+  assert.equal(offeringOf('torch').kind, 'light');
+  assert.equal(offeringOf('bread').kind, 'remembrance');
+  assert.equal(offeringOf('gold_ingot').kind, 'gold');
+  assert.equal(offeringOf('dirt'), null);
+
+  resetOfferings();
+  const fxAdded = [], toasts = [], bells = [], bursts = [], events = [];
+  let held = { id: B.torch, count: 2 }, consumed = 0, xpAdded = 0;
+  const g = {
+    ticks: 1000,
+    world: { dim: 0 },
+    player: {
+      pos: { x: 0, y: 65, z: 0 }, dread: 0.7, dead: false, mode: 'survival', pot: { shadow: 0.1 },
+      held: () => held,
+      consumeHeld: (n) => { consumed += n; },
+      addXp: (n) => { xpAdded += n; },
+      fx: { add: (...a) => fxAdded.push(a) },
+    },
+    audio: { play: (n, o) => bells.push([n, o]) },
+    particles: { burst: (...a) => bursts.push(a), glints: () => {} },
+    ui: { toast: (m) => toasts.push(m) },
+    events: { emit: (k, d) => events.push([k, d]) },
+  };
+
+  // light offering eases dread, adds grace + ward, consumes 1, enforces per-bowl cooldown
+  assert.equal(leaveOffering(g, 10, 64, 10), 'light');
+  assert.equal(consumed, 1);
+  assert.ok(g.player.dread < 0.3, 'dread cleared by offering: ' + g.player.dread);
+  assert.ok(fxAdded.some(f => f[0] === 'grace') && fxAdded.some(f => f[0] === 'ward'));
+  assert.equal(leaveOffering(g, 10, 64, 10), 'cooldown', 'same bowl respects cooldown');
+
+  // gold offering on a second bowl grants luck + ward + xp
+  held = { id: B.gold_ingot, count: 1 };
+  assert.equal(leaveOffering(g, 14, 64, 10), 'gold');
+  assert.ok(xpAdded > 0 && fxAdded.some(f => f[0] === 'luck'));
+
+  // save/load round-trip
+  const snap = offerings.save();
+  resetOfferings();
+  assert.equal(offeringState.count, 0);
+  offerings.load(snap);
+  assert.equal(offeringState.count, 2);
+
+  // desecrating a gravestone in survival chills dread & shadow; creative ignores it
+  const d0 = g.player.dread, s0 = g.player.pot.shadow;
+  assert.equal(onDesecrate(g, 10, 64, 10, B.gravestone), true);
+  assert.ok(g.player.dread >= d0 + OFFER_CFG.chillDread - 1e-4);
+  assert.ok(g.player.pot.shadow >= s0 + OFFER_CFG.chillShadow - 1e-4);
+  g.player.mode = 'creative';
+  assert.equal(onDesecrate(g, 10, 64, 10, B.offering_bowl), false);
+  resetOfferings();
+});
+
+test('Soul-Candle Wards: minor undead & ghosts hesitate near skull candles or warded players, bosses ignore them', () => {
+  const ghost = { type: 'ghost', dead: false, pos: { x: 4, y: 65, z: 0 }, vel: { x: 0, y: 0, z: 0 }, def: { hostile: true, undead: true }, fx: { got: [], add(n, l, t) { this.got.push([n, l, t]); } } };
+  const boss = { type: 'warlord', dead: false, pos: { x: 4, y: 65, z: 0 }, vel: { x: 0, y: 0, z: 0 }, def: { hostile: true, undead: true, boss: true }, fx: { got: [], add(n, l, t) { this.got.push([n, l, t]); } } };
+  const farUndead = { type: 'mirewalker', dead: false, pos: { x: 30, y: 65, z: 0 }, vel: { x: 0, y: 0, z: 0 }, def: { hostile: true, undead: true }, fx: { got: [], add(n, l, t) { this.got.push([n, l, t]); } } };
+  assert.equal(isWardable(ghost), true);
+  assert.equal(isWardable(boss), false);
+
+  const skull = B.skull_candle;
+  assert.ok(skull > 0, 'skull_candle registered');
+  const world = { get: (x, y, z) => (x === 3 && y === 65 && z === 0 ? skull : 0) };
+  assert.ok(wardNear(world, 4, 65, 0), 'detects nearby skull candle');
+  const glints = [];
+  const g = {
+    world,
+    player: { pos: { x: 0, y: 65, z: 0 }, fx: { level: () => 0 } },
+    entities: { list: [ghost, boss, farUndead] },
+    particles: { glints: (...a) => glints.push(a) },
+    events: { emit() {} },
+  };
+  assert.equal(tickWards(g), 1);
+  assert.equal(ghost.fx.got.length, 1);
+  assert.equal(ghost.fx.got[0][0], 'slow');
+  assert.ok(ghost.vel.x > 0, 'pushed gently away from skull candle');
+  assert.equal(boss.fx.got.length, 0, 'bosses ignore threshold wards');
+  assert.equal(farUndead.fx.got.length, 0, 'mobs far from player are skipped');
+  assert.ok(glints.length > 0);
+
+  // personal ward effect also hesitates close ghosts without a block
+  const ghost2 = { type: 'ghost', dead: false, pos: { x: 2.5, y: 65, z: 0 }, vel: { x: 0, y: 0, z: 0 }, def: { hostile: true, undead: true }, fx: { got: [], add(n, l, t) { this.got.push([n, l, t]); } } };
+  g.world = { get: () => 0 };
+  g.player.fx.level = (n) => (n === 'ward' ? 1 : 0);
+  g.entities.list = [ghost2];
+  assert.equal(tickWards(g), 1);
+  assert.equal(ghost2.fx.got[0][0], 'slow');
+});
+
+test('Sudden Breath-Hold: Horror.triggerHush drops ambient beds with cooldown', () => {
+  let now = 100;
+  const told = [];
+  const H = new Horror({ now: () => now, L: { x: 0, y: 65, z: 0 } });
+  const g = { player: { pos: { x: 0, y: 65, z: 0 } }, events: { emit: (k, d) => told.push([k, d]) } };
+  assert.equal(H.triggerHush(g, 2.0, 'wail'), true);
+  assert.ok(H.hushUntil >= 102);
+  assert.equal(told.at(-1)[1].kind, 'wail');
+  assert.equal(H.triggerHush(g, 2.0, 'ambush'), false, 'respects cooldown');
+  now = 150; H.t.hush = 0;
+  assert.equal(H.triggerHush(g, 2.0, 'ambush'), true, 'fires again after cooldown');
 });

@@ -50,7 +50,7 @@ AI.ghost = (E, e, c) => {
     gx = c.dx; gz = c.dz;
     // come round behind you: aim a little to your back while far
     if (c.dist > 4) { const bx = Math.sin(p.yaw), bz = Math.cos(p.yaw); gx += bx * 3; gz += bz * 3; }
-    if (c.dist < GHOST.wailAt && !ai.wailed && ai.fade > 0.6) { ai.wailed = true; ai.lunge = 30; playGhost(g, 'wail', { x: e.pos.x, y: e.pos.y + 1.6, z: e.pos.z }, 0.07); }
+    if (c.dist < GHOST.wailAt && !ai.wailed && ai.fade > 0.6) { ai.wailed = true; ai.lunge = 30; g.audio?.horror?.triggerHush?.(g, 1.8, 'wail'); playGhost(g, 'wail', { x: e.pos.x, y: e.pos.y + 1.6, z: e.pos.z }, 0.07); }
     if (ai.lunge > 0) ai.lunge--;
     if (c.dist < GHOST.reach && ai.cd === 0 && Math.abs(c.dy + 0.4) < 2) {
       if (p.hurt(e.def.damage, e.def.display, e.pos, e)) for (const [n, l, t] of GHOST.touch[1]) p.fx?.add?.(n, l, t);

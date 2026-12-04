@@ -68,6 +68,10 @@ export const WATER_SOUNDS = { dive: 'dive', surface: 'surface', bubble: 'bubble'
 // every game event and what it sounds like ('-' with a reason when it is the result of a sound already made)
 export const EVENT_SOUNDS = {
   funeral_bell: '- the bell rings itself on touch (content/relics.js: low bell, heard far)',
+  offering_bowl: '- the offering ritual plays its own chime or ghost whisper (systems/offerings.js)',
+  offering: '- quiet: systems/offerings.js already chimes on an accepted offering and whispers on desecration',
+  omen: '- systems/darkomens.js plays the dusk bell or witching hush directly',
+  ward: '- quiet: visual wick-glint on skull candles and soul lanterns when minor undead hesitate (systems/wards.js)',
   riftTrap: '- the evil castle\'s rift trap plays its own dread ghost call where you land (src/systems/dreadtrap.js playGhost); the castle rooms\' dread is audio/mood.js evil_castle',
   pickup: 'pop + a layer by item class', craft: 'craft (book)', smelt: 'smelt clink (screen open)', mine: '- the break sound (brk)', kill: '- the death voice',
   eat: '- eat/burp at the source', chest: 'chest creak + latch', lore: 'lore bell', flag: 'by flag (FLAG_SOUNDS)', neighbor: 'place / door / beacon on and off',
@@ -101,6 +105,9 @@ export const SYSTEM_SOUNDS = {
   world_sim: 'the world simulation (src/realm): its signs play war drums, horns, bells, hooves (src/realm/signs.js); beacon sites call through audio/callers.js',
   claims: 'relic claims (src/systems/parity/claims.js): a bell when the ritual starts (a low bell when already claimed), a whisper at evil sites; the XP orbs and the claim moment use the existing orb and moments sounds',
   relics: 'bells for the mourning bell (low toll + bell_toll), a whisper for the eclipse lens and at relic places, a bright bell for pilgrim\'s ash',
+  dark_omens: 'dusk bells for living hamlets, belfries and ruined settlements, witching-hush whispers and distant tolls (src/systems/darkomens.js)',
+  offerings: 'warm bell chimes on accepted grave offerings and cold ghost whispers on desecration (src/systems/offerings.js)',
+  wards: '- quiet: visual wick-glint on skull candles and soul lanterns when minor undead hesitate (src/systems/wards.js)',
   audio: 'this engine', provenance: '- it records where things came from; no sound of its own (the crafts and pickups it watches already sound)', dread: 'whisper behind you (ambience.whisper, creepy events -> horror.js), heartbeat and breath through audio.fear(kind, k) (horror.js), its p.dread and evilAt feed the fear meter; the evil mood beds come from mood.js', home_energy: '- state only (the home mood beds come from mood.js)', parity_haunt: 'whisper (a soul collected), shimmer_swell mood (haunted crafting), creepy event sounds and cave moods for the haunting', parity_souls: 'whisper (a soft ghost breath)', parity_remains: '- remains use block break/place and pickup', parity_quality: '- settings only', gleaner_music: 'its own tune (music package)', parity_ai_more: 'door_bang, mob voices', parity_combat: 'shield, hit, crit',
   inhabited: '- the inhabitants bring their own voices (villagers, towns: town.js) and the place beds (mood.js)', danger_scaling: '- it scales the mobs; their voices follow (voices.js), horror.js adds the sub growl and breath when fear is up', attraction: '- a lure is unheard until something comes (mob voices, footfalls)',
   parity_gamepad: '- input only', raider_doors: 'break, door_bang', spawns: '- mobs bring their voices',

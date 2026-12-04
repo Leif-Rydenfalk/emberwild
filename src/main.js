@@ -26,6 +26,8 @@ import './systems/livingshelves.js';   // shelves glow, whisper and quarrel by t
 import './systems/homebread.js';   // food remembers its field and kitchen; your own bread feeds your army
 import './systems/rarenights.js';   // now and then a night with its own moon, warned at dusk
 import './systems/darkomens.js';   // dusk bells, witching hush, pale wicks and dawn relief
+import './systems/offerings.js';   // gravestone offerings & answered wishes (offering bowls)
+import './systems/wards.js';       // skull-candle, soul-lantern & pilgrim's ash threshold wards
 import './villagers/rumor.js';      // a village that heard well of you lights a lantern
 import './villagers/respect.js';    // villager respect, leadership, Grateful trading blessing, commissions & credit
 import './villagers/livedin.js'; // lived-in traces: worn paths, woodpiles burning and restacked, untended fields

@@ -136,7 +136,7 @@ R(33204, 'eclipse_stone', { ...STONE, hardness: 3, light: 2, tex: { top: 'eclips
 R(33205, 'dead_wood', { orient: false, tex: { top: 'dead_wood_top', side: 'dead_wood_side' }, hardness: 2, tool: 'axe', sound: 'wood', display: 'Dead Wood', flammable: true });
 R(33206, 'black_thorns', { orient: false, shape: 'cross', hardness: 0.4, sound: 'grass', icon2d: true, display: 'Black Thorns' });
 R(33207, 'skull_candle', { orient: false, shape: 'boxes', boxes: [[4, 0, 4, 12, 7, 12], [7, 7, 7, 9, 10, 9]], light: 11, hardness: 0.5, tool: 'pick', sound: 'stone', icon2d: true, display: 'Skull Candle' });
-R(33208, 'offering_bowl', { orient: false, shape: 'boxes', boxes: [[3, 0, 3, 13, 3, 13]], light: 4, hardness: 0.5, tool: 'pick', sound: 'stone', icon2d: true, display: 'Offering Bowl' });
+R(33208, 'offering_bowl', { orient: false, shape: 'boxes', boxes: [[3, 0, 3, 13, 3, 13]], light: 4, hardness: 0.5, tool: 'pick', sound: 'stone', icon2d: true, ui: 'offering_bowl', display: 'Offering Bowl' });
 R(33209, 'pilgrim_staff', { orient: false, shape: 'boxes', boxes: [[7, 0, 7, 9, 16, 9]], hardness: 0.3, tool: 'axe', sound: 'wood', icon2d: true, display: 'Pilgrim\'s Staff' });
 R(33210, 'funeral_bell', { orient: false, shape: 'boxes', boxes: [[4, 1, 4, 12, 15, 12]], hardness: 5, tool: 'pick', sound: 'stone', icon2d: true, ui: 'funeral_bell', display: 'Funeral Bell' });
 R(33211, 'colossus_crown', { ...STONE, hardness: 3, display: 'Crown Stone' });
@@ -158,3 +158,9 @@ UI_SCREENS.funeral_bell = (game, be, x, y, z) => {
   game.events?.emit?.('funeral_bell', x, y, z);
 };
 UI_SCREENS.funeral_bell.audioOpen = true;
+
+// leaving an offering in a grave's offering bowl (systems/offerings.js handles the ritual, chime, wicks and grace)
+UI_SCREENS.offering_bowl = (game, be, x, y, z) => {
+  game.events?.emit?.('offering_bowl', x, y, z);
+};
+UI_SCREENS.offering_bowl.audioOpen = true;
