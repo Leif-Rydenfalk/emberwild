@@ -54,6 +54,7 @@ import { biomeGroup as biomeGroupOf } from '../structgen/palette.js';
 import { TIER_XP, profOf } from '../trades.js';
 import { villagerLevel, pidOf, isLocked, setProfession } from '../mobs/folk.js';
 import { gazeTick } from './gaze.js';   // the discreet glance at a stranger
+import { respectStage, cachedStage, respectPose, extraOffersFor, onVillagerHurt, isReservedSeat, highestStage } from './respect.js';
 
 // the clock the budget is kept by: wall time in the game; a test can count only this thread's CPU time
 const wall = () => (globalThis.performance?.now?.() ?? Date.now());
@@ -348,7 +349,7 @@ function upkeep(g, s) {
       g.events?.emit?.('folk', 'built', s.id, j.id);
     }
   }
-  if (vx.jobs.length > 40) vx.jobs = vx.jobs.filter(j => !j.done || j.kind === 'house' || j.kind === 'grow');
+  if (vx.jobs.length > 40) vx.jobs = vx.jobs.filter(j => !j.done || j.kind === 'house' || j.kind === 'grow' || j.kind === 'project');
 }
 
 // ---------- store chests, the camp, roads ----------
@@ -939,8 +940,8 @@ function goalFor(g, s, v, act, e) {
   const vx = s.vx, sv = vx.survey, store = vx.stores[0] || vx.pots[0] || vx.hearths[0] || s.bell;
   switch (act.name) {
     case 'sleep': case 'shelter': return [v.bed || s.bell, 1.4];
-    case 'rest': {   // one seat (or the fire) chosen now, when the rest begins
-      const seat = pickSeat(s, v, e); if (seat) { claimSeat(s, v, seat); act.seat = seat; return [[seat[0], seat[1], seat[2]], 1.3]; }
+    case 'rest': {   // one seat (or the fire) chosen now, when the rest begins; Champion/Leader's seat is kept free
+      const seat = pickSeat(s, v, e); if (seat && !isReservedSeat(g, s, seat)) { claimSeat(s, v, seat); act.seat = seat; return [[seat[0], seat[1], seat[2]], 1.3]; }
       const w = pickWarm(s, e); if (w) { act.warm = w; return [w, 1.8]; }
       return null;
     }
@@ -965,6 +966,11 @@ function restTick(g, s, v, e, c, act) {
   if (act.seat) {
     const id = g.world.get(act.seat[0], act.seat[1], act.seat[2]);
     if (!isSeat(id)) { freeSeat(s, v); e.sit = false; v.act = null; return { mx: 0, mz: 0 }; }
+    // A.3: at Champion/Leader standing, yield a table seat politely when the leader steps close
+    const pp = g.player?.pos;
+    if (pp && Math.hypot(pp.x - e.pos.x, pp.z - e.pos.z) < 3.5 && cachedStage(g, s.id) >= 3) {
+      freeSeat(s, v); standUp(e); v.act = null; e.bow = 0.55; c.face(pp.x - e.pos.x, pp.z - e.pos.z); return { mx: 0, mz: 0 };
+    }
     const [fx, fz] = sitOn(e, act.seat, id, v.fid); c.face(fx, fz);
   } else if (act.warm) c.face(act.warm[0] + 0.5 - e.pos.x, act.warm[2] + 0.5 - e.pos.z);
   heal(e, g.ticks + v.fid);
@@ -1122,17 +1128,31 @@ AI.folk = (E, e, c) => {
   // a stranger passing: a discreet glance, not a turn of the body (gaze.js); a greeting (they face you, nod, murmur)
   // only when you stop beside them a while; never when afraid, asleep, at night or on the way to bed
   const g = c.game, busy = v.act?.name === 'flee' || v.act?.name === 'defend' || v.act?.name === 'sleep' || v.act?.name === 'shelter' || (g.daylight ?? 1) < 0.5 || !!e.mesh?.rotation?.x || !!v.fearful || !!e.vai?.threat;
+  // A.8: village runner sprinting to fetch the leader when monsters approach
+  if (e.respectRunner) {
+    const rr = e.respectRunner, pp = g.player?.pos;
+    if (g.ticks > rr.until || !pp || g.player?.dead) { e.respectRunner = null; }
+    else {
+      const dx = pp.x - e.pos.x, dz = pp.z - e.pos.z, d = Math.hypot(dx, dz);
+      if (d > 4.5) { if (e.ai) e.ai.spd = 1.35; c.face(dx, dz); return { mx: dx, mz: dz }; }
+      if (!rr.warned) { rr.warned = true; e.attackAnim = 5; g.particles?.glints?.(e.pos.x, e.pos.y + 2.1, e.pos.z, 0xffd870, 6, 0.4); }
+      c.face(rr.bell[0] - e.pos.x, rr.bell[2] - e.pos.z); return { mx: 0, mz: 0 };
+    }
+  }
+  const rStage = v.sid ? cachedStage(g, v.sid) : 0;
   let gz = null;
   if (!(v.trading > g.ticks)) {
     const p = g.player?.dead ? null : g.player?.pos;
     if (PV.t !== g.ticks) { PV.t = g.ticks; PV.v = p && PV.x !== undefined ? Math.hypot(p.x - PV.x, p.z - PV.z) : 0; PV.x = p?.x; PV.z = p?.z; }
-    gz = gazeTick(e, { now: g.ticks, p, pv: PV.v, others: e.vai?.others || 0, busy: busy || v.baby });
+    gz = gazeTick(e, { now: g.ticks, p, pv: PV.v, others: e.vai?.others || 0, busy: busy || v.baby, respect: rStage });
+    if (rStage > 0) respectPose(g, e, c.dist, busy, rStage);
+    else if (e.bow) e.bow = 0;
     if (gz.greet) { e.attackAnim = 4; g.audio?.mob?.('hearthfolk', 'idle', c.dist); g.events?.emit?.('folk', 'greet', v); }
     if (gz.whisper) g.events?.emit?.('folk', 'whisper', v, e);   // a murmur to a neighbour, hushed (audio/folk.js whisper)
     if (gz.facing) { c.face(c.dx, c.dz); return { mx: 0, mz: 0 }; }
     if (gz.back) { if (e.ai) e.ai.spd = 0.45; return { mx: gz.back[0], mz: gz.back[1] }; }   // a half step back, still facing their way
     if (gz.stop && !busy) return { mx: 0, mz: 0 };
-  } else e.look = null;
+  } else { e.look = null; e.bow = 0; }
   const t0 = now();
   let r = null;
   try { r = live(E, e, c, c.game, v); } finally { const dt = now() - t0, P = meter(c.game); P.ms += dt; P.tickMs += dt; if (P.tickMs > P.worst) P.worst = P.tickMs; }
@@ -1147,6 +1167,20 @@ FOLK_HOOKS.restock = (s, v) => restocked(s, v);
 FOLK_HOOKS.canTrade = (s, v) => !(v.fearful || (s?.dormant && (s.vx?.dorm?.stage ?? 0) < 2));
 // trade kicks life: each trade adds to the place's prosperity (bounded in trade.js), joins it to the trader's realm
 // and is light for the world arc. Classic prices and XP are untouched.
+FOLK_HOOKS.hurt = (g, e) => onVillagerHurt(g, e, false);
+FOLK_HOOKS.openTrade = (s, v, g) => {
+  const grateful = g.player?.fx?.level?.('grateful') || 0;
+  let stage = 0;
+  if (v.honourCaravan) stage = Math.max(3, highestStage(g));
+  else if (v.wayfarer) stage = v.heardRescue ? Math.min(2, v.heardRescue) : 0;
+  else if (s || v.sid) stage = respectStage(g, s ? s.id : v).stage;
+  v._respectStage = stage;
+  v._grateful = grateful;
+  v._savedByPlayer = !!(v.savedBy && Object.keys(v.savedBy).length);
+  v._extraOffers = v.wayfarer ? [] : extraOffersFor(g, s, v);
+  for (const o of v.offers || []) { o.stage = stage; o.grateful = grateful; }
+  for (const o of v._extraOffers) { o.stage = stage; o.grateful = grateful; o.hero = v.wayfarer ? 0 : (g.player?.fx?.level?.('hero') || 0); }
+};
 FOLK_HOOKS.trade = (s, v, g) => {
   const vx = vxOf(s, g?.ticks || 0);
   vx.trades = (vx.trades || 0) + 1; vx.boost = Math.min(0.25, (vx.boost || 0) + 0.01); vx.realm[pkey(g)] = true;

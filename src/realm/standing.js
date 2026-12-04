@@ -71,6 +71,10 @@ export const DEEDS = {
   defend: { r: 0.3, t: 0.35, f: 0.05, k: 0.4, rumour: 0.7 },                 // a settlement defended from an army
   raid_won: { r: 0.2, t: 0.25, f: 0.03, k: 0.3, rumour: 0.5 },
   protect: { r: 0.015, t: 0.02, k: 0.02, rumour: 0.05 },                    // a monster slain at their door
+  rescue: { r: 0.08, t: 0.09, k: 0.1, rumour: 0.35 },                       // a monster slain in sight of villagers (witnessed rescue)
+  feast_thanks: { r: 0.14, t: 0.16, k: 0.18, rumour: 0.55 },                // a great rescue celebrated with a village feast
+  abandon_raid: { r: -0.14, t: -0.22, f: 0.04, rumour: 0.45 },              // abandoned a village in a raid
+  harm_warn: { r: -0.02, t: -0.05, f: 0.06, rumour: 0.05 },                 // first strike on a villager: warning before full fallout
   gift: { r: 0.03, t: 0.07, k: 0.08, rumour: 0.1 },                         // per unit of value
   trade: { r: 0.01, t: 0.03, k: 0.05, rumour: 0.05 },
   heal: { r: 0.08, t: 0.15, k: 0.12, rumour: 0.3 },                         // a turned one cured, a wound tended

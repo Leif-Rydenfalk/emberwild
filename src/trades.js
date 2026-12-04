@@ -171,19 +171,40 @@ export function bookPrice(ench, r = Math.random) {
   return Math.min(64, 2 + 3 * lvl + Math.floor(r() * (5 + lvl * 10)));
 }
 // The price of the first payment item. Classic offers (they carry `mult`):
-//   base + max(0, floor(base * demand * mult)) - floor(rep * mult) - hero cut, clamped to 1..64,
+//   base + max(0, floor(base * demand * mult)) - floor(rep * mult) - hero cut - standing cut - grateful cut, clamped to 1..64,
 //   hero cut = max(1, floor((0.3 + 0.0625 * (level - 1)) * base)) while the player carries the hero mark.
+//   standing cut (villagers/respect.js): stage 1..4 -> 5%, 12%, 20%, 28% off; grateful I..V -> 15%..35% off.
 // Offers from before the thirteen trades (no `mult`) keep the old gentle rule.
-export function price(o, rep = 0, hero = o.hero || 0) {
+const STAGE_CUT = [0, 0.05, 0.12, 0.20, 0.28];
+export function price(o, rep = 0, hero = o.hero || 0, extra = null) {
   const base = o.give.n;
+  const stage = Math.max(0, Math.min(4, (extra?.stage ?? o.stage ?? 0) | 0));
+  const grateful = Math.max(0, Math.min(5, (extra?.grateful ?? o.grateful ?? 0) | 0));
   if (o.mult === undefined) {
     const demand = Math.max(0, Math.floor(base * o.demand * 0.05));
     const discount = Math.floor(Math.max(-10, Math.min(30, rep)) / 10);
-    return Math.max(1, Math.min(64, base + demand - discount));
+    let p = base + demand - discount;
+    if (stage > 0) p -= stage >= 2 ? Math.max(1, Math.floor(STAGE_CUT[stage] * base)) : Math.floor(STAGE_CUT[stage] * base);
+    if (grateful > 0) p -= Math.max(1, Math.floor(Math.min(0.35, 0.15 + 0.05 * (grateful - 1)) * base));
+    return Math.max(1, Math.min(64, p));
   }
   let p = base + Math.max(0, Math.floor(base * (o.demand || 0) * o.mult)) - Math.floor(rep * o.mult);
   if (hero > 0) p -= Math.max(1, Math.floor((0.3 + 0.0625 * (hero - 1)) * base));
+  if (stage > 0) p -= stage >= 2 ? Math.max(1, Math.floor(STAGE_CUT[stage] * base)) : Math.floor(STAGE_CUT[stage] * base);
+  if (grateful > 0) p -= Math.max(1, Math.floor(Math.min(0.35, 0.15 + 0.05 * (grateful - 1)) * base));
   return Math.max(1, Math.min(64, p));
+}
+// What the player receives from an offer: standing stage and the Grateful buff raise returns (especially when selling to folk).
+export function takeAmount(o, stage = o.stage || 0, grateful = o.grateful || 0) {
+  let n = o.take?.n || 1;
+  const st = Math.max(0, Math.min(4, stage | 0)), gr = Math.max(0, Math.min(5, grateful | 0));
+  if (o.buy) {
+    if (st >= 4 && gr >= 3) n += 2;
+    else if (st >= 3 || gr >= 2) n += 1;
+  } else if (n > 1 && st >= 4 && gr >= 2) {
+    n += 1;
+  }
+  return Math.max(1, Math.min(64, n));
 }
 // restock: uses reset; demand rises for offers used more than half their uses and falls otherwise (classic
 // demand += uses - (max - uses)), never below zero so the folk forgive a glut within a few days

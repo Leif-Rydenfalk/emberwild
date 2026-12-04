@@ -26,6 +26,7 @@ import './systems/livingshelves.js';   // shelves glow, whisper and quarrel by t
 import './systems/homebread.js';   // food remembers its field and kitchen; your own bread feeds your army
 import './systems/rarenights.js';   // now and then a night with its own moon, warned at dusk
 import './villagers/rumor.js';      // a village that heard well of you lights a lantern
+import './villagers/respect.js';    // villager respect, leadership, Grateful trading blessing, commissions & credit
 import './villagers/livedin.js'; // lived-in traces: worn paths, woodpiles burning and restacked, untended fields
 import './mobs/raiders.js';   // WP5 raiders and patrols
 import './mobs/realm.js';     // WP5 Ember Realm, void and deep mobs

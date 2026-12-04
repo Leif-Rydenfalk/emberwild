@@ -23,6 +23,7 @@ export const DEEDS = {
   place: 1,          // x block value (1 + 20 x wealth power + essence)
   xp: 0.5,           // per experience point
   kill: 5, boss: 500, raid: 200, trade: 3, discovery: 20, house: 50, smelt: 0.5, craft: 1,
+  rescue: 25, leadership: 80, feast: 60,   // saving villagers in sight, rising as their leader, village feasts of thanks
   flag: { house: 50, boss: 500, raidWon: 200, crystals: 150, enchanted: 10, smithed: 15, brewed: 5, voidGate: 200, emberGate: 100, visited1: 100, visited2: 200, disc: 5, brushed: 5, undying: 30 },
 };
 export const POT_K = 50, POT_C = 8;   // baseline = L / (L + C), L = ln(1 + points / K): 50 pts 0.08, 5k 0.37, 1M 0.55

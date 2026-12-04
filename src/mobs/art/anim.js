@@ -30,7 +30,7 @@ function sitAngle(m) {
 }
 export function animate(e, m, t, g, alpha = 1) {
   const sp = m.sp, root = m.root, inner = m.inner, id = e.id || 0;
-  const U = e.anim || (e.anim = { spd: 0, dist: 0, hy: 0, hp: 0, graze: 0, atk: 0, cd: 0, aa: 0, sit: 0, swim: 0, climb: 0, baby: null, sheared: null, collar: null });
+  const U = e.anim || (e.anim = { spd: 0, dist: 0, hy: 0, hp: 0, graze: 0, bow: 0, atk: 0, cd: 0, aa: 0, sit: 0, swim: 0, climb: 0, baby: null, sheared: null, collar: null });
   const dt = U.t === undefined ? 1 / 60 : clamp(t - U.t, 0, 0.1); U.t = t;
   if (e.elite && !U.elite) { U.elite = true; applyElite(e, m); }   // named champions: crown, warm glow, pennant
   if (e.ind && U.ind !== e.ind) { U.ind = e.ind; applyLook(e, m); U.baby = null; m.evilS = 1; U.evil = undefined; }   // the individual: build, age, scars (individual.js)
@@ -152,6 +152,7 @@ export function animate(e, m, t, g, alpha = 1) {
     if (sp.peck && U.spd < 0.3 && !interested && e.onGround) { const q = (t * 0.3 + id * 0.73) % 1; gz = q < 0.12 ? 1 : 0; }
     if (CHARGERS.has(e.type) && U.spd > 2.5 && (e.def?.hostile || e.ai?.angry > 0 || e.ai?.target)) { tp = -0.45; ty *= 0.3; }
     U.graze += (gz - U.graze) * k(3.5);
+    U.bow = (U.bow || 0) + ((e.bow || 0) - (U.bow || 0)) * k(6);
     U.hy += (ty - U.hy) * k(7); U.hp += (tp - U.hp) * k(7);
     const u = h.userData, r0 = u.r0 || h.rotation, neck = m.parts?.neck;
     const chew = U.graze > 0.6 ? Math.sin(t * 14) * 0.06 : 0;
@@ -161,10 +162,10 @@ export function animate(e, m, t, g, alpha = 1) {
       neck.rotation.x = nu.r0.x - U.graze * 1.05 + U.hp * 0.3 * (1 - U.graze) - bite * 0.3;
       neck.rotation.y = nu.r0.y + U.hy * 0.5 * (1 - U.graze);
       h.rotation.y = r0.y + U.hy * 0.5 * (1 - U.graze);
-      h.rotation.x = r0.x + U.hp * 0.4 * (1 - U.graze) + chew;
+      h.rotation.x = r0.x + U.hp * 0.4 * (1 - U.graze) + chew - U.bow * 0.55;
     } else {
       h.rotation.y = r0.y + U.hy * (1 - U.graze);
-      h.rotation.x = r0.x + U.hp * (1 - U.graze) - U.graze * (sp.peck ? 1.1 : 0.9) + chew - bite * 0.35 - (U.sit > 0.01 && m.legs.length === 4 ? U.sit * sitAngle(m) * 0.85 : 0);   // a sitting pet keeps its head level
+      h.rotation.x = r0.x + U.hp * (1 - U.graze) - U.graze * (sp.peck ? 1.1 : 0.9) + chew - bite * 0.35 - U.bow * 0.55 - (U.sit > 0.01 && m.legs.length === 4 ? U.sit * sitAngle(m) * 0.85 : 0);   // a sitting pet keeps its head level
       if (u.p0) { h.position.y = u.p0.y - U.graze * (sp.peck ? 0.12 : 0.22) + Math.sin(t * 2.2 + id) * 0.008; h.position.z = u.p0.z - bite * 0.12; }
     }
     const baby = (e.age < 0) || !!e.folk?.baby || !!e.young;
@@ -254,6 +255,7 @@ export function animate(e, m, t, g, alpha = 1) {
       sr = th * U.sit; sy = (0.15 * H - yh) * U.sit; sz = (hz - zh) * U.sit;
     }
     if (U.sit > 0.01 && m.legs.length === 2) sy = -(m.legLen || 0.7) * 0.8 * U.sit;   // a seated person: the hips come down onto the seat (feet are at its top)
+    if ((U.bow || 0) > 0.01 && U.sit < 0.05 && m.legs.length === 2) sr -= U.bow * 0.28;   // respectful bow toward a leader/protector
     inner.rotation.x = sr; inner.position.y = iy + (m.legOff || 0) + sy; inner.position.z = sz;
   }
   // a species' own motion on top of the shared rig (the bellward's weight, slow head and slam: species/golem.js)

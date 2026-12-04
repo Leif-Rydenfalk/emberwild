@@ -28,6 +28,8 @@ export const EFFECTS = {
   gloom: { glyph: 'ᛟ', color: '#101018', bad: true },  // darkness pulses (deep-dark hunter)
   absorption: { glyph: 'ᚷ', color: '#f0c030' },     // golden extra hearts, eaten first
   luck: { glyph: 'ᚱ', color: '#40c060' },
+  grateful: { glyph: 'ᛦ', color: '#f5c85c', good: true }, // villagers' trading blessing after a witnessed rescue
+  hero: { glyph: 'ᛨ', color: '#ffe07a', good: true },     // hero of the settlement after winning a raid
   omen: { glyph: 'ᛝ', color: '#5a2a3a', bad: true }, // raid omen (WP5 reads it)
   heal: { glyph: 'ᛡ', color: '#ff3a5a', instant: true },
   harm: { glyph: 'ᛣ', color: '#5a1020', instant: true, bad: true },

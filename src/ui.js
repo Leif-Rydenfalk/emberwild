@@ -7,7 +7,8 @@ import { statDef } from './materials.js';
 import { ADV, BY_ID } from './advancements.js';
 import { BY_NAME } from './blocks.js';
 import { ENCHANTS, ENCH_BY_KEY, rollEnchants, enchantName, anvilCombine, grind, countBookshelves, migrateStack, applyOffer, nextSeed, enchantability, sigil, roman, playerGrowth, growField, luckField, canTable } from './enchant.js';
-import { price } from './trades.js';
+import { price, takeAmount } from './trades.js';
+import { STAGE_LABELS, canUseCredit, recordDebt, repayDebt, debtOf, creditLimit, activeCommission, commissionBlueprint, placeCommission, collectCommission } from './villagers/respect.js';
 import { stampBought } from './magic/identity.js';   // bought gear: the villager's own make, one of a kind per sale
 import { EFFECTS } from './effects.js';
 import { RULES } from './rules.js';
@@ -2122,28 +2123,87 @@ export class UI {
     scr.quickMove = (arr, i, src = arr) => { const st = arr[i]; if (!st) return; const l = src === slots ? this.toInv(st) : ok(st) ? this.moveInto(st, slots, slots[0] ? 1 : 0, 2) : st.n; if (!l) arr[i] = null; recompute(); };
     scr.onClose = () => { for (const st of slots) this.giveBack(st); };
   }
-  // no words from the folk: just what they want and what they give
+  // no words from the folk: just what they want and what they give (plus leadership honours, credit & commissions)
   tradeScreen(v) {
     const g = this.game, p = g.player, panel = $('div', 'panel trade'), redraws = [];
     const list = $('div', 'trade-list');
+    const roman = n => ['', 'I', 'II', 'III', 'IV', 'V'][n] || String(n);
     const draw = () => {
       list.innerHTML = '';
-      v.offers.forEach((o) => {
-        const cost = price(o, v.rep || 0), out = o.uses >= o.max;
-        const row = $('div', 'trade-row' + (out ? ' out' : ''));
-        row.append(this.slotEl({ id: o.give.id, n: cost }), ...(o.give2 ? [this.slotEl(o.give2)] : []), $('div', 'arrow', out ? '&#10006;' : '&#10140;'), this.slotEl(o.take));
+      const stage = v._respectStage || 0, grateful = v._grateful || 0;
+      const sid = v.sid || null;
+      const debt = sid ? debtOf(g, sid) : 0, cLim = sid ? creditLimit(g, sid) : 0;
+      const allOffers = [...(v.offers || []), ...(v._extraOffers || [])];
+      allOffers.forEach((o) => {
+        const cost = price(o, v.rep || 0, o.hero || 0, { stage, grateful }), out = o.uses >= o.max;
+        const outN = takeAmount(o, stage, grateful);
+        const isEmerald = BY_NAME.lumen_shard !== undefined && o.give.id === BY_NAME.lumen_shard;
+        const have1 = p.count(o.give.id), short = Math.max(0, cost - have1);
+        const onCredit = !out && isEmerald && short > 0 && canUseCredit(g, sid, short);
+        const tag = o.specialTag ? ` special-${o.specialTag}` : '';
+        const row = $('div', 'trade-row' + (out ? ' out' : '') + tag + (onCredit ? ' credit' : ''));
+        const takeStack = outN === o.take.n ? o.take : { ...o.take, n: outN };
+        row.append(this.slotEl({ id: o.give.id, n: cost }), ...(o.give2 ? [this.slotEl(o.give2)] : []), $('div', 'arrow', out ? '&#10006;' : '&#10140;'), this.slotEl(takeStack));
+        if (o.specialTag) {
+          const badge = { saved: '★', deed: '⚔', leader: '♛', caravan: '◈' }[o.specialTag] || '★';
+          row.append($('span', 'trade-tag', badge));
+        }
+        if (onCredit) row.append($('span', 'trade-credit-note', `+${short} credit`));
         row.onclick = () => {
-          if (out || p.count(o.give.id) < cost || (o.give2 && p.count(o.give2.id) < o.give2.n)) { g.audio.play('click'); return; }
-          p.take(o.give.id, cost); if (o.give2) p.take(o.give2.id, o.give2.n);
+          if (out || (o.give2 && p.count(o.give2.id) < o.give2.n)) { g.audio.play('click'); return; }
+          const curHave = p.count(o.give.id), curShort = Math.max(0, cost - curHave);
+          if (curShort > 0) {
+            if (!(isEmerald && canUseCredit(g, sid, curShort))) { g.audio.play('click'); return; }
+            if (curHave > 0) p.take(o.give.id, curHave);
+            recordDebt(g, sid, curShort);
+          } else {
+            p.take(o.give.id, cost);
+          }
+          if (o.give2) p.take(o.give2.id, o.give2.n);
           const ench = o.take.ench ?? o.ench;   // offers keep the enchantment on the item (or on the offer, older saves)
-          this.giveBack(stampBought(migrateStack({ ...o.take, ...(ench ? { ench: { ...ench } } : {}) }), v, o));
-          o.uses++; v.xp = (v.xp || 0) + o.xp; v.rep = (v.rep || 0) + 1; { const tx = 3 + Math.floor(Math.random() * 4); this.game.xpOrbs ? this.game.xpOrbs(tx) : p.addXp(tx); }   // classic: 3-6 XP per trade
+          const bought = { ...o.take, n: outN, ...(ench ? { ench: { ...ench } } : {}) };
+          this.giveBack(stampBought(migrateStack(bought), v, o));
+          o.uses++; v.xp = (v.xp || 0) + (o.xp || 2); v.rep = (v.rep || 0) + 1; { const tx = 3 + Math.floor(Math.random() * 4); this.game.xpOrbs ? this.game.xpOrbs(tx) : p.addXp(tx); }   // classic: 3-6 XP per trade
           g.events.emit('trade', v, o);
           g.entities.villagerLevel?.(v);
           g.audio.play('pop'); draw(); this.refresh();
         };
         list.appendChild(row);
       });
+      // Commissions (B.8): order or collect a named masterwork item
+      const comm = activeCommission(g, v);
+      if (comm) {
+        const ready = (g.ticks | 0) >= comm.due;
+        const cRow = $('div', 'trade-row trade-comm' + (ready ? ' ready' : ' out'));
+        cRow.append($('span', 'trade-comm-txt', ready ? `♛ Collect: ${comm.name}` : `⏳ Crafting: ${comm.name}`));
+        if (ready) cRow.onclick = () => { if (collectCommission(g, v)) { draw(); this.refresh(); } };
+        list.appendChild(cRow);
+      } else {
+        const bp = commissionBlueprint(v, stage);
+        if (bp && BY_NAME.lumen_shard !== undefined) {
+          const cRow = $('div', 'trade-row trade-comm');
+          cRow.append(this.slotEl({ id: BY_NAME.lumen_shard, n: bp.cost }), $('div', 'arrow', '&#10140;'), $('span', 'trade-comm-txt', `Order: ${bp.label}`));
+          cRow.onclick = () => { const r = placeCommission(g, v); if (r.ok) { draw(); this.refresh(); } else g.audio.play('click'); };
+          list.appendChild(cRow);
+        }
+      }
+      // Debt repayment row (B.7)
+      if (debt > 0 && BY_NAME.lumen_shard !== undefined) {
+        const dRow = $('div', 'trade-row trade-debt');
+        const canPay = Math.min(debt, p.count(BY_NAME.lumen_shard));
+        dRow.append($('span', 'trade-comm-txt', `Debt: ${debt}/${cLim} ◈` + (canPay > 0 ? ` — Click to repay ${canPay}` : '')));
+        if (canPay > 0) dRow.onclick = () => { p.take(BY_NAME.lumen_shard, canPay); repayDebt(g, sid, canPay); g.audio.play('pop'); draw(); this.refresh(); };
+        list.prepend(dRow);
+      }
+      // Subtle leadership / Grateful banner when respected
+      if (stage > 0 || grateful > 0 || v._savedByPlayer || v.honourCaravan) {
+        const parts = [];
+        if (v.honourCaravan) parts.push('◈ Honour Caravan');
+        else if (stage > 0) parts.push(STAGE_LABELS[stage]);
+        if (grateful > 0) parts.push(`ᛦ Grateful ${roman(grateful)}`);
+        if (v._savedByPlayer && v.name) parts.push(`★ ${v.name}`);
+        list.prepend($('div', 'trade-honor', parts.join('  ·  ')));
+      }
       const bar = $('div', 'trade-xp'), fill = $('div'); fill.style.width = Math.min(100, ((v.xp || 0) / ([10, 70, 150, 250, 250][v.tier] || 250)) * 100) + '%'; bar.appendChild(fill); list.prepend(bar);
     };
     draw();

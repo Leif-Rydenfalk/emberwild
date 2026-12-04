@@ -193,7 +193,7 @@ export function dress(e, prof) {
 // beds: the foot half of any two-block bed (and the old one-block bed, which is the same id as a +z foot)
 export const isBedFoot = id => id > 0 && (BLOCKS[id]?.bed?.part === 0 || BLOCKS[id]?.bedPart === 0);   // the 16 coloured cots (content/parity.js) mark the foot with bedPart
 // the villagers package (src/villagers) plugs in here: rep(s, v) -> extra reputation for prices, restock(s, v)
-export const FOLK_HOOKS = { rep: null, restock: null, canTrade: null, trade: null };   // canTrade(s, v, g) -> false: not yet; trade(s, v, g) after each trade
+export const FOLK_HOOKS = { rep: null, restock: null, canTrade: null, trade: null, openTrade: null, hurt: null };   // canTrade(s, v, g) -> false: not yet; trade(s, v, g) after each trade; openTrade(s, v, g) before trade UI; hurt(g, e) when player strikes a folk
 export const folkEntity = fid => ents.get(fid);
 const def = (name, o) => (MOBS[name] = Object.assign({ display: name, w: 0.6, h: 1.7, health: 20, speed: 0.07, xp: 0, dims: [0], drops: [] }, o));
 
@@ -299,7 +299,10 @@ AI.folk = (E, e, c) => {
   const g = c.game, v = e.folk, ai = e.ai, p = g.player;
   if (!v) return wander(e, c);
   if (e.health < (ai.hp ?? e.health)) {                                   // hurt: by a mob, or by the player
-    if (!(e.lastHitAt >= g.ticks - 2) && c.dist < 6) { const pid = pidOf(g); gossipV(v, pid).add('minor_negative', 25); if (v.sid) gossipAdd(v.sid, 'minor_negative', 5, pid); }
+    if (!(e.lastHitAt >= g.ticks - 2) && (c.dist < 6 || e.playerHitAt >= g.ticks - 4)) {
+      const pid = pidOf(g); gossipV(v, pid).add('minor_negative', 25); if (v.sid) gossipAdd(v.sid, 'minor_negative', 5, pid);
+      FOLK_HOOKS.hurt?.(g, e);
+    }
     ai.panic = 120;
   }
   ai.hp = e.health;
@@ -352,6 +355,7 @@ function interact({ game: g, ent: e, stack }) {
   v.rep = v.wayfarer ? 0 : tradeRep(s, v, pidOf(g)) + (FOLK_HOOKS.rep?.(s, v) || 0);
   const hero = v.wayfarer ? 0 : (g.player?.fx?.level?.('hero') || 0);
   for (const o of v.offers) o.hero = hero;
+  FOLK_HOOKS.openTrade?.(s, v, g);
   v.trading = g.ticks + 600;
   g.ui.tradeScreen(v);
 }

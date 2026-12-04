@@ -27,15 +27,17 @@ const span = (r, [a, b]) => a + Math.floor(r() * (b - a + 1));
 // one tick of a villager's attention. o: { now, p (player pos), pv (player moved this tick, blocks), others (folk
 // within 4), rnd, busy (asleep, fleeing, night: no greeting) }. Returns { stop, back: [mx, mz] | null, greet, whisper }.
 export function gazeTick(e, o) {
-  const G = GAZE, now = o.now, r = o.rnd || Math.random;
+  const G = GAZE, now = o.now, r = o.rnd || Math.random, respect = o.respect || 0;
   const z = e.gz || (e.gz = { s: 'idle', t: 0, next: 0, n: 0, still: 0, greet: 0, greetEnd: 0, stop: 0, back: 0 });
   const out = { stop: false, back: null, greet: false, whisper: false };
   const p = o.p;
   if (!p) { e.look = null; z.s = 'idle'; return out; }
   const dx = p.x - e.pos.x, dz = p.z - e.pos.z, d = Math.hypot(dx, dz), dy = Math.abs(p.y - e.pos.y);
-  // a greeting: only for someone who stopped beside them (passing by is not a visit)
-  z.still = d < G.greetR && dy < 2 && (o.pv ?? 0) < 0.03 ? z.still + 1 : 0;
-  if (!o.busy && z.still >= G.greetStill && !(z.greet > now)) { z.greet = now + span(r, G.greetEvery); z.greetEnd = now + G.greetFor; out.greet = true; }
+  // a greeting: strangers only when you stop beside them; respected leaders/protectors get a prompt bow & greeting
+  const needStill = respect >= 2 ? 4 : G.greetStill;
+  const gR = respect >= 2 ? 4.4 : G.greetR;
+  z.still = d < gR && dy < 2 && ((o.pv ?? 0) < 0.03 || respect >= 3) ? z.still + 1 : 0;
+  if (!o.busy && z.still >= needStill && !(z.greet > now)) { z.greet = now + span(r, G.greetEvery); z.greetEnd = now + G.greetFor; out.greet = true; }
   if (z.greetEnd > now) { e.look = { x: p.x, y: p.y + 1.6, z: p.z }; e.lookMax = 1.1; out.stop = true; out.facing = true; return out; }
   // the wary moment after a close first glance
   if (z.stop > now) out.stop = true;
@@ -47,7 +49,8 @@ export function gazeTick(e, o) {
     case 'wait': if (now >= z.t) {
       if (!seen) { z.s = 'idle'; z.next = now + 20; break; }
       z.s = 'look'; z.t = now + span(r, G.look); z.n++;
-      if (z.n === 1 && d < G.close) { z.stop = now + G.pause; z.back = now + G.pause + G.back; out.stop = true; }
+      if (z.n === 1 && d < G.close && respect < 1) { z.stop = now + G.pause; z.back = now + G.pause + G.back; out.stop = true; }
+      else if (z.n === 1 && d < G.close && respect >= 2) { z.stop = now + G.pause; out.stop = true; }
       if (o.others > 0 && r() < G.whisper) out.whisper = true;
     } break;
     case 'look': if (now >= z.t) {

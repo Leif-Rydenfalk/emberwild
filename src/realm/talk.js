@@ -29,6 +29,8 @@ import { sealedOf, postItem } from './items.js';
 import { orderByHand } from './orders.js';
 import { isSignificant, identity } from './places.js';
 import { returnHeirloom } from './heirlooms.js';
+import { respectStage, activeCommission, collectCommission, debtOf, repayDebt, requestVillageProject, memoryLine, folkName } from '../villagers/respect.js';
+import { recruit } from '../army/followers.js';
 
 export const TALK = { say: 3200, giftWorth: { lumen_shard: 1, gold_ingot: 0.6, gold_nugget: 0.08, skycrystal: 2.5, bread: 0.15, steak: 0.15, baked_potato: 0.1, iron_ingot: 0.3 } };
 // held thing -> the spoken order it shows
@@ -79,6 +81,39 @@ export function talk(g, e, stack) {
   }
   // an heirloom of their family, brought home (heirlooms.js)
   if (stack && e.folk && returnHeirloom(g, e, stack, who)) { say(g, e, thanks(g.ticks), 'warm'); R.dirty = true; return true; }
+  // B.8: collect a ready commission directly on talk
+  if (e.folk) {
+    const comm = activeCommission(g, e.folk);
+    if (comm && (g.ticks | 0) >= comm.due) { collectCommission(g, e.folk); say(g, e, `Here is your ${comm.name}.`, 'warm'); return true; }
+  }
+  // B.7: emerald gifted while owing village debt repays debt first
+  if (name === 'lumen_shard' && e.folk?.sid && debtOf(g, e.folk.sid) > 0) {
+    p.consumeHeld(1);
+    const rep = repayDebt(g, e.folk.sid, 1);
+    say(g, e, rep.cleared ? 'Your word is gold. The debt is paid.' : `${rep.remaining} still owed. We trust you.`, 'warm');
+    return true;
+  }
+  // A.5: from Protector onward, villagers volunteer to follow/guard/carry for free when shown a shield or chest
+  if (e.folk && !e.folk.baby && !e.folk.wayfarer && !e.folk.simple && (name === 'shield' || name === 'chest' || name === 'bundle')) {
+    const { stage } = respectStage(g, e.folk.sid || e);
+    if (stage >= 2 || e.folk.savedBy) {
+      const r = recruit(g, e, Math.random, { paid: true });
+      if (r === 'ok') { say(g, e, `${folkName(e.folk)} steps up beside you: "I will walk with you."`, 'yes'); return true; }
+      if (r === 'few') { say(g, e, 'Too few of us are left to spare a hand.', 'no'); return true; }
+      if (r === 'cap') { say(g, e, 'Your band is already full.', 'no'); return true; }
+    } else {
+      say(g, e, 'Prove yourself to our village first.', 'no');
+      return true;
+    }
+  }
+  // A.6: voice in the village — direct request for a watch post (fence) or farm (hoe)
+  if (e.folk?.sid && name && /^(oak_fence|iron_hoe|stone_hoe|wooden_hoe|skycrystal_hoe)$/.test(name)) {
+    const fs = g.folk?.state?.settlements?.[e.folk.sid];
+    const kind = name === 'oak_fence' ? 'watchpost' : 'farm';
+    const r = fs ? requestVillageProject(g, fs, kind) : { ok: false, reason: 'none' };
+    if (r.ok) { say(g, e, answer(true, g.ticks), 'yes'); return true; }
+    if (r.reason === 'stage') { say(g, e, answer(false, g.ticks), 'no'); return true; }
+  }
   // a gift
   const worth = name && TALK.giftWorth[name];
   if (worth && !(SIGNS_HELD[name])) {
@@ -102,6 +137,12 @@ export function talk(g, e, stack) {
         if (verb === 'scout') p.consumeHeld(1);
       }
       deed(g, 'answered', 0.05, who); R.dirty = true;
+      // A.6: also queue a real block-by-block village build project when Protector+ asks for walls, watchpost, or farm
+      if (e.folk?.sid) {
+        const fs = g.folk?.state?.settlements?.[e.folk.sid];
+        const proj = verb === 'walls' || verb === 'build' ? 'wall' : verb === 'farm' ? 'farm' : verb === 'light' && name === 'lantern' ? 'watchpost' : null;
+        if (fs && proj) requestVillageProject(g, fs, proj);
+      }
       say(g, e, answer(true, g.ticks), 'yes');
     } else say(g, e, answer(false, g.ticks), 'no');
     return true;
@@ -112,8 +153,10 @@ export function talk(g, e, stack) {
     B2.granted ||= {};
     if (id.fx && B2.granted[i] !== day && p.fx?.add) { B2.granted[i] = day; p.fx.add(id.fx, 1 + Math.round(id.tier), 3600); g.particles?.runes?.(p.pos.x, p.pos.y + 1, p.pos.z, 0xc8a8ff, 8, 0.8, 1.2); }
   }
-  // only words
-  say(g, e, lineFor({ s: st, place, pledged: i >= 0 && isPledged(g, String(i)), seed: (g.ticks / 200) | 0 ^ (e.id | 0) }), st.respect > 0.6 ? 'warm' : st.known < 0.12 ? 'no' : null);
+  // only words: personal rescue memory & standing-stage greeting when respected, else classic lore line
+  const rInfo = e.folk ? respectStage(g, e.folk.sid || e) : null;
+  const mem = e.folk && (e.folk.savedBy || (rInfo && rInfo.stage >= 1)) ? memoryLine(g, e.folk) : null;
+  say(g, e, mem || lineFor({ s: st, place, pledged: i >= 0 && isPledged(g, String(i)), seed: (g.ticks / 200) | 0 ^ (e.id | 0) }), st.respect > 0.6 || (rInfo && rInfo.stage >= 2) ? 'warm' : st.known < 0.12 ? 'no' : null);
   return true;
 }
 
