@@ -20,9 +20,9 @@ export const CROPS = [
   ['garlic', 'garlic', 'garlic', [2, 4], null, '#9ac870', '#f0ece0', 'bulb', 'farmland', [9, 15], false, null, /plain|meadow|hill/],
   ['leeks', 'leek_seeds', 'leek', [1, 2], ['leek_seeds', 0.5], '#5ab060', '#e8f0d0', 'stalk', 'farmland', [9, 15], false, null, /meadow|forest|plain/],
   ['turnips', 'turnip_seeds', 'turnip', [1, 3], ['turnip_seeds', 0.5], '#6ab050', '#e8d8e8', 'bulb', 'farmland', [8, 15], false, null, /taiga|hill|moor|plain/],
-  ['peppers', 'pepper_seeds', 'red_pepper', [1, 3], ['pepper_seeds', 0.5], '#4a9a3a', '#e0301c', 'bush', 'farmland', [10, 15], false, null, /savanna|desert|jungle|badland|mesa/],
+  ['peppers', 'pepper_seeds', 'red_pepper', [1, 3], ['pepper_seeds', 0.5], '#4a9a3a', '#e0301c', 'pepperplant', 'farmland', [10, 15], false, null, /savanna|desert|jungle|badland|mesa/],
   ['beans', 'beans', 'beans', [2, 4], null, '#5ab040', '#7ab848', 'stalk', 'farmland', [9, 15], false, null, /plain|forest|meadow|jungle/],
-  ['cucumbers', 'cucumber_seeds', 'cucumber', [1, 3], ['cucumber_seeds', 0.5], '#4aa83a', '#3a8a2a', 'bush', 'farmland', [9, 15], false, null, /swamp|river|plain|jungle/],
+  ['cucumbers', 'cucumber_seeds', 'cucumber', [1, 3], ['cucumber_seeds', 0.5], '#4aa83a', '#3a8a2a', 'cucumbervine', 'farmland', [9, 15], false, null, /swamp|river|plain|jungle/],
   ['thyme', 'thyme', 'thyme', [1, 3], null, '#6a9a50', '#b8a0d0', 'herb', 'farmland', [9, 15], false, null, /hill|meadow|mountain|savanna/],
   ['sage', 'sage', 'sage', [1, 3], null, '#8aa888', '#a0b8a0', 'herb', 'farmland', [9, 15], false, null, /hill|savanna|desert|meadow/],
   ['mint', 'mint', 'mint', [1, 3], null, '#4ac060', '#7ae090', 'herb', 'farmland', [8, 15], false, null, /river|swamp|forest|meadow/],
@@ -33,16 +33,28 @@ export const CROPS = [
   ['chanterelles', 'chanterelle', 'chanterelle', [1, 3], null, '#8a7a50', '#f0a020', 'shroom', 'shroom', [0, 11], false, null, /forest|taiga|birch|dark/],
   ['morels', 'morel', 'morel', [1, 2], null, '#7a6a48', '#a8885a', 'shroom', 'shroom', [0, 11], false, null, /forest|taiga|dark|old/],
   ['deathcaps', 'deathcap', 'deathcap', [1, 2], null, '#6a6a50', '#d8e0b0', 'shroom', 'shroom', [0, 9], false, { pol: -1, tier: 1 }, 'evil'],
-  ['blackcurrant_bush', 'blackcurrants', 'blackcurrants', [2, 3], null, '#3a7a30', '#2a1a3a', 'shrub', 'orchard', [8, 15], true, null, /forest|taiga|meadow/],
-  ['gooseberry_bush', 'gooseberries', 'gooseberries', [2, 3], null, '#4a8a38', '#a8d070', 'shrub', 'orchard', [8, 15], true, null, /forest|plain|hill/],
+  ['blackcurrant_bush', 'blackcurrant_cutting', 'blackcurrants', [2, 3], null, '#3a7a30', '#2a1a3a', 'currant', 'orchard', [8, 15], true, null, /forest|taiga|meadow/],
+  ['gooseberry_bush', 'gooseberry_cutting', 'gooseberries', [2, 3], null, '#4a8a38', '#a8d070', 'gooseberry', 'orchard', [8, 15], true, null, /forest|plain|hill/],
   ['grapevine', 'grapevine_cutting', 'grapes', [2, 4], null, '#5a9a3a', '#6a2a7a', 'vine', 'orchard', [10, 15], true, null, /savanna|hill|plain|mediterr/],
-  ['pear_tree', 'pear', 'pear', [1, 3], null, '#4a8a3a', '#d8d050', 'tree', 'orchard', [9, 15], true, null, /forest|plain|meadow/],
-  ['plum_tree', 'plum', 'plum', [1, 3], null, '#4a7a3a', '#6a2a6a', 'tree', 'orchard', [9, 15], true, null, /forest|hill|meadow/],
-  ['cherry_tree', 'cherries', 'cherries', [2, 4], null, '#4a8a40', '#c81830', 'tree', 'orchard', [9, 15], true, null, /forest|cherry|hill|meadow/],
+  ['pear_tree', 'pear_sapling', 'pear', [1, 3], null, '#4a8a3a', '#d8d050', 'peartree', 'orchard', [9, 15], true, null, /forest|plain|meadow/],
+  ['plum_tree', 'plum_sapling', 'plum', [1, 3], null, '#4a7a3a', '#6a2a6a', 'plumtree', 'orchard', [9, 15], true, null, /forest|hill|meadow/],
+  ['cherry_tree', 'sweet_cherry_sapling', 'cherries', [2, 4], null, '#4a8a40', '#c81830', 'cherrytree', 'orchard', [9, 15], true, null, /forest|cherry|hill|meadow/],
   ['angelica', 'angelica', 'angelica', [1, 2], null, '#7ac868', '#f8f4d8', 'herb', 'farmland', [12, 15], false, { pol: 1, tier: 1 }, 'holy'],
   ['mandrakes', 'mandrake_root', 'mandrake_root', [1, 2], null, '#3a5a38', '#8a5a3a', 'bulb', 'farmland', [0, 7], false, { pol: -1, tier: 2 }, 'evil'],
-  ['nightshade_bush', 'nightshade_berries', 'nightshade_berries', [2, 3], null, '#2a4a30', '#1a1028', 'shrub', 'orchard', [0, 9], true, { pol: -1, tier: 1 }, 'evil'],
-].map(([name, plant, crop, n, extra, leaf, fruit, art, soil, light, pick, soul, wild], i) => ({ name, plant, crop, n, extra, leaf, fruit, art, soil, light, pick, soul, wild, base: 36000 + i * 4 }));
+  ['nightshade_bush', 'nightshade_seeds', 'nightshade_berries', [2, 3], null, '#2a4a30', '#1a1028', 'nightshade', 'orchard', [0, 9], true, { pol: -1, tier: 1 }, 'evil'],
+  // every fruit its own plant (2026-12-03, Leif): wild in worlds made with ORCHARD_RULE and later; blocks 37000+
+  ['apple_tree', 'apple_sapling', 'apple', [1, 3], null, '#4f8a34', '#d0302a', 'appletree', 'orchard', [9, 15], true, null, /plain|meadow|forest/],
+  ['strawberry_plant', 'strawberry_runner', 'strawberry', [2, 4], null, '#3f8a30', '#e02838', 'strawberry', 'orchard', [9, 15], true, null, /meadow|plain|flower|birch/],
+  ['raspberry_cane', 'raspberry_cane_cutting', 'raspberry', [2, 4], null, '#5a8a40', '#d03060', 'raspberry', 'orchard', [8, 15], true, null, /forest|taiga|windswept|meadow/],
+  ['bilberry_mat', 'bilberry_sprig', 'bilberry', [2, 4], null, '#3a6a48', '#3a4a9a', 'bilberry', 'orchard', [7, 15], true, null, /taiga|fir|snowy|grove|moor/],
+  ['elder_bush', 'elder_cutting', 'elderberry', [2, 4], null, '#4a7a34', '#2a1430', 'elder', 'orchard', [8, 15], true, null, /swamp|river|forest|plain/],
+  ['quince_tree', 'quince_sapling', 'quince', [1, 2], null, '#6a8a48', '#e8c838', 'quince', 'orchard', [9, 15], true, null, /plain|savanna|flower|birch/],
+  ['fig_tree', 'fig_cutting', 'fig', [1, 3], null, '#3a7a3a', '#7a2a62', 'fig', 'orchard', [10, 15], true, null, /savanna|jungle|rainforest|desert|badland/],
+  ['cinder_thorn', 'cinder_seeds', 'cinderberry', [1, 3], null, '#4a3a38', '#ff7a1a', 'cinder', 'orchard', [0, 15], true, null, /badland|desert|savanna|windswept_gravel/],
+  // mushroom colonies: a mushroom set into rich soil in the shade spreads into a head you can cut again and again
+  ['brown_colony', 'brown_mushroom', 'brown_mushroom', [2, 4], null, '#8a6a48', '#a8805a', 'colony', 'colony', [0, 12], true, null, /dark_forest|swamp|old_/],
+  ['red_colony', 'red_mushroom', 'red_mushroom', [2, 4], null, '#8a6a48', '#c8342a', 'colony', 'colony', [0, 12], true, null, /dark_forest|swamp|old_/],
+].map(([name, plant, crop, n, extra, leaf, fruit, art, soil, light, pick, soul, wild], i) => ({ name, plant, crop, n, extra, leaf, fruit, art, soil, light, pick, soul, wild, since: i < 29 ? 0 : 6, base: i < 29 ? 36000 + i * 4 : 37000 + (i - 29) * 4 }));
 export const CROP_BY = Object.fromEntries(CROPS.map(c => [c.name, c]));
 
 // items: [name, opts]. Food items carry food/sat; eatFx are rolled on eating (main.js); soul is the polarity they carry;
@@ -117,6 +129,20 @@ export const ITEMS_LIST = [
   ['cooks_notes', { art: 'notes', col: ['#e8dcc0', '#6a4a2a'], maxStack: 16 }],
   ['drying_rack', { art: 'rack', col: ['#a87a44'] }],
   ['grapevine_cutting', { art: 'cutting', col: ['#7a5230', '#5a9a3a'], display: 'Grapevine Cutting' }],
+  // saplings, cuttings and seeds: each orchard plant is raised from its own (the fruit is only eaten)
+  ...[['pear_sapling', '#4a8a3a', '#d8d050'], ['plum_sapling', '#4a7a3a', '#8a3a8a'], ['sweet_cherry_sapling', '#4a8a40', '#e03048'], ['apple_sapling', '#4f8a34', '#d0302a'], ['quince_sapling', '#6a8a48', '#e8c838']].map(([n, a, b]) => [n, { art: 'sapling', col: [a, b] }]),
+  ...[['blackcurrant_cutting', '#3a7a30'], ['gooseberry_cutting', '#6aa048'], ['strawberry_runner', '#3f8a30'], ['raspberry_cane_cutting', '#8aa860'], ['bilberry_sprig', '#3a6a48'], ['elder_cutting', '#4a7a34'], ['fig_cutting', '#3a7a3a']].map(([n, a]) => [n, { art: 'cutting', col: ['#7a5230', a] }]),
+  ['nightshade_seeds', { art: 'seeds', col: ['#5a3a6a'] }], ['cinder_seeds', { art: 'seeds', col: ['#e06a20'] }],
+  // the new fruit
+  ['strawberry', { food: 2, sat: 0.3, art: 'strawberry', col: ['#e02838', '#f8e070'] }],
+  ['raspberry', { food: 2, sat: 0.2, art: 'raspberry', col: ['#d03060'] }],
+  ['bilberry', { food: 2, sat: 0.2, art: 'berries', col: ['#3a4a9a', '#8a9ae0'], eatFx: [fx('night_sight', 15)] }],
+  ['elderberry', { food: 1, sat: 0.2, art: 'berries', col: ['#2a1430', '#6a4a7a'] }],
+  ['quince', { food: 3, sat: 0.5, art: 'pear', col: ['#e8c838', '#b89828'] }],
+  ['fig', { food: 4, sat: 0.4, art: 'fig', col: ['#7a2a62', '#e08090'] }],
+  ['cinderberry', { food: 2, sat: 0.3, art: 'berries', col: ['#ff7a1a', '#ffe070'], eatFx: [fx('fire_ward', 20)] }],
+  ['elder_wine', { food: 1, sat: 0.2, art: 'bottle', col: ['#4a1850'], returns: true, eatFx: [fx('comfort', 120), fx('night_sight', 60)] }],
+  ['orchard_ledger', { art: 'notes', col: ['#c8b088', '#3a5a2a'], maxStack: 1, display: 'Orchard Ledger' }],
 ].map(([name, o], i) => ({ name, id: 36400 + i, ...o }));
 export const ITEM_BY = Object.fromEntries(ITEMS_LIST.map(d => [d.name, d]));
 
@@ -155,6 +181,8 @@ export const PANTRY_RULES = [
   [/morel/, 'mushroom', { nut: 2.4, sat: 0.6, cook: 1.4, asp: { sight: 0.08, might: 0.03 }, col: '#a8885a' }],
   [/dried_mushrooms/, 'mushroom', { nut: 2, sat: 0.5, cook: 1.3, asp: { sight: 0.04, nourish: 0.05 }, col: '#a88050' }],
   [/blackcurrant|gooseberr|cherries|grapes|raisins|prunes/, 'fruit', { nut: 1.5, sat: 0.3, asp: { mend: 0.03, swift: 0.02 }, col: '#6a2a5a', sweet: 0.5 }],
+  [/^(strawberry|raspberry|bilberry|elderberry|cinderberry)$/, 'fruit', { nut: 1.5, sat: 0.3, asp: { mend: 0.04, swift: 0.02 }, col: '#c02848', sweet: 0.5 }],
+  [/^(quince|fig)$/, 'fruit', { nut: 2.5, sat: 0.4, asp: { mend: 0.04, haste: 0.02 }, col: '#c8902c', sweet: 0.5 }],
   [/^pear$|^plum$|dried_apple/, 'fruit', { nut: 2.5, sat: 0.3, asp: { mend: 0.03, haste: 0.02 }, col: '#c8b040', sweet: 0.5 }],
   [/^butter$/, 'dairy', { nut: 1, sat: 0.6, asp: { binding: 0.15, warmth: 0.03 }, col: '#f8e070', vol: 0.4 }],
   [/aged_cheese/, 'dairy', { nut: 3.5, sat: 0.8, asp: { binding: 0.15, nourish: 0.05 }, col: '#f0b830' }],
@@ -173,6 +201,7 @@ export const CROCK = [
   [['beetroot'], true, 'pickled_beets', 2], [['red_pepper'], true, 'pickled_peppers', 2], [['turnip'], true, 'pickled_turnips', 2],
   [['milk_bucket'], true, 'aged_cheese', 3, 'bucket'], [['cheese'], false, 'aged_cheese', 1],
   [['grapes'], false, 'red_wine', 1], [['apple'], false, 'cider', 1], [['honey_bottle'], false, 'mead', 1, 'glass_flask'], [['barley'], false, 'barley_ale', 1],
+  [['elderberry'], false, 'elder_wine', 1],
   [['nightshade_berries'], false, 'nightshade_wine', 1], [['angelica'], false, 'angelica_cordial', 1],
 ].map(([ins, salt, out, n, back]) => ({ ins, salt, out, n, back: back || null }));
 export const CROCK_TICKS = 3600;   // three minutes sealed

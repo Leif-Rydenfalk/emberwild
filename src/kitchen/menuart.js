@@ -16,6 +16,10 @@ function leaf(px, x, y, c, dx = 1) { px(x, y, c); px(x + dx, y - 1, sh(c, 1.15))
 
 export const ITEM_ART = {
   cutting: ([a, b]) => (px) => { const w = hex('#4e3420'); line(px, 3, 14, 11, 4, a); line(px, 4, 14, 12, 4, w); for (const [x, y] of [[5, 11], [8, 8]]) { px(x - 1, y, a); px(x - 1, y - 1, sh(b, 1.2)); } for (const [x, y] of [[10, 3], [11, 2], [12, 2], [9, 3], [11, 3], [13, 3], [12, 4], [10, 2], [11, 1]]) px(x, y, sh(b, y < 3 ? 1.2 : 0.9)); },
+  sapling: ([a, b]) => (px, r) => { line(px, 8, 15, 8, 6, WOOD_DK); line(px, 8, 10, 4, 6, WOOD); line(px, 8, 8, 12, 5, WOOD); for (const [x, y] of [[4, 5], [12, 4], [8, 4]]) ball(px, r, a, x, y, 2.4, 2.2, false); px(4, 6, b); px(12, 5, b); px(9, 3, b); for (let x = 5; x < 12; x++) px(x, 15, hex('#4a3020')); },
+  strawberry: ([a, b]) => (px, r) => { for (let y = 5; y < 15; y++) for (let x = 3; x < 13; x++) { const w = 5 - Math.max(0, y - 8) * 0.75; if (Math.abs(x - 7.5) < w) px(x, y, sh(a, 1.15 - (x - 3) * 0.04 - (y - 5) * 0.025)); } for (const [x, y] of [[5, 8], [9, 7], [7, 10], [11, 8], [8, 12], [6, 6]]) px(x, y, b); for (let x = 5; x < 11; x++) px(x, 4, STEM); px(4, 5, STEM); px(11, 5, STEM); px(7, 2, STEM); px(7, 3, STEM); },
+  raspberry: ([a]) => (px, r) => { for (const [x, y] of [[6, 7], [9, 7], [5, 10], [8, 9], [11, 10], [6, 12], [10, 12], [8, 13]]) ball(px, r, a, x, y, 1.8, 1.8, true); for (const [x, y] of [[5, 5], [7, 4], [8, 3], [9, 4], [11, 5], [8, 5]]) px(x, y, STEM); },
+  fig: ([a, b]) => (px, r) => { ball(px, r, a, 6, 10.5, 4.4, 4.2); ball(px, r, a, 6, 6.5, 1.8, 2.2, false); px(6, 3, STEM); px(6, 2, STEM); for (let y = 8; y < 15; y++) for (let x = 9; x < 15; x++) { const d = Math.hypot(x - 11.5, (y - 11.5) * 0.9); if (d < 3) px(x, y, d > 2.2 ? a : d > 1.4 ? hex('#f0e0c8') : sh(b, 0.85 + r() * 0.3)); } },
   seeds: ([a]) => (px, r) => { for (let k = 0; k < 9; k++) { const x = 4 + (r() * 8 | 0), y = 5 + (r() * 7 | 0); px(x, y, sh(a, 1.1)); px(x + 1, y, sh(a, 0.75)); px(x, y + 1, sh(a, 0.6)); } },
   bulb: ([a, b]) => (px, r) => { ball(px, r, a, 8, 10, 4.5, 4); for (let y = 2; y < 7; y++) px(8 + (y % 2), y, b); },
   sheaf: ([a, b]) => (px, r) => { for (let k = 0; k < 7; k++) { const x0 = 4 + k; line(px, x0, 14, 6 + k * 0.6, 5, sh(b, 0.9 + r() * 0.2)); for (let t = 0; t < 4; t++) px(5 + k * 0.6 + (t % 2), 2 + t * 1.2, sh(a, 0.9 + r() * 0.25)); } for (let x = 4; x < 12; x++) px(x, 10, hex('#8a6a30')); },
@@ -87,6 +91,7 @@ function vineArt(px, r, s, leafC, fruitC) {
 
 export function cropArt2(s, c) {
   const leafC = hex(c.leaf), fruitC = hex(c.fruit), k = c.art;
+  if (ORCHARD_ART[k]) return (px, r) => ORCHARD_ART[k](px, r, s, leafC, fruitC);
   if (k === 'grain' || k === 'bulb' || k === 'bush') return cropArt(s, leafC, fruitC, k);
   return (px, r) => {
     const h = 4 + s * 3;
@@ -110,6 +115,108 @@ export function cropArt2(s, c) {
     }
   };
 }
+
+// ---- the orchard (2026-12-03): every plant its own silhouette; stage 0 a sprout, 1 grown, 2 in flower, 3 in fruit
+const BARK = hex('#6a4a30'), BLOOM = hex('#f8e8f0');
+const clump = (px, r, c, x, y, rx, ry, n) => { ball(px, r, sh(c, 0.9), x, y, rx, ry, false); for (let q = 0; q < n; q++) px(x + (r() - 0.5) * rx * 2.2, y + (r() - 0.5) * ry * 2.2, sh(c, 0.7 + r() * 0.55)); };
+const dots = (px, c, list) => { for (const [x, y] of list) px(x, y, c); };
+const pair = (px, c, list) => { for (const [x, y] of list) { px(x, y, sh(c, 1.35)); px(x + 1, y, c); px(x, y + 1, c); px(x + 1, y + 1, sh(c, 0.7)); } };
+const bloomOr = (px, s, f, list, flower = BLOOM) => { if (s === 2) dots(px, flower, list); else if (s === 3) f(); };
+export const ORCHARD_ART = {
+  appletree(px, r, s, L, F) {   // short gnarled leaning trunk, a broad round head
+    if (s === 0) { line(px, 8, 15, 8, 12, BARK); leaf(px, 8, 12, L); leaf(px, 7, 13, L, -1); return; }
+    line(px, 7, 15, 6, 12, BARK); line(px, 8, 15, 8, 11, sh(BARK, 1.2)); line(px, 8, 11, 11, 8, BARK); line(px, 7, 11, 4, 9, BARK);
+    clump(px, r, L, 8, 7, 3 + s * 1.3, 2.5 + s * 0.9, 20 + s * 10);
+    bloomOr(px, s, () => pair(px, F, [[3, 7], [9, 4], [11, 8], [6, 9]]), [[4, 6], [10, 5], [8, 8], [12, 7], [6, 4]]);
+  },
+  peartree(px, r, s, L, F) {   // tall and narrow, a pointed crown, long pears hanging
+    const top = [11, 6, 2, 1][s]; line(px, 8, 15, 8, top + 2, BARK);
+    for (let y = top; y < 13; y++) { const w = Math.min(4, 0.5 + (y - top) * (s ? 0.55 : 0.4)); for (let x = Math.round(8 - w); x <= Math.round(8 + w); x++) if (r() > 0.12) px(x, y, sh(L, 0.75 + r() * 0.35 + (x < 8 ? 0.15 : 0))); }
+    bloomOr(px, s, () => { for (const [x, y] of [[5, 8], [10, 6], [9, 10]]) { px(x, y, sh(F, 0.85)); px(x, y + 1, F); px(x - 1, y + 2, sh(F, 1.15)); px(x, y + 2, F); px(x + 1, y + 2, sh(F, 0.75)); } }, [[7, 4], [9, 7], [6, 9], [10, 11]]);
+  },
+  plumtree(px, r, s, L, F) {   // a forked trunk and two spreading heads
+    if (s === 0) { line(px, 8, 15, 7, 12, BARK); line(px, 8, 13, 10, 11, BARK); leaf(px, 7, 12, L, -1); leaf(px, 10, 11, L); return; }
+    line(px, 8, 15, 8, 12, BARK); line(px, 8, 12, 4, 6, BARK); line(px, 8, 12, 12, 5, sh(BARK, 1.2));
+    clump(px, r, L, 4, 6, 1.8 + s * 0.7, 1.5 + s * 0.5, 8 + s * 4); clump(px, r, sh(L, 0.85), 11.5, 4.5, 1.8 + s * 0.8, 1.5 + s * 0.5, 8 + s * 4);
+    bloomOr(px, s, () => pair(px, F, [[2, 8], [5, 7], [10, 6], [13, 5]]), [[3, 5], [5, 7], [11, 3], [13, 6]]);
+  },
+  cherrytree(px, r, s, L, F) {   // flat tiers on level limbs, cherries in pairs on long stalks
+    line(px, 8, 15, 8, [11, 7, 3, 3][s], sh(BARK, 0.9));
+    for (const [y, w] of [[11, 6], [7, 5], [3, 3]].slice(0, Math.max(1, s))) { line(px, 8 - w, y, 8 + w, y, BARK); for (let x = 8 - w; x <= 8 + w; x++) { px(x, y - 1, sh(L, 0.8 + r() * 0.4)); if (r() > 0.45) px(x, y - 2, sh(L, 1.1)); } }
+    bloomOr(px, s, () => { for (const [x, y] of [[3, 12], [11, 12], [5, 8], [11, 8]]) { line(px, x + 1, y, x, y + 1, STEM); line(px, x + 1, y, x + 2, y + 1, STEM); px(x, y + 2, F); px(x + 2, y + 2, sh(F, 1.3)); } }, [[3, 9], [6, 5], [10, 9], [12, 6], [8, 1], [5, 9], [11, 5]], hex('#ffb8d0'));
+  },
+  quince(px, r, s, L, F) {   // crooked, twice-bent trunk; downy grey-green head to one side; fat lumpy fruit
+    line(px, 6, 15, 9, 11, BARK); line(px, 9, 11, 6, [11, 8, 6, 6][s], BARK);
+    if (s === 0) { leaf(px, 8, 11, L); return; }
+    clump(px, r, L, 6, 6, 2.4 + s, 2 + s * 0.7, 14 + s * 6); if (s >= 2) clump(px, r, sh(L, 1.15), 11, 9, 2.6, 2, 8);
+    bloomOr(px, s, () => { for (const [x, y] of [[3, 7], [8, 5], [11, 10]]) ball(px, r, F, x + 0.5, y + 1, 1.8, 2); }, [[4, 5], [8, 4], [10, 9]], hex('#f8c8d8'));
+  },
+  fig(px, r, s, L, F) {   // pale smooth limbs from the ground, a few huge lobed leaves, purple drops
+    const pale = hex('#a8a090'); line(px, 8, 15, 4, 15 - 3 - s * 2, pale); line(px, 8, 15, 12, 15 - 4 - s * 2, pale); if (s > 0) line(px, 8, 15, 8, 15 - 5 - s * 2, sh(pale, 0.85));
+    const big = (x, y) => { const c = sh(L, 0.8 + r() * 0.4); dots(px, c, [[x, y], [x - 1, y], [x + 1, y], [x, y - 1], [x - 2, y - 1], [x + 2, y - 1], [x, y - 2], [x, y + 1], [x - 1, y + 1], [x + 1, y + 1]]); px(x, y, sh(c, 1.35)); };
+    for (const [x, y] of [[4, 10], [12, 9], [8, 6], [3, 5], [13, 4], [9, 2]].slice(0, 2 + s * 2)) big(x, y);
+    if (s === 3) pair(px, F, [[6, 9], [10, 11], [5, 12]]); else if (s === 2) dots(px, sh(L, 1.5), [[6, 9], [10, 11]]);
+  },
+  currant(px, r, s, L, F) {   // upright canes with hanging strings of black beads
+    const top = [11, 8, 4, 4][s];
+    for (const x of [4, 8, 12].slice(0, s + 1)) { line(px, 8, 15, x, top, BARK); for (let y = top; y < 14; y += 3) { leaf(px, x - 1, y, L, -1); leaf(px, x + 1, y + 1, L); px(x, y, sh(L, 1.2)); } }
+    for (const [x, y] of [[3, 7], [7, 9], [11, 6], [13, 10]]) if (s === 3) for (let k = 0; k < 4; k++) { px(x, y + k, k % 2 ? sh(F, 2.2) : F); if (k < 3) px(x + 1, y + k, F); } else if (s === 2) { px(x, y, hex('#c8e078')); px(x, y + 2, hex('#c8e078')); }
+  },
+  gooseberry(px, r, s, L, F) {   // low arching thorny canes, striped globes hanging under the arches
+    const arch = (x1, h) => { for (let k = 0; k <= 10; k++) { const t = k / 10, x = 8 + (x1 - 8) * t, y = 15 - Math.sin(t * 2.4) * h; px(x, y, BARK); if (k % 2) { px(x, y - 1, sh(L, 0.8 + r() * 0.4)); px(x + 1, y - 1, sh(L, 1.2)); } if (k % 3 === 0) px(x, y + 1, hex('#d8c8a0')); } };
+    arch(1, 4 + s * 2); arch(14, 3 + s * 2); if (s) arch(11, 5 + s * 2);
+    for (const [x, y] of [[3, 10], [11, 9], [7, 12], [13, 12]]) if (s === 3) { pair(px, F, [[x, y]]); px(x, y - 1, STEM); px(x + 1, y, sh(F, 1.5)); } else if (s === 2) px(x, y, hex('#e0a0a0'));
+  },
+  nightshade(px, r, s, L, F) {   // spindly forked stems, drooping bells, single black eyes in star cups
+    const st = hex('#4a2a4a'), top = [11, 8, 4, 3][s]; line(px, 8, 15, 8, 11, st); line(px, 8, 11, 3, top + 1, st); line(px, 8, 11, 12, top, st); if (s >= 2) line(px, 8, 11, 9, 4, st);
+    for (const [x, y] of [[3, top + 2], [12, top + 1], [6, 10], [11, 8]].slice(0, s + 1)) { leaf(px, x, y, L, x < 8 ? -1 : 1); leaf(px, x, y + 1, sh(L, 0.8)); }
+    if (s === 2) for (const [x, y] of [[3, 6], [12, 4], [9, 5]]) dots(px, hex('#7a3a9a'), [[x, y], [x - 1, y + 1], [x, y + 1], [x + 1, y + 1]]);
+    if (s === 3) for (const [x, y] of [[2, 5], [11, 3], [8, 5], [11, 10]]) { dots(px, STEM, [[x - 1, y], [x + 2, y], [x, y - 1], [x + 1, y - 1]]); pair(px, F, [[x, y]]); px(x, y, hex('#e8e0ff')); }
+  },
+  strawberry(px, r, s, L, F) {   // a rosette hugging the ground, runners, red hearts resting by the leaves
+    for (const [x, y] of [[8, 12], [4, 13], [12, 13], [6, 10], [10, 10]].slice(0, 2 + s)) { line(px, 8, 15, x, y, sh(L, 0.7)); dots(px, sh(L, 0.85 + r() * 0.35), [[x, y], [x - 1, y], [x + 1, y], [x, y - 1], [x - 1, y - 1]]); px(x, y - 1, sh(L, 1.3)); }
+    if (s >= 2) line(px, 1, 15, 5, 14, hex('#a04a38'));
+    if (s === 2) dots(px, BLOOM, [[3, 11], [13, 11], [8, 9]]);
+    if (s === 3) for (const [x, y] of [[2, 12], [12, 11], [7, 13]]) { dots(px, F, [[x, y], [x + 1, y], [x + 2, y], [x, y + 1], [x + 1, y + 1], [x + 2, y + 1], [x + 1, y + 2]]); px(x, y, sh(F, 1.5)); px(x + 1, y - 1, STEM); px(x + 1, y + 1, hex('#f8e070')); }
+  },
+  raspberry(px, r, s, L, F) {   // tall pale canes bowing over at the tips, knobbled red drops
+    const cane = hex('#9a8a58'), top = [10, 6, 3, 3][s];
+    for (const [x, bend] of [[4, -3], [9, 4], [7, -1]].slice(0, s + 1)) { line(px, x, 15, x, top, cane); line(px, x, top, x + bend, top + 2, cane); for (let y = top + 1; y < 14; y += 3) { leaf(px, x - 1, y, L, -1); leaf(px, x + 1, y + 1, sh(L, 1.2)); } }
+    bloomOr(px, s, () => { for (const [x, y] of [[1, 6], [12, 6], [6, 8], [10, 11]]) { pair(px, F, [[x, y]]); px(x, y + 2, sh(F, 0.8)); px(x + 1, y + 1, sh(F, 1.4)); } }, [[2, 5], [12, 5], [7, 7]]);
+  },
+  bilberry(px, r, s, L, F) {   // a knee-high mat of tiny leaves, blue beads dusted pale
+    const h = 3 + s; for (let x = 0; x < 16; x++) { const top = 15 - h + Math.abs((x % 5) - 2); for (let y = top; y < 16; y++) if (r() > 0.28) px(x, y, sh(L, 0.65 + r() * 0.55)); }
+    if (s === 2) dots(px, hex('#f0a8b8'), [[2, 11], [7, 10], [12, 11], [10, 13]]);
+    if (s === 3) for (const [x, y] of [[1, 10], [5, 9], [9, 11], [13, 9], [3, 13], [11, 13], [7, 13]]) { px(x, y, hex('#a8b8e8')); px(x + 1, y, F); px(x, y + 1, F); px(x + 1, y + 1, sh(F, 0.7)); }
+  },
+  elder(px, r, s, L, F) {   // a tall hollow-stemmed bush crowned with flat plates of flowers, then black fruit
+    const top = [11, 8, 5, 5][s]; line(px, 7, 15, 5, top, BARK); line(px, 8, 15, 11, top, sh(BARK, 1.2)); if (s) line(px, 8, 13, 8, top - 1, BARK);
+    for (const [x, y] of [[4, 11], [11, 10], [3, 7], [12, 7], [8, 9]].slice(0, s * 2 + 1)) for (let k = -2; k <= 2; k++) { px(x + k, y + (Math.abs(k) === 2 ? 1 : 0), sh(L, 0.8 + r() * 0.4)); if (!(k % 2)) px(x + k, y - 1, sh(L, 1.2)); }
+    for (const [x, y] of [[4, 4], [11, 3], [8, 2]]) if (s >= 2) { const c = s === 2 ? hex('#f4f0d8') : F; for (let k = -3; k <= 3; k++) { if (s === 2 || r() > 0.2) px(x + k, y, k % 2 ? c : sh(c, s === 2 ? 0.85 : 2)); if (Math.abs(k) < 3) px(x + k, y + 1, sh(c, 0.8)); } line(px, x, y + 2, x, y + 3, hex('#8a3a4a')); }
+  },
+  cinder(px, r, s, L, F) {   // a black angular thorn, bare as burnt wire, with berries that still glow
+    const h = 4 + s * 3, c = hex('#1a1210');
+    line(px, 8, 15, 7, 15 - h, c); line(px, 8, 13, 2, 15 - h * 0.7, c); line(px, 8, 11, 14, 15 - h * 0.9, sh(L, 0.8)); if (s >= 2) { line(px, 4, 10, 3, 5, c); line(px, 11, 8, 10, 3, c); }
+    dots(px, hex('#8a6a60'), [[5, 11], [11, 10], [6, 8], [9, 7]].slice(0, s + 1));
+    if (s === 2) dots(px, hex('#a03018'), [[3, 6], [10, 4], [13, 7], [7, 5]]);
+    if (s === 3) for (const [x, y] of [[2, 5], [9, 2], [12, 6], [6, 4], [4, 9], [10, 9]]) { pair(px, F, [[x, y]]); px(x, y, hex('#fff0a0')); }
+  },
+  pepperplant(px, r, s, L, F) {   // one upright stem, pointed leaves, long pods hanging
+    const top = [12, 9, 6, 5][s]; line(px, 8, 15, 8, top, STEM); for (let y = top; y < 15; y += 2) { const w = 2 + (s > 1 ? 1 : 0); line(px, 8, y + 1, 8 - w, y, sh(L, 0.85 + r() * 0.3)); line(px, 8, y + 1, 8 + w, y, sh(L, 1.05 + r() * 0.2)); }
+    if (s === 2) dots(px, BLOOM, [[5, 8], [11, 10]]);
+    if (s === 3) for (const [x, y] of [[4, 8], [11, 7], [10, 11]]) { px(x, y - 1, STEM); for (let k = 0; k < 4; k++) { px(x + (k === 3 ? 1 : 0), y + k, sh(F, 1.2 - k * 0.1)); if (k < 3) px(x + 1, y + k, sh(F, 0.8)); } }
+  },
+  cucumbervine(px, r, s, L, F) {   // sprawling on the soil, round leaves, tendrils, long green fruit lying flat
+    for (let x = 2; x < 4 + s * 4; x++) px(x, 13 + Math.round(Math.sin(x * 1.1)), STEM);
+    for (const [x, y] of [[4, 11], [9, 10], [13, 12], [7, 8]].slice(0, s + 1)) clump(px, r, L, x, y, 2.2, 1.7, 6);
+    if (s >= 2) { dots(px, sh(L, 1.4), [[2, 8], [3, 7], [4, 8], [12, 7], [13, 6]]); dots(px, hex('#f0d838'), [[6, 9], [11, 10]]); }
+    if (s === 3) for (const [x, y] of [[2, 14], [9, 13]]) for (let k = 0; k < 5; k++) { px(x + k, y, sh(F, k % 2 ? 1.5 : 1.15)); px(x + k, y + 1, F); }
+  },
+  colony(px, r, s, L, F) {   // from one cap to a shelf of them crowding each other
+    const caps = [[8, 12, 2.4], [4, 13, 2], [12, 11, 2.8], [6, 8, 3.2], [11, 6, 2.6], [3, 9, 2], [9, 13, 1.8]].slice(0, [1, 3, 5, 7][s]);
+    for (const [x, y, R] of caps.sort((a, b) => a[1] - b[1])) { for (let yy = y; yy < 16; yy++) { px(x, yy, hex('#e8dcc0')); px(x + 1, yy, hex('#b8ac90')); } ball(px, r, F, x + 0.5, y - 0.5, R, R * 0.62, true); }
+  },
+};
 
 // ---- blocks
 export const BLOCK_ART = {

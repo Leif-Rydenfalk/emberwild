@@ -26,7 +26,7 @@ const player = (o = {}) => { const p = { food: 6, saturation: 0, health: 20, exh
 const all = () => 1e-9;   // every roll lands
 
 test('ids: the pantry and the menu live in 36000-36839, every dish and crop registered', () => {
-  for (const c of CROPS) for (let s = 0; s < 4; s++) { const id = B[`${c.name}_${s}`]; assert.ok(id >= 36000 && id < 36116, c.name); assert.ok(BLOCKS[id].isBlock); }
+  for (const c of CROPS) for (let s = 0; s < 4; s++) { const id = B[`${c.name}_${s}`]; assert.ok(c.since ? id >= 37000 && id < 37040 : id >= 36000 && id < 36116, c.name); assert.ok(BLOCKS[id].isBlock); }
   for (const d of ITEMS_LIST) assert.equal(B[d.name], d.name === 'drying_rack' ? 36116 : d.id, d.name);
   for (const r of MENU_RECIPES) { const id = B[r.key]; assert.ok(id >= 36600 && id < 36800 && ITEMS[id].kitchenFood, r.key); }
   for (const f of MENU_FEASTS) { assert.ok(B[f.portion] >= 36800 && B[f.portion] < 36840, f.portion); assert.ok(B[f.name + '_0'] >= 36120 && B[f.name + '_3'] < 36156, f.name); }

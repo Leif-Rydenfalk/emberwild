@@ -24,7 +24,7 @@ export function registerMenu() {
   // ---- crops: four stages each
   for (const c of CROPS) {
     for (let s = 0; s < 4; s++) P(`k${c.name}_${s}`, cropArt2(s, c));
-    for (let s = 0; s < 4; s++) R(c.base + s, `${c.name}_${s}`, { shape: 'cross', hardness: 0, sound: 'grass', tex: `k${c.name}_${s}`, crop: s, anim: c.art === 'vine' ? 0 : 1, display: title(c.name.replace(/_bush|_tree|vine$/, m => m === 'vine' ? 'vine' : '')).trim(), hidden: s > 0, kitchenCrop: c.name, kcKind: c.art, kcSeed: c.plant, menuCrop: true });
+    for (let s = 0; s < 4; s++) R(c.base + s, `${c.name}_${s}`, { shape: 'cross', hardness: 0, sound: 'grass', tex: `k${c.name}_${s}`, crop: s, anim: c.art === 'vine' || c.art === 'colony' ? 0 : 1, display: title(c.name.replace(/_bush|_tree|vine$/, m => m === 'vine' ? 'vine' : '')).trim(), hidden: s > 0, kitchenCrop: c.name, kcKind: c.art, kcSeed: c.plant, menuCrop: true });
   }
   // ---- stations
   P('krack_side', BLOCK_ART.rack_side); P('krack_top', BLOCK_ART.rack_top);

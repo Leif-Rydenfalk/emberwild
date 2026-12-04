@@ -16,6 +16,7 @@ import { variantStack } from '../itemprops.js';
 import { BLOCKS, ITEMS, BY_NAME as B } from '../blocks.js';
 import { HOOKS } from '../registry.js';
 import { CROPS } from './pantry.js';
+import { SITE_RULES, ORCHARD_RULE } from '../siterules.js';
 import { MENU_RECIPES, MENU_FEASTS, MENU_SMELT } from './menu.js';
 import { evilAt, POLARITY } from '../magic/polarity.js';
 
@@ -26,7 +27,8 @@ export const WORLDFOOD = { SEED_CHANCE: 0.05, LOOT_EVIL: 0.35, LOOT_HOLY: 0.35, 
 export function wildSeedFor(biome, place = null, rng = Math.random) {
   let pool;
   // grass hides small field seeds only: fruit, vines, bushes and trees grow on their own plants (flora/wildfruit.js)
-  const small = CROPS.filter(c => c.soil !== 'orchard');
+  // worlds with ORCHARD_RULE grow mushrooms wild (flora/wildfruit.js), so there grass gives none
+  const small = CROPS.filter(c => c.soil !== 'orchard' && c.soil !== 'colony' && !(SITE_RULES.v >= ORCHARD_RULE && c.soil === 'shroom' && c.wild instanceof RegExp));
   if (place && place.evil >= POLARITY.EVIL_MIN) pool = small.filter(c => c.wild === 'evil');
   else if (place && place.holy >= POLARITY.HOLY_MIN) pool = small.filter(c => c.wild === 'holy');
   else pool = small.filter(c => c.wild instanceof RegExp && c.wild.test(biome || 'plains'));
@@ -96,7 +98,7 @@ const buy = (item, n, max = 16) => ({ give: item, gn: n, take: E, tn: 1, max, mu
 const sell = (cost, item, n = 1, max = 12) => ({ give: E, gn: cost, take: item, tn: n, max, mult: 0.05 });
 export const FOOD_TRADES = {
   butcher: [[sell(1, 'sausage', 4, 16), buy('garlic', 16)], [sell(2, 'aged_cheese', 2), sell(1, 'mead', 1)], [sell(3, 'cooks_notes', 1, 6), buy('saffron', 6, 12)], [sell(2, 'smoked_fish', 3), sell(4, 'cooks_notes', 1, 6)], [sell(6, 'cooks_notes', 1, 4)]],
-  farmer: [[sell(1, 'barley_seeds', 6, 16), sell(1, 'oat_seeds', 6, 16), buy('corn', 18)], [sell(1, 'leek_seeds', 4), sell(1, 'pepper_seeds', 4), sell(2, 'grapevine_cutting', 2), buy('turnip', 18)], [sell(2, 'saffron_corm', 2), buy('cucumber', 18)], [sell(1, 'rye_bread', 3)], []],
+  farmer: [[sell(1, 'barley_seeds', 6, 16), sell(1, 'oat_seeds', 6, 16), buy('corn', 18)], [sell(1, 'leek_seeds', 4), sell(1, 'pepper_seeds', 4), sell(2, 'grapevine_cutting', 2), sell(2, 'apple_sapling', 1), sell(2, 'strawberry_runner', 3), sell(2, 'raspberry_cane_cutting', 2), buy('turnip', 18)], [sell(2, 'saffron_corm', 2), sell(2, 'pear_sapling', 1), sell(2, 'plum_sapling', 1), sell(2, 'sweet_cherry_sapling', 1), sell(2, 'quince_sapling', 1), sell(2, 'fig_cutting', 1), sell(2, 'elder_cutting', 2), sell(2, 'bilberry_sprig', 3), sell(2, 'blackcurrant_cutting', 2), sell(2, 'gooseberry_cutting', 2), buy('cucumber', 18)], [sell(1, 'rye_bread', 3)], []],
   cleric: [[sell(2, 'blessed_bread', 2)], [sell(3, 'angelica', 2)], [sell(4, 'blessed_salt', 3)], [], []],
 };
 async function addTrades() {
@@ -135,6 +137,9 @@ export function addMenuRecipes(m) {
   SL(['bread', 'honey_bottle', 'gold_nugget'], 'sacred_loaf', 1, { want: { bread: { blessed: 1 } } });
   SL(['corn'], 'corn_seeds', 2); SL(['red_pepper'], 'pepper_seeds', 2); SL(['cucumber'], 'cucumber_seeds', 2); SL(['turnip'], 'turnip_seeds', 2);
   SL(['leek'], 'leek_seeds', 1); SL(['barley'], 'barley_seeds', 1); SL(['oats'], 'oat_seeds', 1); SL(['rye'], 'rye_seeds', 1);
+  // two fruit make one to plant (a vine only from its cutting)
+  for (const c of CROPS) if (c.pick && c.soil === 'orchard' && c.name !== 'grapevine') SL([c.crop, c.crop], c.plant, 1);
+  SL(['paper', 'paper', 'string', 'apple'], 'orchard_ledger', 1);
   if (m.SMELT) for (const [a, b] of Object.entries(MENU_SMELT)) if (ok(a, b) && m.SMELT[B[a]] === undefined) m.SMELT[B[a]] = B[b];
 }
 

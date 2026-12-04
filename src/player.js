@@ -30,6 +30,8 @@ export const VAULT = { ticks: 8, rise: 4, minH: 1.25, maxH: 1.5, reach: 1.25 };
 // saturation modifier per food: saturation gained = hunger * modifier * 2 (never above the hunger bar)
 export const SATURATION = { bread: 0.6, apple: 0.3, raw_meat: 0.3, cooked_meat: 0.8, raw_chicken: 0.3, cooked_chicken: 0.6, golden_apple: 1.2 };
 
+// a safety net under any corner of the feet catches the fall
+const onNet = (world, p) => [[0, 0], [0.29, 0.29], [-0.29, 0.29], [0.29, -0.29], [-0.29, -0.29]].some(([dx, dz]) => BLOCKS[world.get(Math.floor(p.x + dx), Math.floor(p.y - 0.02), Math.floor(p.z + dz))]?.noFall);
 export class Player {
   constructor(game) {
     this.game = game;
@@ -43,7 +45,7 @@ export class Player {
     this.health = 20; this.food = 20; this.saturation = 5; this.exhaustion = 0; this.air = 300;
     this.xp = 0; this.level = 0; this.fallStart = null; this.hurtTime = 0; this.invuln = 0;
     // seen: every thing ever held (the recipe book unlocks by it)
-    this.inv = new Array(36).fill(null); this.armor = new Array(4).fill(null); this.offhand = [null]; this.known = new Set(); this.seen = new Set(); this.recipesDone = null; this.recipesNew = new Set(); this.tried = { eat: new Set(), hit: new Set(), wear: new Set(), dig: new Set() }; this.knownEnch = new Set();       // recipes learned by crafting them once
+    this.inv = new Array(36).fill(null); this.armor = new Array(4).fill(null); this.offhand = [null]; this.known = new Set(); this.tales = new Set(); this.seen = new Set(); this.recipesDone = null; this.recipesNew = new Set(); this.tried = { eat: new Set(), hit: new Set(), wear: new Set(), dig: new Set() }; this.knownEnch = new Set();       // recipes learned by crafting them once
     this.sel = 0; this.mode = 'survival';
     this.walkDist = 0; this.prevWalk = 0; this.stepPhase = 0; this.prevStep = 0; this.bob = 0;
     this.jumpCd = 0; this.lastSpace = -1; this.regenTimer = 0; this.starveTimer = 0;
@@ -270,7 +272,7 @@ export class Player {
       if (this.onGround) {
         if (this.fallStart !== null) {
           const dist = this.fallStart - this.pos.y;
-          if (dist > BAL.SAFE_FALL && !creative) this.hurt(BAL.fallDamage(dist), 'fall');
+          if (dist > BAL.SAFE_FALL && !creative && !onNet(world, this.pos)) this.hurt(BAL.fallDamage(dist), 'fall');
           if (dist > 1.2) this.game.stepSound(true);
         }
         this.fallStart = null;
@@ -374,7 +376,7 @@ export class Player {
   }
   serialize() {
     return { pos: this.pos.toArray(), yaw: this.yaw, pitch: this.pitch, health: this.health, food: this.food, sat: this.saturation,
-      xp: this.xp, level: this.level, inv: this.inv, armor: this.armor, offhand: this.offhand, known: [...this.known], seen: [...(this.seen || [])], recipesDone: this.recipesDone ? [...this.recipesDone] : undefined, recipesNew: [...(this.recipesNew || [])], tried: Object.fromEntries(Object.entries(this.tried).map(([k, v]) => [k, [...v]])), knownEnch: [...this.knownEnch], pot: this.pot || undefined, knowledge: this.knowledge || undefined, fx: this.fx.serialize(), sel: this.sel, mode: this.mode, spawn: this.spawn, flying: this.flying };
+      xp: this.xp, level: this.level, inv: this.inv, armor: this.armor, offhand: this.offhand, known: [...this.known], tales: [...(this.tales || [])], seen: [...(this.seen || [])], recipesDone: this.recipesDone ? [...this.recipesDone] : undefined, recipesNew: [...(this.recipesNew || [])], tried: Object.fromEntries(Object.entries(this.tried).map(([k, v]) => [k, [...v]])), knownEnch: [...this.knownEnch], pot: this.pot || undefined, knowledge: this.knowledge || undefined, fx: this.fx.serialize(), sel: this.sel, mode: this.mode, spawn: this.spawn, flying: this.flying };
   }
   load(o) {
     this.pos.fromArray(o.pos); this.prev.copy(this.pos); this.yaw = o.yaw; this.pitch = o.pitch;
@@ -382,7 +384,7 @@ export class Player {
     migrateStacks(this.inv); migrateStacks(this.armor); migrateStacks(this.offhand);   // old enchantment keys are translated on load
     for (const st of [...this.inv, ...this.armor, ...this.offhand]) migrateMaterial(st);   // old gear gets its tier's reference material (classic numbers)
     this.fx.load(o.fx);
-    this.known = new Set(o.known || []); this.seen = new Set(o.seen || []); this.recipesDone = o.recipesDone ? new Set(o.recipesDone) : null; this.recipesNew = new Set(o.recipesNew || []);
+    this.known = new Set(o.known || []); this.tales = new Set(o.tales || []); this.seen = new Set(o.seen || []); this.recipesDone = o.recipesDone ? new Set(o.recipesDone) : null; this.recipesNew = new Set(o.recipesNew || []);
     for (const k in this.tried) this.tried[k] = new Set(o.tried?.[k] || []);
     this.knownEnch = new Set(o.knownEnch || []);
     this.pot = o.pot && typeof o.pot === 'object' ? o.pot : null;   // the power pot (src/magic/power.js)

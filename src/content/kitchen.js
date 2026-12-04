@@ -6,6 +6,8 @@ import { addPainter } from '../textures.js';
 import { bowlPainter } from '../kitchen/paint.js';
 import { DISH_ART, BOWL_FILL, FOOD_ART, cropArt } from '../kitchen/dishart.js';
 import { POT_RECIPES, FEASTS, KNIVES, feastBase } from '../kitchen/recipes.js';
+import { feastBoxes } from '../kitchen/orchard.js';
+import { registerLarder, orchardFeastArt } from '../kitchen/larderblocks.js';
 
 const hex = h => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16), 255];
 const shade = (c, f) => [Math.min(255, c[0] * f), Math.min(255, c[1] * f), Math.min(255, c[2] * f), c[3] ?? 255];
@@ -40,6 +42,7 @@ export const KITCHEN_CROPS = [
 for (const [base, name, , , leaf, fruit, kind] of KITCHEN_CROPS) for (let s = 0; s < 4; s++) P(`k${name}_${s}`, cropArt(s, leaf, fruit, kind));
 const FEAST_COL = { roast_feast: ['#b0683a', '#e0c070'], stuffed_pumpkin: ['#e08a20', '#8a6a40'], apple_pie: ['#d0a050', '#c03a30'], berry_pie: ['#f0e8d8', '#c02040'] };
 for (const f of FEASTS) {
+  if (f.look) { for (let s = 0; s < 4; s++) { const a = orchardFeastArt(f, s); P(`kfeast_${f.name}_${s}_top`, a.top); P(`kfeast_${f.name}_${s}_side`, a.side); } continue; }
   const [a, b] = FEAST_COL[f.name] || f.col;
   P('kfeast_' + f.name + '_top', (px, r) => { for (let y = 1; y < 15; y++) for (let x = 1; x < 15; x++) { const d = Math.hypot(x - 7.5, y - 7.5); if (d < 6.8) px(x, y, shade(d < 4 ? hex(b) : hex(a), 0.8 + r() * 0.35)); else if (d < 7.5) px(x, y, hex('#e8e4dc')); } });
   P('kfeast_' + f.name + '_side', (px, r) => { for (let y = 10; y < 16; y++) for (let x = 1; x < 15; x++) px(x, y, y > 13 ? hex('#e8e4dc') : shade(hex(a), 0.75 + r() * 0.3)); });
@@ -61,7 +64,7 @@ for (const [base, name, seed, , , , kind] of KITCHEN_CROPS) for (let s = 0; s < 
   R(base + s, `${name}_${s}`, { shape: 'cross', hardness: 0, sound: 'grass', tex: `k${name}_${s}`, crop: s, anim: 1, display: name[0].toUpperCase() + name.slice(1), hidden: s > 0, kitchenCrop: name, kcKind: kind, kcSeed: seed });
 }
 FEASTS.forEach((f, fi) => {
-  for (let s = 0; s < 4; s++) R(feastBase(fi) + s, `${f.name}_${s}`, { ...noLog, tex: { top: 'kfeast_' + f.name + '_top', side: 'kfeast_' + f.name + '_side', bottom: 'kfeast_' + f.name + '_side' }, shape: 'boxes', boxes: [[1, 0, 1 + s * 3, 15, 8, 15]], hardness: 0.5, sound: 'wool', drop: s === 0 ? feastBase(fi) : 0, maxStack: 1, orient: false, ui: 'kitchen_feast', feast: fi, feastStage: s, display: f.name.split('_').map(w => w[0].toUpperCase() + w.slice(1)).join(' '), hidden: s > 0 });
+  for (let s = 0; s < 4; s++) R(feastBase(fi) + s, `${f.name}_${s}`, { ...noLog, tex: ((k) => ({ top: k + '_top', side: k + '_side', bottom: k + '_side' }))(f.look ? `kfeast_${f.name}_${s}` : 'kfeast_' + f.name), shape: 'boxes', boxes: feastBoxes(f, s) || [[1, 0, 1 + s * 3, 15, 8, 15]], ...(f.look ? { opaque: false } : {}), hardness: 0.5, sound: 'wool', drop: s === 0 ? feastBase(fi) : 0, maxStack: 1, orient: false, ui: 'kitchen_feast', feast: fi, feastStage: s, display: f.name.split('_').map(w => w[0].toUpperCase() + w.slice(1)).join(' '), hidden: s > 0 });
 });
 // ---------------------------------------------------------------- item painters
 const ART = {
@@ -151,4 +154,5 @@ export const KITCHEN_IDS = { blocks: [256, 299], items: [1800, 1999] };
 import { install } from '../kitchen/install.js';
 import { registerMenu } from '../kitchen/menureg.js';
 registerMenu();   // the pantry and the menu (blocks 36000-36259, items 36400-36839)
+registerLarder();   // crates, cupboards, mat, net, tomato rope, orchard slices (37040-37299)
 install();

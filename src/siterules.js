@@ -10,7 +10,10 @@
 // Wild vines, berry bushes and fruit trees and old vineyard rows (flora/wildfruit.js, structgen/vineyard.js) stand in
 // worlds made with rule 4 or later.
 // A leaf module with no imports: importing it never changes the order the block registrations load in.
+// 6: every fruit its own wild plant (apple, strawberry, raspberry, bilberry, elder, quince, fig, cinder thorn),
+// bramble, wild vegetable patches and mushroom colonies (flora/wildfruit.js); mushrooms no longer fall out of grass.
 export const SITE_RULES = { v: 0 };
 export const WILD_FRUIT_RULE = 4;
 // the rule a world made now gets (main.js, server-mp)
-export const SITE_RULES_NOW = 5;
+export const ORCHARD_RULE = 6;
+export const SITE_RULES_NOW = 6;

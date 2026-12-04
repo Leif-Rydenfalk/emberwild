@@ -4,6 +4,7 @@
 import { needOf, meetsProps } from '../itemprops.js';
 import { BY_NAME as B, ITEMS } from '../blocks.js';
 import { MENU_RECIPES, MENU_SKILLET, MENU_CUTS, MENU_FEASTS } from './menu.js';
+import { ORCHARD_FEASTS } from './orchard.js';
 
 const MEAT_BEEF = ['raw_beef', 'steak', 'minced_beef', 'beef_patty'];
 const CHICKEN = ['raw_chicken', 'cooked_chicken', 'chicken_cuts', 'cooked_chicken_cuts'];
@@ -148,10 +149,11 @@ export const FEASTS = [
   { name: 'burger_platter', portion: 'burger_platter_burger', servings: 4, container: null, ingredients: ['bun', 'bun', 'bun', 'bun', 'beef_patty', 'beef_patty', 'cheese', 'tomato', 'cabbage_leaf'], effects: NOURISH, col: ['#d8963a', '#e8c040'] },
   { name: 'pumpkin_pie_feast', portion: 'pumpkin_pie_wedge', servings: 4, container: null, ingredients: ['pie_crust', 'pumpkin_slice', 'pumpkin_slice', 'pumpkin_slice', 'milk_bucket', 'sugar', 'egg'], effects: COMFORT, col: ['#e0a050', '#f0c070'] },
   ...MENU_FEASTS,   // the new feasts (src/kitchen/menu.js), blocks 36120+
+  ...ORCHARD_FEASTS,   // the orchard table (src/kitchen/orchard.js), blocks 37100+
 ];
 // feast blocks: the first four in 281-296, later ones in 30200+ (kitchen's second range; 4 stages each)
 export const OLD_FEASTS = 9;
-export const feastBase = fi => fi < 4 ? 281 + fi * 4 : fi < OLD_FEASTS ? 30200 + (fi - 4) * 4 : 36120 + (fi - OLD_FEASTS) * 4;
+export const feastBase = fi => fi < 4 ? 281 + fi * 4 : fi < OLD_FEASTS ? 30200 + (fi - 4) * 4 : fi < OLD_FEASTS + MENU_FEASTS.length ? 36120 + (fi - OLD_FEASTS) * 4 : 37100 + (fi - OLD_FEASTS - MENU_FEASTS.length) * 4;
 
 // crafting recipes (applied once recipes.js is loaded): [kind, pattern|list, key|null, out, n]
 export function craftingList() {

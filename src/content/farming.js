@@ -45,9 +45,11 @@ for (const [base, name, display, , , , drop] of CROPS) for (let s = 0; s < 4; s+
   R(base + s, `${name}_${s}`, { shape: 'cross', hardness: 0, sound: 'grass', tex: `${name}_${s}`, drop: dropMap[0], dropN: dropMap[1] || undefined, crop: s, anim: 1, display, hidden: s > 0, wp3crop: name });
 }
 
+// the melon vine: low, creeping, broad lobed leaves and curling tendrils (the pumpkin keeps the upright stem)
+for (let s = 0; s < 4; s++) P('mstem_' + s, (px, r) => { const c = s === 3 ? hex('#8aa838') : hex('#5ab048'), w = 4 + s * 3; for (let x = 8 - (w >> 1); x <= 7 + (w >> 1); x++) px(x, 14 + (x % 3 === 0 ? 1 : 0), shade(hex('#4a7a28'), 0.9 + r() * 0.2)); for (const [lx, ly] of [[7, 12], [4, 13], [11, 12], [2, 11], [13, 13]].slice(0, s + 2)) { for (const [a, b] of [[0, 0], [-1, 0], [1, 0], [0, -1], [-1, -1], [1, 1]]) px(lx + a, ly + b, shade(c, 0.85 + r() * 0.35 + (b < 0 ? 0.15 : 0))); } if (s >= 2) { px(9, 9, c); px(10, 8, c); px(11, 9, c); } if (s === 3) { px(5, 10, hex('#f0d838')); px(6, 10, hex('#f0d838')); px(5, 9, hex('#f8ec70')); } });
 // stems: shared sprites (melon and pumpkin), 4 stages; stage 3 can set fruit beside itself
 for (let s = 0; s < 4; s++) P('stem_' + s, (px, r) => { const h = 4 + s * 3, c = s === 3 ? hex('#b0a040') : hex('#6ab040'); for (let y = 15; y > 15 - h; y--) { px(7 + (y % 3 === 0 ? 1 : 0), y, shade(c, 0.8 + r() * 0.3)); if (y % 4 === 0) { px(6, y, shade(c, 0.9)); px(9, y - 1, shade(c, 0.9)); } } });
-for (let s = 0; s < 4; s++) R(772 + s, 'melon_stem_' + s, { shape: 'cross', hardness: 0, sound: 'grass', tex: 'stem_' + s, drop: 1508, crop: s, anim: 1, display: 'Melon Stem', hidden: true, wp3crop: 'melon_stem' });
+for (let s = 0; s < 4; s++) R(772 + s, 'melon_stem_' + s, { shape: 'cross', hardness: 0, sound: 'grass', tex: 'mstem_' + s, drop: 1508, crop: s, anim: 1, display: 'Melon Stem', hidden: true, wp3crop: 'melon_stem' });
 for (let s = 0; s < 4; s++) R(776 + s, 'pumpkin_stem_' + s, { shape: 'cross', hardness: 0, sound: 'grass', tex: 'stem_' + s, drop: 1509, crop: s, anim: 1, display: 'Pumpkin Stem', hidden: true, wp3crop: 'pumpkin_stem' });
 P('melon_side', (px, r) => { for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) px(x, y, shade((x + (y >> 2)) % 4 < 2 ? hex('#5aa030') : hex('#3a7a20'), 0.85 + r() * 0.25)); });
 P('melon_top', (px, r) => { fill(px, r, hex('#4a9028'), 0.15); for (let k = 0; k < 16; k++) { px(k, 7, hex('#3a6a1a')); px(7, k, hex('#3a6a1a')); } });
