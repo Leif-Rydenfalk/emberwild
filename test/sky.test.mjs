@@ -71,3 +71,31 @@ test('night light: full moon in a clear sky is readable, new moon under overcast
   assert.ok(clearFull > 0.02, 'full moon light ' + clearFull);
   assert.ok(darkOvercast < clearFull * 0.12, `overcast new moon ${darkOvercast} vs clear full ${clearFull}`);
 });
+
+test('storms hide the sun disc and keep brooding cool-slate horizon/top', () => {
+  const { sky, cam } = make();
+  sky.setWeather({ rain: 0, thunder: 0, flash: 0, moon: 0 });
+  sky.update(6000, 0, cam, true);
+  assert.equal(sky.u.sunVis.value, 1);
+  assert.equal(sky.sun.material.opacity, 1);
+  sky.setWeather({ rain: 1, thunder: 1, flash: 0, moon: 0 });
+  sky.localRain = 1;
+  sky.u.stormBias.value = 0.9;
+  for (let i = 0; i < 10; i++) sky.update(9000, 0, cam, true);
+  assert.ok(sky.u.sunVis.value < 0.05 && sky.sun.material.opacity < 0.05, 'storm hides sun disc: ' + sky.u.sunVis.value);
+  assert.ok(sky.u.top.value.b >= sky.u.top.value.r, 'storm zenith stays cool slate');
+  assert.ok(sky.u.horizon.value.b >= sky.u.horizon.value.r, 'storm horizon stays cool slate');
+});
+
+test('sky moonDir and moonTint stay synced with the moon and rare-night zenith wash', () => {
+  const { sky, cam } = make();
+  sky.mood = { tint: [1.5, 0.32, 0.24], aurora: 0, bright: 1.1 };
+  for (let i = 0; i < 40; i++) {
+    sky._lastT = (sky.u.time.value || performance.now() / 1000) - 0.1;
+    if (sky._nl) sky._nl.t = sky._lastT;
+    sky.update(18000, 0, cam, true);
+  }
+  assert.ok(sky.u.moonDir.value.length() > 0.99, 'moonDir is unit length');
+  assert.ok(sky.u.moonTint.value.r > sky.u.moonTint.value.b * 1.5, 'moonTint follows red moon: ' + sky.u.moonTint.value.toArray());
+  assert.ok(sky.u.top.value.r > sky.u.top.value.g * 1.4, 'red moon washes zenith too: ' + sky.u.top.value.toArray());
+});

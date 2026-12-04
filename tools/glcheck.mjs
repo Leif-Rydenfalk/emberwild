@@ -3,10 +3,8 @@
 // errors and undefined identifiers. Usage: node tools/glcheck.mjs [repo root, default .]  (needs devDependency @shaderfrog/glsl-parser)
 import fs from 'fs';
 import path from 'path';
-import { createRequire } from 'module';
-const require = createRequire(import.meta.url);
-const { parser } = require('@shaderfrog/glsl-parser');
-const { preprocess } = require('@shaderfrog/glsl-parser/preprocessor');
+import { parser } from '@shaderfrog/glsl-parser/index.js';
+import { preprocess } from '@shaderfrog/glsl-parser/preprocessor/index.js';
 const root = path.resolve(process.argv[2] || '.');
 const sky = await import(path.join(root, 'src/sky.js'));
 const probe = await import(path.join(root, 'src/render/vibrant/probeglsl.js'));
@@ -71,7 +69,8 @@ function check(name, src, stage, defines = {}) {
 const S = literals(fs.readFileSync(path.join(root, 'src/sky.js'), 'utf8'));
 const skyF = (n, d) => check('sky.' + n, fill(S[n], { SKY_AT: S.SKY_AT, TONE_GLSL: sky.TONE_GLSL }), 'f', d);
 check('sky.SKY_V', fill(S.SKY_V), 'v');
-skyF('SKY_DOME_F'); skyF('VOL_F'); skyF('WX_F'); skyF('NOISE_F');   // the GPU weather bake (clouds builder)
+skyF('SKY_DOME_F'); skyF('DECK_F'); skyF('VOL_F'); skyF('WX_F'); skyF('NOISE_F');   // the GPU weather bake (clouds builder)
+if (S.DECK_V) check('sky.DECK_V', fill(S.DECK_V), 'v');
 if (S.MOON_F) { skyF('MOON_F'); skyF('HALO_F'); check('sky.MOON_V', fill(S.MOON_V), 'v'); }   // the moon disc and corona
 check('sky.SKY_F', 'varying vec2 vUv;\n' + fill(S.SKY_F), 'f'); check('sky.SKY_F bake', 'varying vec2 vUv;\n' + fill(S.SKY_F), 'f', { BAKE: '' });
 check('sky.VOL_V', fill(S.VOL_V), 'v');

@@ -332,7 +332,10 @@ void main(){
   vec2 v = (vUv - 0.5) * vec2(aspect, 1.0);
   c *= 1.0 - vignette * smoothstep(0.4, 1.15, length(v));
   if (portalT > 0.001) { float r = length((vUv - 0.5) * vec2(aspect, 1.0)); c = mix(c, c * vec3(0.5, 0.42, 0.7) + vec3(0.02, 0.01, 0.05), portalT * smoothstep(0.3, 1.0, r) * 0.6); }   // a deep, soft veil closing in from the edges
-  gl_FragColor = vec4(pow(clamp(c, 0.0, 1.0), vec3(1.0 / 2.2)), 1.0);   // sRGB encode, the only clamp in the chain
+  vec3 srgb = pow(clamp(c, 0.0, 1.0), vec3(1.0 / 2.2));
+  // 1-LSB interleaved gradient noise dither in 8-bit sRGB space: eliminates gradient banding across dark night & twilight skies
+  float ign = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+  gl_FragColor = vec4(clamp(srgb + (ign - 0.5) / 255.0, 0.0, 1.0), 1.0);   // sRGB encode, the only clamp in the chain
 }`,
 };
 // JS mirror of the grade's colour part (no shafts / bloom / vignette) for node checks: radiance in, display out
