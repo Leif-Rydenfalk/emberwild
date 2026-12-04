@@ -35,5 +35,6 @@ for round in $(seq 1 4000); do
 
 Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>" >/dev/null 2>&1
   git -c http.version=HTTP/1.1 push -q origin main >/dev/null 2>&1
+  [ -x "$HOME/.local/bin/net-verify" ] && "$HOME/.local/bin/net-verify" run --suite "$HOME/dev/emberwild/net-verify.json" --commit >/dev/null 2>&1 || true
   echo "$(date +%T) published $V"
 done

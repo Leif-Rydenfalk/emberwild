@@ -1,0 +1,9 @@
+{
+  "name": "emberwild",
+  "description": "Emberwild live deployment, devlog, shader check, and smoke verification",
+  "checks": [
+    { "kind": "http_check", "id": "ew.live_version", "category": "product", "url": "https://play.ce-net.com/emberwild/version.txt", "max_ms": 5000, "must_contain": "v0." },
+    { "kind": "http_check", "id": "ew.live_blog", "category": "product", "url": "https://play.ce-net.com/emberwild/blog/", "max_ms": 5000, "must_contain": "Emberwild devlog" },
+    { "kind": "cmd_check", "id": "ew.glcheck", "category": "shaders", "prog": "node", "args": ["~/dev/emberwild/tools/glcheck.mjs", "~/dev/emberwild"], "max_ms": 30000, "must_contain": "ALL OK" }
+  ]
+}
