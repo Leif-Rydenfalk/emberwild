@@ -4,12 +4,14 @@
 //! generation arrays, and build-plan outputs live on `VillagerEngine` and are reused across calls.
 //! Flat C-ABI typed-array boundary (no JS objects cross WASM).
 //!
-//! Five kernels:
-//!   1. `schedule_batch`   — SOA batch needs drift + 20-action utility scoring + crowd-damped job spread
+//! Seven kernels:
+//!   1. `schedule_batch`   — SOA batch needs drift + 20-action utility scoring + storm/mastery + crowd-damped job spread
 //!   2. `spatial_assign`   — Flat O(N) spatial hash for peer counts + conflict-free task assignment
 //!   3. `path_find`        — Generation-stamped 3D voxel A* with binary min-heap (doors, steps, hazards)
-//!   4. `find_site` / `plan_structure` — Spiral terrain flatness search + 7 procedural voxel expansion planners
+//!   4. `find_site` / `plan_structure` / `survey_scan` — Spiral flatness search + 9 procedural expansion planners + 1:1 survey
 //!   5. `coarse_sim`       — Multi-hour off-screen settlement work, crafting, farming, and build advancement
+//!   6. `econ_hour` / `econ_prices` — Exact 1:1 f64 22-good / 18-job living town economy & pricing simulation
+//!   7. `threat_compute` / `threat_safest` / `threat_patrol` — 2D settlement danger/light/guard-coverage heatmap
 
 // ---------- Action & profession enums (mirrored in src/villagers/expand.js) ----------
 pub const ACT_WANDER: u32 = 0;
@@ -60,6 +62,42 @@ pub const PLAN_CLEAR_PLOT: u32 = 4;
 pub const PLAN_WORKSHOP: u32 = 5;
 pub const PLAN_FARM_TERRACE: u32 = 6;
 pub const PLAN_GATEHOUSE: u32 = 7;
+pub const PLAN_SILO: u32 = 8;
+
+// Town economy dimensions (exact 1:1 with src/villagers/economy.js)
+pub const ECON_GOODS: usize = 22;
+pub const ECON_JOBS: usize = 18;
+pub const G_WHEAT: usize = 0;
+pub const G_FLOUR: usize = 1;
+pub const G_BREAD: usize = 2;
+pub const G_FISH: usize = 3;
+pub const G_MEAT: usize = 4;
+pub const G_LOG: usize = 5;
+pub const G_PLANKS: usize = 6;
+pub const G_STONE: usize = 7;
+pub const G_ORE: usize = 8;
+pub const G_COAL: usize = 9;
+pub const G_INGOT: usize = 10;
+pub const G_MEAL: usize = 11;
+pub const G_TOOLS: usize = 12;
+pub const G_TORCH: usize = 13;
+pub const G_LICHEN: usize = 14;
+pub const G_MUSHROOM: usize = 15;
+pub const G_GLOW: usize = 16;
+pub const G_WOOL: usize = 17;
+pub const G_CLOTH: usize = 18;
+pub const G_HIDE: usize = 19;
+pub const G_LEATHER: usize = 20;
+pub const G_BOOKS: usize = 21;
+
+const ECON_COIN: [f64; ECON_GOODS] = [
+    1.0, 2.0, 4.0, 3.0, 3.0, 1.0, 0.5, 0.3, 2.0, 1.0, 6.0,
+    6.0, 20.0, 0.5, 0.6, 1.0, 3.0, 2.0, 5.0, 2.0, 4.0, 12.0,
+];
+const ECON_FOOD: [f64; ECON_GOODS] = [
+    1.0, 0.0, 5.0, 3.0, 4.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+    8.0, 0.0, 0.0, 1.0, 2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+];
 
 // Survey bitmask flags (survey_kind)
 pub const SURV_TREE: u8 = 1 << 0;
@@ -232,6 +270,26 @@ pub struct VillagerEngine {
     pub coarse_state: [f32; 16],
     pub coarse_folk: Vec<u8>,
     pub coarse_job_mats: Vec<u8>,
+
+    // 6. Full 22-good / 18-job Town Economy buffers (exact IEEE-754 f64 parity with src/villagers/economy.js)
+    pub econ_meta: [f64; 16],
+    pub econ_slots: [u32; ECON_JOBS],
+    pub econ_stock: [f64; ECON_GOODS],
+    pub econ_made: [f64; ECON_GOODS],
+    pub econ_need: [f64; ECON_GOODS],
+    pub econ_price: [f64; ECON_GOODS],
+    pub econ_workers: [u32; ECON_JOBS],
+
+    // 7. 2D Village Threat / Light / Guard-Coverage Heatmap buffers
+    pub threat_ox: i32,
+    pub threat_oz: i32,
+    pub threat_w: usize,
+    pub threat_h: usize,
+    pub threat_lights: Vec<f32>,  // n * 3 (x, z, radius)
+    pub threat_mobs: Vec<f32>,    // n * 3 (x, z, weight)
+    pub threat_guards: Vec<f32>,  // n * 3 (x, z, radius)
+    pub threat_field: Vec<f32>,   // w * h
+    pub threat_query_out: [f32; 4], // [wx, wz, score, found]
 }
 
 impl VillagerEngine {
@@ -276,6 +334,22 @@ impl VillagerEngine {
             coarse_state: [0.0; 16],
             coarse_folk: Vec::new(),
             coarse_job_mats: Vec::new(),
+            econ_meta: [0.0; 16],
+            econ_slots: [0; ECON_JOBS],
+            econ_stock: [0.0; ECON_GOODS],
+            econ_made: [0.0; ECON_GOODS],
+            econ_need: [0.0; ECON_GOODS],
+            econ_price: [1.0; ECON_GOODS],
+            econ_workers: [0; ECON_JOBS],
+            threat_ox: 0,
+            threat_oz: 0,
+            threat_w: 0,
+            threat_h: 0,
+            threat_lights: Vec::new(),
+            threat_mobs: Vec::new(),
+            threat_guards: Vec::new(),
+            threat_field: Vec::new(),
+            threat_query_out: [0.0; 4],
         }
     }
 
@@ -312,6 +386,7 @@ impl VillagerEngine {
         let craft_need = c[18] > 0.5;
         let dt = if c[19] > 0.0 { c[19] } else { 10.0 };
         let build_steps_left = c[20];
+        let storm = clamp01(c[21]);
 
         let phase = phase_of(time);
         let night = phase == 4;
@@ -340,6 +415,8 @@ impl VillagerEngine {
             let others = self.folk_in[base + 11];
             let full = self.folk_in[base + 12];
             let carry_needed = self.folk_in[base + 13] > 0.5;
+            let mastery_act = self.folk_in[base + 14] as u32;
+            let mastery_tier = self.folk_in[base + 15].clamp(0.0, 3.0);
 
             let baby = (flags & 1) != 0;
             let simple = (flags & 2) != 0;
@@ -474,6 +551,29 @@ impl VillagerEngine {
                     scores[ACT_TRADE_FOLK as usize] = 1.6 + lonely;
                 }
                 scores[ACT_WANDER as usize] = 0.5;
+
+                // Weather- & storm-reactive work schedule: dampen outdoor chores & pivot indoors to workshop/kitchen/hearth
+                if storm > 0.4 {
+                    let od = (1.0 - 0.65 * storm).max(0.25);
+                    for &oa in &[ACT_FARM, ACT_CHOP, ACT_MINE, ACT_CLEAR, ACT_BUILD] {
+                        if scores[oa as usize] > -1e8 { scores[oa as usize] *= od; }
+                    }
+                    if scores[ACT_CRAFT as usize] > -1e8 { scores[ACT_CRAFT as usize] += 0.9 * storm; }
+                    if scores[ACT_COOK as usize] > -1e8 { scores[ACT_COOK as usize] += 0.9 * storm; }
+                    if scores[ACT_WORK as usize] > -1e8 { scores[ACT_WORK as usize] += 0.6 * storm; }
+                    if scores[ACT_REPAIR as usize] > -1e8 { scores[ACT_REPAIR as usize] += 0.5 * storm; }
+                    if scores[ACT_REST as usize] > -1e8 { scores[ACT_REST as usize] += 0.8 * storm; }
+                    if !inside && !guard {
+                        scores[ACT_SHELTER as usize] = scores[ACT_SHELTER as usize].max(1.8 * storm);
+                    }
+                }
+
+                // Mastery preference: seasoned artisans slightly favor their mastered craft (+8% per tier)
+                if mastery_tier > 0.0 && (mastery_act as usize) < ACT_COUNT && is_workish(mastery_act) {
+                    if scores[mastery_act as usize] > -1e8 {
+                        scores[mastery_act as usize] *= 1.0 + 0.08 * mastery_tier;
+                    }
+                }
             }
 
             // Pick best action with hysteresis + mild village-wide work spreading
@@ -1317,6 +1417,52 @@ impl VillagerEngine {
                 self.push_step(cx + tx * 2 + dx * 2, gy + 2, cz + tz * 2 + dz * 2, ROLE_TORCH);
                 self.push_step(cx - tx * 2 + dx * 2, gy + 2, cz - tz * 2 + dz * 2, ROLE_TORCH);
             }
+            PLAN_SILO => {
+                // Raised 7x7 timber-and-stone stockpile silo / lumber yard with open loading bay, twin chests & overhanging roof
+                let r = 3i32;
+                let gy = self.ground_y(cx, cz, cy);
+                for ox in -r..=r {
+                    for oz in -r..=r {
+                        for yy in 1..=5 {
+                            self.push_step(cx + ox, gy + yy, cz + oz, ROLE_CLEAR);
+                        }
+                        self.push_step(cx + ox, gy, cz + oz, ROLE_STONE_BASE);
+                    }
+                }
+                for ox in -r..=r {
+                    for oz in -r..=r {
+                        let edge = ox.abs() == r || oz.abs() == r;
+                        if !edge { continue; }
+                        let corner = ox.abs() == r && oz.abs() == r;
+                        // Wide 3-block open loading bay facing (-dx, -dz)
+                        let is_bay = (dx != 0 && ox == -dx * r && oz.abs() <= 1)
+                            || (dz != 0 && oz == -dz * r && ox.abs() <= 1);
+                        if corner {
+                            for yy in 1..=4 {
+                                self.push_step(cx + ox, gy + yy, cz + oz, ROLE_LOG);
+                            }
+                        } else if !is_bay {
+                            self.push_step(cx + ox, gy + 1, cz + oz, ROLE_STONE_BRICK);
+                            self.push_step(cx + ox, gy + 2, cz + oz, ROLE_FENCE);
+                        }
+                    }
+                }
+                // Overhanging pitched slab roof (h=4..=5)
+                for ox in -(r + 1)..=(r + 1) {
+                    for oz in -(r + 1)..=(r + 1) {
+                        let dist_edge = (r + 1 - ox.abs()).min(r + 1 - oz.abs());
+                        let ry = gy + 4 + (dist_edge >= 2) as i32;
+                        self.push_step(cx + ox, ry, cz + oz, ROLE_SLAB);
+                    }
+                }
+                // Twin storage chests, central timber pallet, hanging lantern & bay torches
+                self.push_step(cx + tx * 2, gy + 1, cz + tz * 2, ROLE_CHEST);
+                self.push_step(cx - tx * 2, gy + 1, cz - tz * 2, ROLE_CHEST);
+                self.push_step(cx + dx, gy + 1, cz + dz, ROLE_PLANK);
+                self.push_step(cx, gy + 3, cz, ROLE_LANTERN);
+                self.push_step(cx - dx * (r + 1) + tx * 2, gy + 2, cz - dz * (r + 1) + tz * 2, ROLE_TORCH);
+                self.push_step(cx - dx * (r + 1) - tx * 2, gy + 2, cz - dz * (r + 1) - tz * 2, ROLE_TORCH);
+            }
             _ => {}
         }
 
@@ -1475,6 +1621,413 @@ impl VillagerEngine {
         self.coarse_state[12] = total_crafted as f32;
         total_paid
     }
+
+    // ---------- 6. Full 22-Good / 18-Job Living Town Economy (Exact 1:1 with src/villagers/economy.js) ----------
+    fn econ_recipe_in(job: usize, under: bool) -> &'static [(usize, f64)] {
+        match (job, under) {
+            (2, _) => &[(G_WHEAT, 3.0)],                      // miller
+            (3, false) => &[(G_FLOUR, 2.0)],                  // baker (surface)
+            (3, true) => &[(G_LICHEN, 3.0)],                  // baker (underworld)
+            (4, _) => &[(G_MEAT, 0.5), (G_WHEAT, 1.0)],       // cook
+            (8, _) => &[(G_LOG, 1.0)],                        // carpenter
+            (9, _) => &[(G_ORE, 1.0), (G_COAL, 1.0)],         // smelter
+            (10, _) => &[(G_INGOT, 2.0), (G_PLANKS, 1.0)],    // smith
+            (11, _) => &[(G_COAL, 1.0), (G_PLANKS, 1.0)],     // chandler
+            (14, _) => &[(G_WOOL, 2.0)],                      // weaver
+            (15, _) => &[(G_HIDE, 1.0)],                      // tanner
+            (17, _) => &[(G_LEATHER, 0.2)],                   // scribe
+            _ => &[],
+        }
+    }
+
+    fn econ_recipe_out(job: usize, under: bool) -> &'static [(usize, f64)] {
+        match (job, under) {
+            (0, false) => &[(G_WHEAT, 1.2)],                                          // farmer (surface)
+            (0, true) => &[(G_LICHEN, 1.2), (G_MUSHROOM, 0.4), (G_GLOW, 0.2)],        // farmer (underworld)
+            (1, _) => &[(G_FISH, 0.8)],                                               // fisher
+            (2, _) => &[(G_FLOUR, 2.0)],                                              // miller
+            (3, _) => &[(G_BREAD, 1.0)],                                              // baker
+            (4, _) => &[(G_MEAL, 1.5)],                                               // cook
+            (5, _) => &[(G_WOOL, 0.3), (G_HIDE, 0.2), (G_MEAT, 0.4)],                 // herder
+            (6, _) => &[(G_LOG, 1.0)],                                                // woodcutter
+            (7, false) => &[(G_ORE, 0.4), (G_COAL, 0.5), (G_STONE, 2.0)],             // miner (surface)
+            (7, true) => &[(G_ORE, 0.6), (G_COAL, 0.6), (G_STONE, 2.0)],              // miner (underworld)
+            (8, _) => &[(G_PLANKS, 4.0)],                                             // carpenter
+            (9, _) => &[(G_INGOT, 1.0)],                                              // smelter
+            (10, _) => &[(G_TOOLS, 0.5)],                                             // smith
+            (11, _) => &[(G_TORCH, 4.0)],                                             // chandler
+            (14, _) => &[(G_CLOTH, 1.0)],                                             // weaver
+            (15, _) => &[(G_LEATHER, 1.0)],                                           // tanner
+            (17, _) => &[(G_BOOKS, 0.1)],                                             // scribe
+            _ => &[],
+        }
+    }
+
+    fn econ_alt_recipe(job: usize, under: bool) -> Option<(&'static [(usize, f64)], &'static [(usize, f64)])> {
+        match (job, under) {
+            (3, false) => Some((&[(G_WHEAT, 4.0)], &[(G_BREAD, 1.0)])),               // baker alt (surface only)
+            (4, _) => Some((&[(G_FISH, 0.5), (G_WHEAT, 1.0)], &[(G_MEAL, 1.2)])),     // cook alt
+            _ => None,
+        }
+    }
+
+    fn econ_compute_staff(&mut self) -> u32 {
+        let pop = self.econ_meta[0];
+        let has_ruins = self.econ_meta[3] > 0.5;
+        let mut free = (pop * 0.85).floor().max(0.0) as u32;
+        let builders = if has_ruins {
+            free.min(((pop * 0.3).ceil() as u32).max(1))
+        } else {
+            0
+        };
+        free -= builders;
+        for j in 0..ECON_JOBS {
+            let n = free.min(self.econ_slots[j]);
+            self.econ_workers[j] = n;
+            free -= n;
+        }
+        self.econ_meta[12] = if pop != 0.0 {
+            (pop - free as f64 + builders as f64) / pop
+        } else {
+            0.0
+        };
+        self.econ_meta[14] = builders as f64;
+        builders
+    }
+
+    fn econ_compute_daily_need(&mut self) {
+        let pop = self.econ_meta[0];
+        let under = self.econ_meta[1] > 0.5;
+        self.econ_need = [0.0; ECON_GOODS];
+        for j in 0..ECON_JOBS {
+            let wk = self.econ_workers[j];
+            if wk == 0 { continue; }
+            let wf = wk as f64;
+            for &(g, n) in Self::econ_recipe_in(j, under) {
+                self.econ_need[g] += n * wf * 12.0;
+            }
+        }
+        // Wear per person per 24h
+        self.econ_need[G_TOOLS] += 0.002 * pop * 24.0;
+        self.econ_need[G_CLOTH] += 0.003 * pop * 24.0;
+        self.econ_need[G_PLANKS] += 0.01 * pop * 24.0;
+        if !under {
+            self.econ_need[G_GLOW] += 0.0005 * pop * 24.0;
+        }
+        self.econ_need[G_FISH] += 0.002 * pop * 24.0;
+        if under {
+            self.econ_need[G_TORCH] += 0.01 * pop * 24.0;
+            self.econ_need[G_WOOL] += 0.004 * pop * 24.0;
+            self.econ_need[G_INGOT] += 0.003 * pop * 24.0;
+        }
+        let food = 0.12 * pop * 24.0;
+        self.econ_need[G_BREAD] += food / ECON_FOOD[G_BREAD] * 0.7;
+        if under {
+            self.econ_need[G_LICHEN] += food * 0.3;
+        } else {
+            self.econ_need[G_WHEAT] += food * 0.3;
+        }
+    }
+
+    fn econ_compute_prices_from_need(&mut self) {
+        for g in 0..ECON_GOODS {
+            let n = self.econ_need[g] + 0.5;
+            let s = self.econ_stock[g] + 0.5;
+            let v = (n / s).sqrt();
+            self.econ_price[g] = if v.is_nan() { v } else { v.min(2.0).max(0.5) };
+        }
+    }
+
+    /// Computes staff(), dailyNeed(), and prices() in one zero-allocation Rust pass.
+    pub fn econ_prices(&mut self) {
+        self.econ_compute_staff();
+        self.econ_compute_daily_need();
+        self.econ_compute_prices_from_need();
+    }
+
+    /// Runs one exact 1:1 town economyHour tick over all 22 goods and 18 jobs.
+    /// Returns 1 if a ruined building finished rebuilding this hour, else 0.
+    pub fn econ_hour(&mut self) -> u32 {
+        let pop = self.econ_meta[0];
+        let under = self.econ_meta[1] > 0.5;
+        let day = self.econ_meta[2] > 0.5;
+        self.econ_meta[8] += 1.0; // hours++
+        self.econ_meta[9] = 0.0;  // milling = 0
+        self.econ_meta[13] = 0.0; // ruin_completed = 0
+
+        let builders = self.econ_compute_staff();
+
+        if day {
+            for j in 0..ECON_JOBS {
+                if j == 12 || j == 13 || j == 16 { continue; } // merchant (sell), guard/cleric (serve)
+                let wk = self.econ_workers[j];
+                if wk == 0 { continue; }
+                let wf = wk as f64;
+                let rin = Self::econ_recipe_in(j, under);
+                let rout = Self::econ_recipe_out(j, under);
+                let done = {
+                    let mut batches = wf;
+                    for &(g, n) in rin {
+                        let r = self.econ_stock[g] / n;
+                        if r < batches { batches = r; }
+                    }
+                    if batches > 0.0 {
+                        for &(g, n) in rin {
+                            self.econ_stock[g] -= n * batches;
+                        }
+                        for &(g, n) in rout {
+                            self.econ_stock[g] += n * batches;
+                            self.econ_made[g] += n * batches;
+                        }
+                        batches
+                    } else {
+                        0.0
+                    }
+                };
+                if done < wf {
+                    if let Some((ain, aout)) = Self::econ_alt_recipe(j, under) {
+                        let mut batches = (wf - done) * 0.6;
+                        for &(g, n) in ain {
+                            let r = self.econ_stock[g] / n;
+                            if r < batches { batches = r; }
+                        }
+                        if batches > 0.0 {
+                            for &(g, n) in ain {
+                                self.econ_stock[g] -= n * batches;
+                            }
+                            for &(g, n) in aout {
+                                self.econ_stock[g] += n * batches;
+                                self.econ_made[g] += n * batches;
+                            }
+                        }
+                    }
+                }
+                if j == 2 {
+                    self.econ_meta[9] = done; // milling
+                }
+            }
+        }
+
+        // People eat
+        let mut want = 0.12 * pop;
+        const EAT_SURFACE: [usize; 5] = [G_MEAL, G_BREAD, G_FISH, G_MEAT, G_WHEAT];
+        const EAT_UNDER: [usize; 4] = [G_BREAD, G_FISH, G_MUSHROOM, G_LICHEN];
+        let eat_order: &[usize] = if under { &EAT_UNDER } else { &EAT_SURFACE };
+        for &g in eat_order {
+            if want <= 0.0 { break; }
+            let f = ECON_FOOD[g];
+            let take = self.econ_stock[g].min(want / f);
+            self.econ_stock[g] -= take;
+            want -= take * f;
+        }
+        let hunger = if pop != 0.0 { (want / (0.12 * pop)).min(1.0) } else { 0.0 };
+        self.econ_meta[10] = hunger;
+        self.econ_meta[11] = if hunger > 0.35 { 1.0 } else { 0.0 }; // famine
+
+        // Wear
+        const WEAR_SURF: [(usize, f64); 5] = [
+            (G_TOOLS, 0.002), (G_CLOTH, 0.003), (G_PLANKS, 0.01), (G_GLOW, 0.0005), (G_FISH, 0.002),
+        ];
+        const WEAR_UND: [(usize, f64); 8] = [
+            (G_TOOLS, 0.002), (G_CLOTH, 0.003), (G_PLANKS, 0.01), (G_GLOW, 0.0), (G_FISH, 0.002),
+            (G_TORCH, 0.01), (G_WOOL, 0.004), (G_INGOT, 0.003),
+        ];
+        let wear_list: &[(usize, f64)] = if under { &WEAR_UND } else { &WEAR_SURF };
+        for &(g, n) in wear_list {
+            self.econ_stock[g] = (self.econ_stock[g] - n * pop).max(0.0);
+        }
+
+        // Rebuilding fallen buildings
+        let mut ruin_done = 0u32;
+        if day && builders > 0 && self.econ_meta[3] > 0.5 {
+            if self.econ_stock[G_PLANKS] >= 1.0 && self.econ_stock[G_STONE] >= 1.0 {
+                let bf = builders as f64;
+                self.econ_meta[4] += 0.02 * bf;
+                self.econ_stock[G_PLANKS] -= 0.5 * bf;
+                self.econ_stock[G_STONE] -= 0.5 * bf;
+                if self.econ_meta[4] >= 1.0 {
+                    self.econ_meta[4] = 1.0;
+                    self.econ_meta[3] = (self.econ_meta[3] - 1.0).max(0.0);
+                    self.econ_meta[13] = 1.0;
+                    ruin_done = 1;
+                }
+            }
+        }
+
+        // Compute dailyNeed once for market + prices (reuses `self.econ_workers` computed above)
+        self.econ_compute_daily_need();
+
+        // Market: merchants sell above 2 days' need and buy what is short
+        let merchants = self.econ_workers[12];
+        if day && merchants > 0 {
+            let mut cap = 12.0 * merchants as f64;
+            for g in 0..ECON_GOODS {
+                let extra = self.econ_stock[g] - 2.0 * self.econ_need[g];
+                if extra > 0.0 && cap > 0.0 {
+                    let n = extra.min(cap);
+                    self.econ_stock[g] -= n;
+                    cap -= n;
+                    self.econ_meta[5] += n * ECON_COIN[g]; // coin
+                    self.econ_meta[6] += n;                // sold
+                }
+            }
+            const BUY_SURF: [usize; 7] = [G_BREAD, G_WHEAT, G_PLANKS, G_STONE, G_TOOLS, G_COAL, G_ORE];
+            const BUY_UND: [usize; 5] = [G_TORCH, G_WOOL, G_INGOT, G_PLANKS, G_TOOLS];
+            let buy_list: &[usize] = if under { &BUY_UND } else { &BUY_SURF };
+            for &g in buy_list {
+                let short = self.econ_need[g] - self.econ_stock[g];
+                let coin = self.econ_meta[5];
+                if short > 0.0 && coin > 0.0 {
+                    let unit_cost = ECON_COIN[g] * 1.5;
+                    let n = short.min(coin / unit_cost).min(8.0);
+                    self.econ_stock[g] += n;
+                    self.econ_meta[5] -= n * unit_cost;
+                    self.econ_meta[7] += n; // bought
+                }
+            }
+        }
+
+        self.econ_compute_prices_from_need();
+        ruin_done
+    }
+
+    // ---------- 7. 2D Village Threat, Light & Guard-Coverage Safe-Zone Heatmap ----------
+    pub fn threat_alloc(&mut self, w: usize, h: usize, n_lights: usize, n_mobs: usize, n_guards: usize) -> usize {
+        let n = w * h;
+        self.threat_w = w;
+        self.threat_h = h;
+        if self.threat_field.len() < n { self.threat_field.resize(n, 0.0); }
+        if self.threat_lights.len() < n_lights * 3 { self.threat_lights.resize(n_lights * 3, 0.0); }
+        if self.threat_mobs.len() < n_mobs * 3 { self.threat_mobs.resize(n_mobs * 3, 0.0); }
+        if self.threat_guards.len() < n_guards * 3 { self.threat_guards.resize(n_guards * 3, 0.0); }
+        n
+    }
+
+    pub fn threat_compute(&mut self, ox: i32, oz: i32, w: usize, h: usize, n_lights: usize, n_mobs: usize, n_guards: usize) -> usize {
+        let n = self.threat_alloc(w, h, n_lights, n_mobs, n_guards);
+        self.threat_ox = ox;
+        self.threat_oz = oz;
+        for lz in 0..h {
+            let wz = (oz + lz as i32) as f32;
+            let row = lz * w;
+            for lx in 0..w {
+                let wx = (ox + lx as i32) as f32;
+                let mut danger = 0.0_f32;
+                for i in 0..n_mobs {
+                    let b = i * 3;
+                    let dx = wx - self.threat_mobs[b];
+                    let dz = wz - self.threat_mobs[b + 1];
+                    let d2 = dx * dx + dz * dz;
+                    if d2 < 196.0 { // 14^2
+                        let d = d2.sqrt();
+                        danger += self.threat_mobs[b + 2] * (1.0 - d / 14.0);
+                    }
+                }
+                let mut light = 0.0_f32;
+                for i in 0..n_lights {
+                    let b = i * 3;
+                    let r = self.threat_lights[b + 2];
+                    if r <= 0.0 { continue; }
+                    let dx = wx - self.threat_lights[b];
+                    let dz = wz - self.threat_lights[b + 1];
+                    let d2 = dx * dx + dz * dz;
+                    if d2 < r * r {
+                        light += 1.0 - d2.sqrt() / r;
+                    }
+                }
+                light = light.min(1.0);
+                let mut guard_cov = 0.0_f32;
+                for i in 0..n_guards {
+                    let b = i * 3;
+                    let r = self.threat_guards[b + 2];
+                    if r <= 0.0 { continue; }
+                    let dx = wx - self.threat_guards[b];
+                    let dz = wz - self.threat_guards[b + 1];
+                    let d2 = dx * dx + dz * dz;
+                    if d2 < r * r {
+                        guard_cov += 1.0 - d2.sqrt() / r;
+                    }
+                }
+                guard_cov = guard_cov.min(1.0);
+                self.threat_field[row + lx] = danger * (1.0 - 0.35 * guard_cov) + (1.0 - light) * 0.25;
+            }
+        }
+        n
+    }
+
+    /// Finds the safest lit cell within `max_r` of `(fx, fz)` for a fleeing villager.
+    pub fn threat_safest(&mut self, fx: f32, fz: f32, max_r: f32) -> u32 {
+        let (w, h, ox, oz) = (self.threat_w, self.threat_h, self.threat_ox, self.threat_oz);
+        if w == 0 || h == 0 {
+            self.threat_query_out = [0.0; 4];
+            return 0;
+        }
+        let max_r2 = max_r * max_r;
+        let mut best_cost = f32::INFINITY;
+        let mut best_x = fx;
+        let mut best_z = fz;
+        let mut best_heat = 0.0_f32;
+        let mut found = false;
+        for lz in 0..h {
+            let wz = (oz + lz as i32) as f32;
+            let dz = wz - fz;
+            if dz * dz > max_r2 { continue; }
+            let row = lz * w;
+            for lx in 0..w {
+                let wx = (ox + lx as i32) as f32;
+                let dx = wx - fx;
+                let d2 = dx * dx + dz * dz;
+                if d2 > max_r2 { continue; }
+                let heat = self.threat_field[row + lx];
+                let cost = heat + 0.015 * d2.sqrt();
+                if cost < best_cost {
+                    best_cost = cost;
+                    best_x = wx;
+                    best_z = wz;
+                    best_heat = heat;
+                    found = true;
+                }
+            }
+        }
+        self.threat_query_out = [best_x, best_z, best_heat, if found { 1.0 } else { 0.0 }];
+        if found { 1 } else { 0 }
+    }
+
+    /// Finds the highest-threat / darkest exposed perimeter cell in `[r_min, r_max]` around `(bx, bz)` for guards or torch-layers.
+    pub fn threat_patrol(&mut self, bx: f32, bz: f32, r_min: f32, r_max: f32) -> u32 {
+        let (w, h, ox, oz) = (self.threat_w, self.threat_h, self.threat_ox, self.threat_oz);
+        if w == 0 || h == 0 {
+            self.threat_query_out = [0.0; 4];
+            return 0;
+        }
+        let r_min2 = r_min * r_min;
+        let r_max2 = r_max * r_max;
+        let mut best_heat = -1.0_f32;
+        let mut best_x = bx;
+        let mut best_z = bz;
+        let mut found = false;
+        for lz in 0..h {
+            let wz = (oz + lz as i32) as f32;
+            let dz = wz - bz;
+            if dz * dz > r_max2 { continue; }
+            let row = lz * w;
+            for lx in 0..w {
+                let wx = (ox + lx as i32) as f32;
+                let dx = wx - bx;
+                let d2 = dx * dx + dz * dz;
+                if d2 < r_min2 || d2 > r_max2 { continue; }
+                let heat = self.threat_field[row + lx];
+                if heat > best_heat {
+                    best_heat = heat;
+                    best_x = wx;
+                    best_z = wz;
+                    found = true;
+                }
+            }
+        }
+        self.threat_query_out = [best_x, best_z, best_heat, if found { 1.0 } else { 0.0 }];
+        if found { 1 } else { 0 }
+    }
 }
 
 #[cfg(test)]
@@ -1607,11 +2160,73 @@ mod tests {
         assert_eq!(sy, 10);
         assert!(!(sx >= 6 && sx <= 20 && sz.abs() <= 10), "avoided player claim");
 
-        // All 8 expansion kinds generate valid sorted steps
-        for kind in [PLAN_WALL, PLAN_YARD, PLAN_WATCH_POST, PLAN_PATH, PLAN_CLEAR_PLOT, PLAN_WORKSHOP, PLAN_FARM_TERRACE, PLAN_GATEHOUSE] {
+        // All 9 expansion kinds generate valid sorted steps
+        for kind in [PLAN_WALL, PLAN_YARD, PLAN_WATCH_POST, PLAN_PATH, PLAN_CLEAR_PLOT, PLAN_WORKSHOP, PLAN_FARM_TERRACE, PLAN_GATEHOUSE, PLAN_SILO] {
             let n = eng.plan_structure(kind, -12, 10, 0, -1, 0, 4, 4);
             assert!(n > 0, "plan kind {kind} produced steps");
         }
+    }
+
+    #[test]
+    fn econ_hour_and_prices_simulate_surface_and_underworld_towns() {
+        let mut eng = VillagerEngine::new();
+        // Surface town: pop 10, farmer(2), miller(1), baker(1), woodcutter(2), carpenter(1), merchant(1)
+        eng.econ_meta = [10.0, 0.0, 1.0, 1.0, 0.95, 100.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+        eng.econ_slots = [0; ECON_JOBS];
+        eng.econ_slots[0] = 2;  // farmer
+        eng.econ_slots[2] = 1;  // miller
+        eng.econ_slots[3] = 1;  // baker
+        eng.econ_slots[6] = 2;  // woodcutter
+        eng.econ_slots[8] = 1;  // carpenter
+        eng.econ_slots[12] = 1; // merchant
+        eng.econ_stock = [0.0; ECON_GOODS];
+        eng.econ_stock[G_WHEAT] = 40.0;
+        eng.econ_stock[G_BREAD] = 10.0;
+        eng.econ_stock[G_PLANKS] = 20.0;
+        eng.econ_stock[G_STONE] = 20.0;
+        let ruin_done = eng.econ_hour();
+        assert_eq!(ruin_done, 1, "builders finished rebuilding the ruin");
+        assert!(eng.econ_meta[9] > 0.0, "mill ground wheat into flour");
+        assert!(eng.econ_stock[G_FLOUR] > 0.0 || eng.econ_stock[G_BREAD] > 0.0);
+        assert!(eng.econ_price[G_BREAD] >= 0.5 && eng.econ_price[G_BREAD] <= 2.0);
+    }
+
+    #[test]
+    fn threat_field_guides_flee_to_lit_safe_zone_and_guards_to_danger() {
+        let mut eng = VillagerEngine::new();
+        eng.threat_alloc(21, 21, 1, 1, 1);
+        // Light at (-6, 0) r=8; hostile mob at (6, 0) w=1.0; guard at (0, 0) r=6
+        eng.threat_lights[0..3].copy_from_slice(&[-6.0, 0.0, 8.0]);
+        eng.threat_mobs[0..3].copy_from_slice(&[6.0, 0.0, 1.0]);
+        eng.threat_guards[0..3].copy_from_slice(&[0.0, 0.0, 6.0]);
+        let n = eng.threat_compute(-10, -10, 21, 21, 1, 1, 1);
+        assert_eq!(n, 441);
+        assert_eq!(eng.threat_safest(0.0, 0.0, 10.0), 1);
+        assert!(eng.threat_query_out[0] < 0.0, "fleeing villager routes west toward lit safe zone");
+        assert_eq!(eng.threat_patrol(0.0, 0.0, 4.0, 9.0), 1);
+        assert!(eng.threat_query_out[0] > 3.0, "guard patrol targets east hostile approach");
+    }
+
+    #[test]
+    fn storm_work_schedule_shifts_outdoor_folk_indoors() {
+        let mut eng = VillagerEngine::new();
+        eng.sched_ctx = [
+            4000.0, 0.0, 12.0, 12.0, 12.0, 0.0, 6.0, 0.0, 0.0,
+            6.0, 4.0, 3.0, 0.0, 1.0, 0.0, 1.0, 4.0, 4.0, 1.0, 10.0, 0.0,
+            0.95, // heavy storm!
+            0.0, 0.0,
+        ];
+        eng.alloc_schedule(1);
+        eng.folk_in[0..16].copy_from_slice(&[
+            0.8, 0.8, 1.0, 0.6, 0.2, 0.7, PROF_FARMER as f32, 0.0,
+            ACT_WANDER as f32, 0.0, 0.7, 0.0, 0.0, 0.0, 0.0, 0.0,
+        ]);
+        eng.schedule_batch(1);
+        assert!(
+            matches!(eng.folk_act_out[0], ACT_COOK | ACT_CRAFT | ACT_SHELTER | ACT_REST | ACT_WORK),
+            "farmer pivots indoors during heavy storm, got act {}",
+            eng.folk_act_out[0]
+        );
     }
 
     #[test]

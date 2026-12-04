@@ -376,3 +376,23 @@ pub extern "C" fn grass_scan(cy_lo: i32, n_secs: i32, grid_y0: i32, grid_ny: i32
 #[no_mangle] pub extern "C" fn vill_coarse_mats() -> *mut u8 { st().villagers.coarse_job_mats.as_mut_ptr() }
 #[no_mangle] pub extern "C" fn vill_coarse_run(na: u32) -> u32 { st().villagers.coarse_sim(na as usize) }
 
+#[no_mangle] pub extern "C" fn vill_econ_meta() -> *mut f64 { st().villagers.econ_meta.as_mut_ptr() }
+#[no_mangle] pub extern "C" fn vill_econ_slots() -> *mut u32 { st().villagers.econ_slots.as_mut_ptr() }
+#[no_mangle] pub extern "C" fn vill_econ_stock() -> *mut f64 { st().villagers.econ_stock.as_mut_ptr() }
+#[no_mangle] pub extern "C" fn vill_econ_made() -> *mut f64 { st().villagers.econ_made.as_mut_ptr() }
+#[no_mangle] pub extern "C" fn vill_econ_need() -> *const f64 { st().villagers.econ_need.as_ptr() }
+#[no_mangle] pub extern "C" fn vill_econ_price() -> *const f64 { st().villagers.econ_price.as_ptr() }
+#[no_mangle] pub extern "C" fn vill_econ_workers() -> *const u32 { st().villagers.econ_workers.as_ptr() }
+#[no_mangle] pub extern "C" fn vill_econ_hour() -> u32 { st().villagers.econ_hour() }
+#[no_mangle] pub extern "C" fn vill_econ_prices() { st().villagers.econ_prices(); }
+
+#[no_mangle] pub extern "C" fn vill_threat_alloc(w: u32, h: u32, nl: u32, nm: u32, ng: u32) -> u32 { st().villagers.threat_alloc(w as usize, h as usize, nl as usize, nm as usize, ng as usize) as u32 }
+#[no_mangle] pub extern "C" fn vill_threat_lights() -> *mut f32 { st().villagers.threat_lights.as_mut_ptr() }
+#[no_mangle] pub extern "C" fn vill_threat_mobs() -> *mut f32 { st().villagers.threat_mobs.as_mut_ptr() }
+#[no_mangle] pub extern "C" fn vill_threat_guards() -> *mut f32 { st().villagers.threat_guards.as_mut_ptr() }
+#[no_mangle] pub extern "C" fn vill_threat_compute(ox: i32, oz: i32, w: u32, h: u32, nl: u32, nm: u32, ng: u32) -> u32 { st().villagers.threat_compute(ox, oz, w as usize, h as usize, nl as usize, nm as usize, ng as usize) as u32 }
+#[no_mangle] pub extern "C" fn vill_threat_field() -> *const f32 { st().villagers.threat_field.as_ptr() }
+#[no_mangle] pub extern "C" fn vill_threat_safest(fx: f32, fz: f32, max_r: f32) -> u32 { st().villagers.threat_safest(fx, fz, max_r) }
+#[no_mangle] pub extern "C" fn vill_threat_patrol(bx: f32, bz: f32, r_min: f32, r_max: f32) -> u32 { st().villagers.threat_patrol(bx, bz, r_min, r_max) }
+#[no_mangle] pub extern "C" fn vill_threat_query_out() -> *const f32 { st().villagers.threat_query_out.as_ptr() }
+

@@ -87,6 +87,25 @@ export function scoreActions(v, c) {
   S.socialize = (phase === 'gather' ? 2.6 : 0.4) + lonely * 2.4;
   if (phase === 'gather' && (c.others || 0) > 0 && c.full > 0) S.trade_folk = 1.6 + lonely;
   S.wander = 0.5;
+  // Weather- & storm-reactive work schedule (1:1 parity with Rust schedule_batch)
+  const storm = c.storm > 0 ? Math.min(1, c.storm) : 0;
+  if (storm > 0.4) {
+    const od = Math.max(0.25, 1 - 0.65 * storm);
+    for (const oa of ['farm', 'chop', 'mine', 'clear', 'build']) if (S[oa] !== undefined) S[oa] *= od;
+    if (S.craft !== undefined) S.craft += 0.9 * storm;
+    if (S.cook !== undefined) S.cook += 0.9 * storm;
+    if (S.work !== undefined) S.work += 0.6 * storm;
+    if (S.repair !== undefined) S.repair += 0.5 * storm;
+    if (S.rest !== undefined) S.rest += 0.8 * storm;
+    if (!c.inside && !isGuard(v)) S.shelter = Math.max(S.shelter || 0, 1.8 * storm);
+  }
+  // Mastery preference: seasoned artisans slightly favor their mastered craft (+8% per tier)
+  if (v.mastery) {
+    let bestSkill = null, bestXp = 0;
+    for (const k in v.mastery) if (v.mastery[k] > bestXp) { bestXp = v.mastery[k]; bestSkill = k; }
+    const tier = bestXp >= 30 ? 3 : bestXp >= 15 ? 2 : bestXp >= 5 ? 1 : 0;
+    if (tier > 0 && bestSkill && S[bestSkill] !== undefined) S[bestSkill] *= 1 + 0.08 * tier;
+  }
   return S;
 }
 // pick the best action, keeping the current one unless another is clearly better

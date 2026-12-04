@@ -513,6 +513,61 @@ export function villCoarseSim(state16, folkProfs, jobMats) {
   return { paid, state: new Float32Array(mem.buffer, X.vill_coarse_state(), 16).slice() };
 }
 
+export const hasVillEcon = () => !!(hasVillagers() && X.vill_econ_hour && X.vill_econ_prices);
+let econViews = null, econBuf = null;
+export function villEconViews() {
+  if (!hasVillEcon()) return null;
+  const pm = X.vill_econ_meta(), ps = X.vill_econ_slots(), pk = X.vill_econ_stock(),
+        pd = X.vill_econ_made(), pn = X.vill_econ_need(), pp = X.vill_econ_price(), pw = X.vill_econ_workers();
+  if (econBuf !== mem.buffer || !econViews) {
+    econBuf = mem.buffer;
+    econViews = {
+      meta: new Float64Array(econBuf, pm, 16),
+      slots: new Uint32Array(econBuf, ps, 18),
+      stock: new Float64Array(econBuf, pk, 22),
+      made: new Float64Array(econBuf, pd, 22),
+      need: new Float64Array(econBuf, pn, 22),
+      price: new Float64Array(econBuf, pp, 22),
+      workers: new Uint32Array(econBuf, pw, 18),
+    };
+  }
+  return econViews;
+}
+export function villEconHour() {
+  if (!hasVillEcon()) return -1;
+  return X.vill_econ_hour();
+}
+export function villEconPrices() {
+  if (!hasVillEcon()) return false;
+  X.vill_econ_prices();
+  return true;
+}
+
+export const hasVillThreat = () => !!(hasVillagers() && X.vill_threat_compute);
+export function villThreatCompute(ox, oz, w, h, lights, mobs, guards) {
+  if (!hasVillThreat()) return null;
+  const nl = (lights.length / 3) | 0, nm = (mobs.length / 3) | 0, ng = (guards.length / 3) | 0;
+  X.vill_threat_alloc(w | 0, h | 0, nl, nm, ng);
+  const b0 = mem.buffer;
+  if (nl > 0) new Float32Array(b0, X.vill_threat_lights(), nl * 3).set(lights.subarray ? lights.subarray(0, nl * 3) : lights);
+  if (nm > 0) new Float32Array(b0, X.vill_threat_mobs(), nm * 3).set(mobs.subarray ? mobs.subarray(0, nm * 3) : mobs);
+  if (ng > 0) new Float32Array(b0, X.vill_threat_guards(), ng * 3).set(guards.subarray ? guards.subarray(0, ng * 3) : guards);
+  const n = X.vill_threat_compute(ox | 0, oz | 0, w | 0, h | 0, nl, nm, ng);
+  return { field: new Float32Array(mem.buffer, X.vill_threat_field(), n).slice(), w, h, ox, oz };
+}
+export function villThreatSafest(fx, fz, maxR = 16) {
+  if (!hasVillThreat()) return null;
+  if (!X.vill_threat_safest(fx, fz, maxR)) return null;
+  const o = new Float32Array(mem.buffer, X.vill_threat_query_out(), 4);
+  return { x: o[0], z: o[1], heat: o[2] };
+}
+export function villThreatPatrol(bx, bz, rMin = 6, rMax = 18) {
+  if (!hasVillThreat()) return null;
+  if (!X.vill_threat_patrol(bx, bz, rMin, rMax)) return null;
+  const o = new Float32Array(mem.buffer, X.vill_threat_query_out(), 4);
+  return { x: o[0], z: o[1], heat: o[2] };
+}
+
 // ---------- Mob AI resumable A* pathfinding & path smoothing (core/src/nav.rs) ----------
 export const hasNav = () => !!(X && X.nav_step_search && X.nav_smooth);
 

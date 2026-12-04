@@ -11,6 +11,7 @@ import { BLOCKS, BY_NAME as B } from '../blocks.js';
 import {
   hasVillagers, villScheduleBatch, villSpatialAssign,
   villPathGrid, villPathFind, villSiteGrid, villFindSite, villPlanStructure, villSurveyScan,
+  hasVillThreat, villThreatCompute, villThreatSafest, villThreatPatrol,
 } from '../core/core.js';
 import { groundAt } from './build.js';
 import { chooseAction, tickNeeds, freshNeeds, isGuard } from './needs.js';
@@ -31,7 +32,7 @@ export const PROF_IDS = {
 };
 
 export const PLAN_KINDS = {
-  wall: 0, yard: 1, watch_post: 2, path: 3, clear_plot: 4, workshop: 5, farm_terrace: 6, gatehouse: 7,
+  wall: 0, yard: 1, watch_post: 2, path: 3, clear_plot: 4, workshop: 5, farm_terrace: 6, gatehouse: 7, silo: 8,
 };
 
 // Survey bitmask flags (match core/src/villagers.rs)
@@ -159,6 +160,7 @@ export function scheduleVillageBatch(sCtx, entries, tasks = [], dt = 10) {
     CTX_BUF[18] = sCtx.craftNeed ? 1 : 0;
     CTX_BUF[19] = dt;
     CTX_BUF[20] = sCtx.buildStepsLeft || 0;
+    CTX_BUF[21] = sCtx.storm > 0 ? Math.min(1, sCtx.storm) : 0;
 
     for (let i = 0; i < n; i++) {
       const it = entries[i], v = it.v;
@@ -180,8 +182,9 @@ export function scheduleVillageBatch(sCtx, entries, tasks = [], dt = 10) {
       FOLK_BUF[b + 11] = it.others || 0;
       FOLK_BUF[b + 12] = it.full || 0;
       FOLK_BUF[b + 13] = it.carryNeeded ? 1 : 0;
-      FOLK_BUF[b + 14] = 0;
-      FOLK_BUF[b + 15] = 0;
+      const bm = bestMastery(v);
+      FOLK_BUF[b + 14] = bm.actId;
+      FOLK_BUF[b + 15] = bm.tier;
     }
 
     const res = villScheduleBatch(CTX_BUF, FOLK_BUF, n);
@@ -385,7 +388,7 @@ export function planExpansionJob(g, s, kind, opts = {}) {
   if (kindId === undefined || !s?.bell || !g?.world) return null;
   const w = g.world, claims = opts.claims || g.villagers?.claims;
   const taken = opts.taken || [];
-  const foot = kind === 'workshop' ? 9 : kind === 'farm_terrace' ? 7 : kind === 'yard' ? 7 : kind === 'gatehouse' ? 7 : kind === 'watch_post' ? 5 : 5;
+  const foot = kind === 'workshop' ? 9 : kind === 'farm_terrace' ? 7 : kind === 'yard' ? 7 : kind === 'gatehouse' ? 7 : kind === 'silo' ? 7 : kind === 'watch_post' ? 5 : 5;
 
   let cx = opts.x, cy = opts.y, cz = opts.z;
   let dx = opts.dx ?? 1, dz = opts.dz ?? 0;
@@ -473,12 +476,15 @@ export function chooseExpansion(s) {
   const doneOf = role => (vx.jobs || []).filter(j => j.done && j.kind === 'expand' && j.role === role).length;
   const p = vx.prosperity || 0;
 
+  const bulk = (vx.stock?.wood || 0) + (vx.stock?.stone || 0) + (vx.stock?.raw || 0);
   if (adults >= 3 && houses >= 1 && doneOf('yard') < 1) return 'yard';
+  if (adults >= 4 && doneOf('yard') >= 1 && bulk >= 80 && doneOf('wall') < 2 && doneOf('silo') < 1) return 'silo';
   if (adults >= 4 && doneOf('farm_terrace') < Math.min(EXPAND.maxTerraces, 1 + Math.floor(adults / 6))) return 'farm_terrace';
   if (adults >= 5 && p >= 0.42 && doneOf('workshop') < 1) return 'workshop';
   if (adults >= 5 && doneOf('watch_post') < Math.min(EXPAND.maxWatch, 1 + Math.floor(adults / 9))) return 'watch_post';
   if (adults >= 6 && p >= 0.48 && doneOf('wall') < Math.min(EXPAND.maxWalls, 1 + Math.floor((adults - 4) / 2))) return 'wall';
   if (adults >= 6 && doneOf('wall') >= 2 && doneOf('gatehouse') < 1) return 'gatehouse';
+  if (adults >= 4 && doneOf('yard') >= 1 && bulk >= 80 && doneOf('silo') < 1) return 'silo';
   return null;
 }
 
@@ -627,4 +633,172 @@ export function surveyVillageFast(w, claims, bell, taken = [], { r = 20, maxTree
     }
   }
   return out;
+}
+
+// ---------- 6. Apprenticeship & Work Mastery Growth ----------
+export const MASTERY_SKILLS = ['farm', 'chop', 'mine', 'build', 'craft', 'clear'];
+export const MASTERY_PROF = { farm: 'farmer', chop: 'fletcher', mine: 'mason', build: 'mason', craft: 'toolsmith', clear: 'farmer' };
+
+export function masteryTier(v, skill) {
+  const xp = v?.mastery?.[skill] || 0;
+  return xp >= 30 ? 3 : xp >= 15 ? 2 : xp >= 5 ? 1 : 0;
+}
+
+export function bestMastery(v) {
+  let skill = null, xp = 0;
+  const m = v?.mastery;
+  if (m) {
+    for (let i = 0; i < MASTERY_SKILLS.length; i++) {
+      const k = MASTERY_SKILLS[i];
+      if ((m[k] || 0) > xp) { xp = m[k]; skill = k; }
+    }
+  }
+  const tier = xp >= 30 ? 3 : xp >= 15 ? 2 : xp >= 5 ? 1 : 0;
+  return { skill, actId: skill ? (ACTION_IDS[skill] || 0) : 0, tier, xp };
+}
+
+export function gainMastery(v, skill, amount = 1, nearMaster = false) {
+  if (!v || !MASTERY_SKILLS.includes(skill)) return 0;
+  const m = v.mastery || (v.mastery = {});
+  m[skill] = Math.min(100, (m[skill] || 0) + (nearMaster ? amount * 2 : amount));
+  return masteryTier(v, skill);
+}
+
+export function masteryWait(baseTicks, v, skill) {
+  const t = masteryTier(v, skill);
+  return Math.max(4, Math.round(baseTicks * (1 - 0.15 * t)));
+}
+
+export function masteryBonus(v, skill) {
+  return masteryTier(v, skill);
+}
+
+export function tryApprentice(v, master, skill) {
+  if (!v || v.baby || v.simple || v.prof || !master || master === v) return { apprenticed: false, promoted: null };
+  if (masteryTier(master, skill) < 2) return { apprenticed: false, promoted: null };
+  gainMastery(v, skill, 1, true);
+  let promoted = null;
+  if ((v.mastery?.[skill] || 0) >= 10) {
+    const prof = master.prof || MASTERY_PROF[skill] || null;
+    if (prof) { v.prof = prof; promoted = prof; }
+  }
+  return { apprenticed: true, promoted };
+}
+
+// ---------- 7. Hauler Supply Chain Pickup ----------
+export function transferToHauler(hauler, folkList, haulerPos, maxDist = 8) {
+  if (!hauler || !folkList?.length || !haulerPos) return 0;
+  const hInv = hauler.inv || (hauler.inv = { wood: 0, stone: 0, raw: 0 });
+  if (hInv.wood + hInv.stone + hInv.raw >= 18) return 0;
+  let best = null, bestLoad = 5, bestDist = maxDist;
+  for (let i = 0; i < folkList.length; i++) {
+    const it = folkList[i], o = it.v || it, pos = it.pos || it.e?.pos;
+    if (!o || o === hauler || !o.alive || o.baby || o.act?.name === 'haul' || !o.inv || !pos) continue;
+    const load = (o.inv.wood || 0) + (o.inv.stone || 0) + (o.inv.raw || 0);
+    if (load < 6) continue;
+    const d = Math.hypot(pos.x - haulerPos.x, pos.z - haulerPos.z);
+    if (d <= maxDist && (load > bestLoad || (load === bestLoad && d < bestDist))) {
+      best = o; bestLoad = load; bestDist = d;
+    }
+  }
+  if (!best) return 0;
+  const oi = best.inv;
+  const moved = (oi.wood || 0) + (oi.stone || 0) + (oi.raw || 0);
+  hInv.wood += oi.wood || 0;
+  hInv.stone += oi.stone || 0;
+  hInv.raw += oi.raw || 0;
+  if (oi.crops) {
+    hInv.crops ||= {};
+    for (const [k, n] of Object.entries(oi.crops)) if (n > 0) hInv.crops[k] = (hInv.crops[k] || 0) + n;
+    oi.crops = {};
+  }
+  oi.wood = 0; oi.stone = 0; oi.raw = 0;
+  return moved;
+}
+
+// ---------- 8. Rust/WASM 2D Village Threat, Light & Guard-Coverage Safe-Zone Heatmap (1:1 parity) ----------
+export function computeVillageThreatField(bell, { lights = [], mobs = [], guards = [], r = 18 } = {}) {
+  const bx = Math.floor(bell[0]), bz = Math.floor(bell[2]);
+  const ox = bx - r, oz = bz - r, w = r * 2 + 1, h = r * 2 + 1;
+  const lArr = new Float32Array(lights.length * 3);
+  for (let i = 0; i < lights.length; i++) { lArr[i * 3] = lights[i][0]; lArr[i * 3 + 1] = lights[i][1]; lArr[i * 3 + 2] = lights[i][2] ?? 10; }
+  const mArr = new Float32Array(mobs.length * 3);
+  for (let i = 0; i < mobs.length; i++) { mArr[i * 3] = mobs[i][0]; mArr[i * 3 + 1] = mobs[i][1]; mArr[i * 3 + 2] = mobs[i][2] ?? 1; }
+  const gArr = new Float32Array(guards.length * 3);
+  for (let i = 0; i < guards.length; i++) { gArr[i * 3] = guards[i][0]; gArr[i * 3 + 1] = guards[i][1]; gArr[i * 3 + 2] = guards[i][2] ?? 8; }
+
+  if (hasVillThreat()) {
+    const res = villThreatCompute(ox, oz, w, h, lArr, mArr, gArr);
+    if (res) return { ...res, wasm: true };
+  }
+
+  // Exact 1:1 f32 JS fallback
+  const f = Math.fround;
+  const field = new Float32Array(w * h);
+  for (let lz = 0; lz < h; lz++) {
+    const wz = f(oz + lz), row = lz * w;
+    for (let lx = 0; lx < w; lx++) {
+      const wx = f(ox + lx);
+      let danger = f(0);
+      for (let i = 0; i < mobs.length; i++) {
+        const b = i * 3, dx = f(wx - mArr[b]), dz = f(wz - mArr[b + 1]), d2 = f(f(dx * dx) + f(dz * dz));
+        if (d2 < 196) danger = f(danger + f(mArr[b + 2] * f(1 - f(f(Math.sqrt(d2)) / 14))));
+      }
+      let light = f(0);
+      for (let i = 0; i < lights.length; i++) {
+        const b = i * 3, rad = lArr[b + 2]; if (rad <= 0) continue;
+        const dx = f(wx - lArr[b]), dz = f(wz - lArr[b + 1]), d2 = f(f(dx * dx) + f(dz * dz));
+        if (d2 < f(rad * rad)) light = f(light + f(1 - f(f(Math.sqrt(d2)) / rad)));
+      }
+      if (light > 1) light = f(1);
+      let gcov = f(0);
+      for (let i = 0; i < guards.length; i++) {
+        const b = i * 3, rad = gArr[b + 2]; if (rad <= 0) continue;
+        const dx = f(wx - gArr[b]), dz = f(wz - gArr[b + 1]), d2 = f(f(dx * dx) + f(dz * dz));
+        if (d2 < f(rad * rad)) gcov = f(gcov + f(1 - f(f(Math.sqrt(d2)) / rad)));
+      }
+      if (gcov > 1) gcov = f(1);
+      field[row + lx] = f(f(danger * f(1 - f(f(0.35) * gcov))) + f(f(1 - light) * f(0.25)));
+    }
+  }
+  return { field, w, h, ox, oz, wasm: false };
+}
+
+export function findSafeFleeSpot(tf, fx, fz, maxR = 16) {
+  if (!tf) return null;
+  if (tf.wasm && hasVillThreat()) return villThreatSafest(fx, fz, maxR);
+  const f = Math.fround, maxR2 = f(f(maxR) * f(maxR));
+  let bestCost = Infinity, bestX = fx, bestZ = fz, bestHeat = 0, found = false;
+  for (let lz = 0; lz < tf.h; lz++) {
+    const wz = f(tf.oz + lz), dz = f(wz - f(fz));
+    if (f(dz * dz) > maxR2) continue;
+    const row = lz * tf.w;
+    for (let lx = 0; lx < tf.w; lx++) {
+      const wx = f(tf.ox + lx), dx = f(wx - f(fx)), d2 = f(f(dx * dx) + f(dz * dz));
+      if (d2 > maxR2) continue;
+      const heat = tf.field[row + lx];
+      const cost = f(heat + f(f(0.015) * f(Math.sqrt(d2))));
+      if (cost < bestCost) { bestCost = cost; bestX = wx; bestZ = wz; bestHeat = heat; found = true; }
+    }
+  }
+  return found ? { x: bestX, z: bestZ, heat: bestHeat } : null;
+}
+
+export function findGuardPatrolSpot(tf, bx, bz, rMin = 6, rMax = 18) {
+  if (!tf) return null;
+  if (tf.wasm && hasVillThreat()) return villThreatPatrol(bx, bz, rMin, rMax);
+  const f = Math.fround, rMin2 = f(f(rMin) * f(rMin)), rMax2 = f(f(rMax) * f(rMax));
+  let bestHeat = -1, bestX = bx, bestZ = bz, found = false;
+  for (let lz = 0; lz < tf.h; lz++) {
+    const wz = f(tf.oz + lz), dz = f(wz - f(bz));
+    if (f(dz * dz) > rMax2) continue;
+    const row = lz * tf.w;
+    for (let lx = 0; lx < tf.w; lx++) {
+      const wx = f(tf.ox + lx), dx = f(wx - f(bx)), d2 = f(f(dx * dx) + f(dz * dz));
+      if (d2 < rMin2 || d2 > rMax2) continue;
+      const heat = tf.field[row + lx];
+      if (heat > bestHeat) { bestHeat = heat; bestX = wx; bestZ = wz; found = true; }
+    }
+  }
+  return found ? { x: bestX, z: bestZ, heat: bestHeat } : null;
 }

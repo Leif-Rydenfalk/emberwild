@@ -14,6 +14,7 @@ const { Claims, recordEdit } = await import('../src/villagers/claims.js');
 const { advance } = await import('../src/villagers/build.js');
 const { astar } = await import('../src/villagers/path.js');
 const { catchUp, coarseHour } = await import('../src/villagers/sim.js');
+const Econ = await import('../src/villagers/economy.js');
 const E = await import('../src/villagers/expand.js');
 
 function flatWorld(groundY = 10) {
@@ -294,4 +295,186 @@ test('1:1 parity: Rust/WASM surveyVillageFast matches JS fallback bit-for-bit, p
   });
   E.scheduleVillageBatch(bigCtx, crew, [], 20);
   assert.equal(crew.filter(c => c.chosen === 'build').length, 3, 'all 3 builders cooperate on large build (>= 20 steps)');
+});
+
+test('1:1 parity: Rust/WASM 22-good/18-job economyHour, dailyNeed & prices match JS across surface, rebuilding & underworld towns', async () => {
+  await core.ready();
+  const fullBuildings = [
+    { role: 'house' }, { role: 'house' }, { role: 'house' }, { role: 'house' }, { role: 'house' },
+    { role: 'farm field', box: { x0: 0, z0: 0, x1: 9, z1: 8 } },
+    { role: 'barn pasture' }, { role: 'fishing dock' }, { role: 'lumber yard' }, { role: 'sawmill' },
+    { role: 'stone quarry mine' }, { role: 'windmill' }, { role: 'bakery' }, { role: 'tavern kitchen' },
+    { role: 'smithy forge' }, { role: 'weaver loom' }, { role: 'tannery' }, { role: 'chandler workshop' },
+    { role: 'library archive' }, { role: 'market stall' }, { role: 'chapel' }, { role: 'watch tower' },
+  ];
+
+  const runScenario = (mode, state, under, seed, hours) => {
+    core.setMode(mode);
+    const e = Econ.newEconomy(fullBuildings, state, seed, under);
+    if (state === 'thriving' && seed === 99) { e.stock.wheat = 0; e.stock.bread = 0; } // famine stress
+    const need0 = Econ.dailyNeed(e);
+    const price0 = Econ.prices(e);
+    for (let h = 0; h < hours; h++) {
+      Econ.economyHour(e, h % 24 >= 6 && h % 24 < 18);
+      if (e.hours % 24 === 0) Econ.economyDay(e);
+    }
+    return { e, need0, price0 };
+  };
+
+  for (const [label, state, under, seed, hours] of [
+    ['surface-thriving', 'thriving', false, 7, 72],
+    ['surface-rebuilding', 'rebuilding', false, 13, 96],
+    ['underworld-hold', 'thriving', true, 21, 72],
+    ['surface-famine', 'thriving', false, 99, 24],
+  ]) {
+    const w = runScenario('wasm', state, under, seed, hours);
+    const j = runScenario('js', state, under, seed, hours);
+    assert.equal(w.e.hours, j.e.hours, `${label} hours`);
+    assert.equal(w.e.state, j.e.state, `${label} state`);
+    assert.equal(w.e.famine, j.e.famine, `${label} famine`);
+    assert.equal(w.e.pop, j.e.pop, `${label} pop`);
+    assert.ok(Math.abs(w.e.coin - j.e.coin) < 1e-9, `${label} coin ${w.e.coin} vs ${j.e.coin}`);
+    assert.ok(Math.abs(w.e.sold - j.e.sold) < 1e-9, `${label} sold`);
+    assert.ok(Math.abs(w.e.bought - j.e.bought) < 1e-9, `${label} bought`);
+    assert.ok(Math.abs(w.e.hunger - j.e.hunger) < 1e-12, `${label} hunger`);
+    assert.ok(Math.abs(w.e.employed - j.e.employed) < 1e-12, `${label} employed`);
+    assert.ok(Math.abs(w.e.milling - j.e.milling) < 1e-12, `${label} milling`);
+    assert.deepEqual(Object.keys(w.e.made).sort(), Object.keys(j.e.made).sort(), `${label} made keys`);
+    for (const g of Object.keys(Econ.GOODS)) {
+      assert.ok(Math.abs(w.need0[g] - j.need0[g]) < 1e-12, `${label} need0[${g}]`);
+      assert.ok(Math.abs(w.price0[g] - j.price0[g]) < 1e-12, `${label} price0[${g}]`);
+      assert.ok(Math.abs(w.e.stock[g] - j.e.stock[g]) < 1e-9, `${label} stock[${g}] ${w.e.stock[g]} vs ${j.e.stock[g]}`);
+      assert.ok(Math.abs(w.e.price[g] - j.e.price[g]) < 1e-12, `${label} price[${g}]`);
+      if (g in j.e.made) assert.ok(Math.abs(w.e.made[g] - j.e.made[g]) < 1e-9, `${label} made[${g}]`);
+    }
+    for (let i = 0; i < w.e.b.length; i++) {
+      assert.equal(w.e.b[i].ruined, j.e.b[i].ruined, `${label} building[${i}].ruined`);
+      assert.ok(Math.abs(w.e.b[i].progress - j.e.b[i].progress) < 1e-12, `${label} building[${i}].progress`);
+    }
+  }
+
+  // Benchmark 2000 economyHour calls WASM vs JS
+  const eW = Econ.newEconomy(fullBuildings, 'thriving', 7, false);
+  core.setMode('wasm');
+  const t0 = performance.now();
+  for (let i = 0; i < 2000; i++) Econ.economyHour(eW, (i % 24) >= 6 && (i % 24) < 18);
+  const wasmMs = performance.now() - t0;
+
+  const eJ = Econ.newEconomy(fullBuildings, 'thriving', 7, false);
+  core.setMode('js');
+  const t1 = performance.now();
+  for (let i = 0; i < 2000; i++) Econ.economyHour(eJ, (i % 24) >= 6 && (i % 24) < 18);
+  const jsMs = performance.now() - t1;
+  core.setMode('wasm');
+  assert.ok(Math.abs(eW.coin - eJ.coin) < 1e-6, '2000-hour WASM vs JS exact coin parity');
+  console.log(`  [bench] 2000x economyHour (22 goods, 18 jobs): WASM ${wasmMs.toFixed(2)} ms vs JS ${jsMs.toFixed(2)} ms (${(jsMs / Math.max(0.01, wasmMs)).toFixed(1)}x)`);
+});
+
+test('1:1 parity: Rust/WASM 2D village threat/light/guard safe-zone heatmap matches JS fallback', async () => {
+  await core.ready();
+  const cfg = {
+    lights: [[-6, 0, 10], [0, -5, 9], [-3, 4, 8]],
+    mobs: [[8, 2, 1.0], [10, -4, 0.8]],
+    guards: [[2, 0, 7]],
+    r: 18,
+  };
+  core.setMode('wasm');
+  const t0 = performance.now();
+  let tfW = null;
+  for (let k = 0; k < 50; k++) tfW = E.computeVillageThreatField([0, 11, 0], cfg);
+  const safeW = E.findSafeFleeSpot(tfW, 2, 1, 14);
+  const patrolW = E.findGuardPatrolSpot(tfW, 0, 0, 6, 16);
+  const wasmMs = performance.now() - t0;
+
+  core.setMode('js');
+  const t1 = performance.now();
+  let tfJ = null;
+  for (let k = 0; k < 50; k++) tfJ = E.computeVillageThreatField([0, 11, 0], cfg);
+  const safeJ = E.findSafeFleeSpot(tfJ, 2, 1, 14);
+  const patrolJ = E.findGuardPatrolSpot(tfJ, 0, 0, 6, 16);
+  const jsMs = performance.now() - t1;
+  core.setMode('wasm');
+
+  assert.equal(tfW.wasm, true);
+  assert.equal(tfJ.wasm, false);
+  assert.equal(tfW.field.length, tfJ.field.length);
+  for (let i = 0; i < tfW.field.length; i++) {
+    assert.ok(Math.abs(tfW.field[i] - tfJ.field[i]) < 1e-5, `cell[${i}] mismatch: ${tfW.field[i]} vs ${tfJ.field[i]}`);
+  }
+  assert.deepEqual([safeW.x, safeW.z], [safeJ.x, safeJ.z], '1:1 parity on safest flee spot');
+  assert.deepEqual([patrolW.x, patrolW.z], [patrolJ.x, patrolJ.z], '1:1 parity on guard patrol spot');
+  assert.ok(safeW.x < 0, 'flee spot pulls west into lit safety away from east hostiles');
+  assert.ok(patrolW.x > 4, 'guard patrol targets exposed east perimeter');
+  console.log(`  [bench] 50x 37x37 threat heatmap: WASM ${wasmMs.toFixed(2)} ms vs JS ${jsMs.toFixed(2)} ms (${(jsMs / Math.max(0.01, wasmMs)).toFixed(1)}x)`);
+});
+
+test('PLAN_SILO granary/lumber yard, hauler supply chains, mastery/apprenticeship & storm work schedules', async () => {
+  await core.ready();
+  core.setMode('wasm');
+  const w = flatWorld(10);
+  const claims = new Claims();
+  const s = {
+    id: 'v_silo', bell: [0, 11, 0], folk: Array.from({ length: 5 }, (_, i) => makeFolk(1100 + i, 'mason', 'v_silo')),
+    vx: {
+      stock: { wood: 160, stone: 160, craft: 40, raw: 20 }, fields: [], prosperity: 0.55, founded: true,
+      jobs: [{ kind: 'house', done: true }, { kind: 'expand', role: 'yard', done: true }],
+    },
+  };
+  assert.equal(E.chooseExpansion(s), 'silo', 'abundant village autonomously plans a stockpile silo');
+  const g = { world: w, ticks: 200, villagers: { claims }, events: { emit() {} } };
+  const sJob = E.planExpansionJob(g, s, 'silo', { x: -12, z: -8, dx: -1, dz: 0, claims });
+  assert.ok(sJob && sJob.steps.length > 50, 'PLAN_SILO generates foundation, pillars, chests, roof & lanterns');
+  advance(sJob, w, claims, s.vx.stock, sJob.steps.length + 5);
+  assert.equal(sJob.done, true, 'silo constructed into world');
+
+  // Hauler supply chain picks up heavy load from nearby gatherer
+  const gatherer = { alive: true, baby: false, act: { name: 'chop' }, inv: { wood: 10, stone: 4, raw: 2, crops: { wheat: 2 } } };
+  const hauler = { alive: true, baby: false, act: { name: 'haul' }, inv: { wood: 0, stone: 0, raw: 0 } };
+  const moved = E.transferToHauler(hauler, [{ v: gatherer, pos: { x: 3, z: 4 } }], { x: 0, z: 0 }, 8);
+  assert.equal(moved, 16, 'hauler collected full 16-unit load from nearby gatherer');
+  assert.equal(hauler.inv.wood, 10);
+  assert.equal(gatherer.inv.wood, 0);
+
+  // Apprenticeship & work mastery growth
+  const master = makeFolk(1200, 'mason', 'v_silo');
+  const apprentice = makeFolk(1201, null, 'v_silo');
+  apprentice.prof = null;
+  for (let k = 0; k < 20; k++) E.gainMastery(master, 'mine', 1);
+  assert.equal(E.masteryTier(master, 'mine'), 2, 'master reached Artisan tier (2)');
+  assert.ok(E.masteryWait(30, master, 'mine') < 30, 'mastery speeds up chore cycles');
+  assert.equal(E.masteryBonus(master, 'mine'), 2, 'mastery grants +2 resource yield');
+  let promoted = null;
+  for (let k = 0; k < 5; k++) {
+    const r = E.tryApprentice(apprentice, master, 'mine');
+    assert.equal(r.apprenticed, true);
+    if (r.promoted) promoted = r.promoted;
+  }
+  assert.equal(promoted, 'mason', 'jobless apprentice promoted to master profession after 5 assisted chores');
+
+  // Weather/storm-reactive work schedule (1:1 parity between WASM and JS)
+  const stormCtx = {
+    time: 4000, dusk: false, food: 12, wood: 12, stone: 12, craft: 0, raw: 6,
+    build: false, buildNeeds: null, fields: 8, trees: 6, rocks: 4, dark: 0,
+    torches: true, damaged: 0, pot: true, seats: 4, clearSpots: 4, craftNeed: true, storm: 0.95,
+  };
+  const mkEntry = () => {
+    const v = makeFolk(1300, 'farmer', 'v_silo');
+    v.n = freshNeeds(v.seed); v.n.work = 0.15;
+    return { v, e: { id: 1, pos: { x: 0, y: 11, z: 0 } }, threat: 0, place: 0.7, others: 0, full: 0, carryNeeded: false, inside: false, hurt: false };
+  };
+  core.setMode('wasm');
+  const eStormW = [mkEntry()];
+  E.scheduleVillageBatch(stormCtx, eStormW, [], 10);
+  core.setMode('js');
+  const eStormJ = [mkEntry()];
+  E.scheduleVillageBatch(stormCtx, eStormJ, [], 10);
+  core.setMode('wasm');
+  assert.equal(eStormW[0].chosen, eStormJ[0].chosen, 'WASM and JS match on storm work pivot');
+  assert.ok(['cook', 'craft', 'shelter', 'rest', 'work'].includes(eStormW[0].chosen), `farmer pivoted indoors during storm: ${eStormW[0].chosen}`);
+
+  // When storm clears, farmer returns outdoors to farm
+  const clearCtx = { ...stormCtx, storm: 0 };
+  const eClear = [mkEntry()];
+  E.scheduleVillageBatch(clearCtx, eClear, [], 10);
+  assert.equal(eClear[0].chosen, 'farm', 'farmer resumes outdoor farming once storm clears');
 });

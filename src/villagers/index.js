@@ -55,7 +55,12 @@ import { TIER_XP, profOf } from '../trades.js';
 import { villagerLevel, pidOf, isLocked, setProfession } from '../mobs/folk.js';
 import { gazeTick } from './gaze.js';   // the discreet glance at a stranger
 import { respectStage, cachedStage, respectPose, extraOffersFor, onVillagerHurt, isReservedSeat, highestStage } from './respect.js';
-import { scheduleVillageBatch, planNextExpansion, planExpansionJob, doCraft, findClearSpot, doClear } from './expand.js';
+import {
+  scheduleVillageBatch, planNextExpansion, planExpansionJob, doCraft, findClearSpot, doClear,
+  gainMastery, masteryWait, masteryBonus, tryApprentice, transferToHauler,
+  computeVillageThreatField, findGuardPatrolSpot,
+} from './expand.js';
+const stormAt = g => Math.min(1, Math.max(g?.weather?.rain || 0, (g?.weather?.thunder || 0) * 1.25, g?.weather?.state === 'thunder' ? 1 : g?.weather?.state === 'rain' ? 0.75 : 0));
 
 // the clock the budget is kept by: wall time in the game; a test can count only this thread's CPU time
 const wall = () => (globalThis.performance?.now?.() ?? Date.now());
@@ -381,7 +386,19 @@ function upkeep(g, s) {
         dark: sv.dark.length, torches: vx.stock.wood >= 1, damaged: sv.damaged.length,
         pot: vx.pots.length + vx.hearths.length > 0, seats: (s.seats?.length || 0) + (s.warm?.length || 0),
         clearSpots: sv.clear?.length || 0, craftNeed: (vx.stock.craft || 0) < 4 || lack === 'craft',
+        storm: stormAt(g),
       };
+      // Refresh Rust 2D village threat/light/guard-coverage heatmap when threats or dusk are active
+      if (sCtx.dusk || entries.some(it => it.threat > 0)) {
+        const lights = [[s.bell[0], s.bell[2], 12]];
+        for (const h of vx.hearths) lights.push([h[0], h[2], 10]);
+        const guards = [];
+        for (const it of entries) if (it.v.guard || it.v.prof === 'weaponsmith' || it.v.prof === 'armorer') guards.push([it.e.pos.x, it.e.pos.z, 8]);
+        const mobs = [];
+        for (const it of entries) if (it.e.vai?.threat?.m?.pos) { const mp = it.e.vai.threat.m.pos; mobs.push([mp.x, mp.z, 1]); }
+        vx.threatField = computeVillageThreatField(s.bell, { lights, mobs, guards, r: 16 });
+        vx.patrolSpot = findGuardPatrolSpot(vx.threatField, s.bell[0], s.bell[2], 6, 15);
+      }
       const tasks = [];
       for (const t of sv.trees) tasks.push({ x: t[0], y: t[1], z: t[2], actName: 'chop', priority: 1, ref: t });
       for (const r of sv.rocks) tasks.push({ x: r[0], y: r[1], z: r[2], actName: 'mine', priority: 1, ref: r });
@@ -978,7 +995,7 @@ function ctxFor(g, s, v, e, E) {
     fields: sv.fieldWork, trees: sv.trees.length, rocks: sv.rocks.length + (vx.quarry ? 1 : 0), dark: sv.dark.length, torches: vx.stock.wood >= 1,
     seats: (s.seats?.length || 0) + (s.warm?.length || 0), hurt: e.health < (e.maxHealth ?? e.def?.health ?? 20) * 0.7,
     damaged: sv.damaged.length, pot: vx.pots.length + vx.hearths.length > 0, raw: vx.stock.raw + (vx.potReady ? 3 : 0), full: (inv.wood + inv.stone + inv.raw) / 24, others: e.vai?.others || 0,
-    clearSpots: sv.clear?.length || 0, craftNeed: (vx.stock.craft || 0) < 4 || lack === 'craft',
+    clearSpots: sv.clear?.length || 0, craftNeed: (vx.stock.craft || 0) < 4 || lack === 'craft', storm: stormAt(g),
   };
 }
 // a goal for an action (a block to walk to) and its arrival distance
@@ -1033,6 +1050,9 @@ function doAct(g, s, v, e, act, c) {
     case 'rest': act.sat = true; return 'stay';   // arrived: from now on restTick holds the body on the seat (or at the fire)
     case 'eat': if (s.food >= 1) { s.food -= 1; v.n.food = Math.min(1, v.n.food + 0.45); P?.burst(e.pos.x, e.pos.y + 1.6, e.pos.z, 0xd8a060, 5, 0.06); } return 'done';
     case 'haul': {
+      // Hauler supply chain: pick up carried resources from nearby gatherers before stocking village chests
+      const peers = s.folk.map(o => ({ v: o, e: folkEntity(o.fid) })).filter(it => it.e && !it.e.dead);
+      transferToHauler(v, peers, e.pos, 8);
       // crops go into a store chest as what they are (the pot needs carrots, not 'raw'); the ledger folds the rest in
       const ch = storeChests(g, s);
       if (ch && inv.crops) for (const [name, n] of Object.entries(inv.crops)) { if (!n || B[name] === undefined) continue; const put = n - putItem(ch, B[name], n); if (vx.last$) vx.last$.raw += put; vx.stock.raw += put; inv.raw -= put; inv.crops[name] -= put; }
@@ -1045,14 +1065,15 @@ function doAct(g, s, v, e, act, c) {
       if (v.prof === 'farmer' && v.fed !== day) { v.fed = day; s.food = Math.min(48, s.food + 3); }
       return 'stay';
     }
-    case 'farm': { if (wait(act, g, 30)) return 'busy'; swing(); const f = vx.fields[act.f]; if (f && act.t) { const r = doField(w, VS.claims, f, act.t, v.fid); inv.raw += r.raw; if (r.raw && act.t.crop) { const k = CROP_ITEM[act.t.crop]; (inv.crops ||= {})[k] = (inv.crops[k] || 0) + r.raw; } if (r.food) s.food = Math.min(64, s.food + r.food); } return 'done'; }
-    case 'chop': { if (wait(act, g, 50)) return 'busy'; swing(); inv.wood += fellTree(w, VS.claims, act.at); return 'done'; }
-    case 'mine': { if (wait(act, g, 30)) return 'busy'; swing(); const k = quarry(w, VS.claims, act.at); if (k > 0) inv.stone += k + 1; if (k < 0 && vx.quarry === act.at) vx.quarry = null; return (act.n = (act.n || 0) + 1) < 4 && k >= 0 ? (act.w0 = undefined, 'busy') : 'done'; }
+    case 'farm': { if (wait(act, g, masteryWait(30, v, 'farm'))) return 'busy'; swing(); const f = vx.fields[act.f]; if (f && act.t) { const r = doField(w, VS.claims, f, act.t, v.fid); const bonus = act.t.kind === 'harvest' ? masteryBonus(v, 'farm') : 0; inv.raw += r.raw + bonus; if ((r.raw + bonus) && act.t.crop) { const k = CROP_ITEM[act.t.crop]; (inv.crops ||= {})[k] = (inv.crops[k] || 0) + r.raw + bonus; } if (r.food) s.food = Math.min(64, s.food + r.food); gainMastery(v, 'farm', 1); tryApprentice(v, e.vai?.peer?.folk, 'farm'); } return 'done'; }
+    case 'chop': { if (wait(act, g, masteryWait(50, v, 'chop'))) return 'busy'; swing(); const got = fellTree(w, VS.claims, act.at); if (got > 0) { inv.wood += got + masteryBonus(v, 'chop'); gainMastery(v, 'chop', 1); tryApprentice(v, e.vai?.peer?.folk, 'chop'); } return 'done'; }
+    case 'mine': { if (wait(act, g, masteryWait(30, v, 'mine'))) return 'busy'; swing(); const k = quarry(w, VS.claims, act.at); if (k > 0) { inv.stone += k + 1 + masteryBonus(v, 'mine'); gainMastery(v, 'mine', 1); tryApprentice(v, e.vai?.peer?.folk, 'mine'); } if (k < 0 && vx.quarry === act.at) vx.quarry = null; return (act.n = (act.n || 0) + 1) < 4 && k >= 0 ? (act.w0 = undefined, 'busy') : 'done'; }
     case 'build': {
       const j = vx.jobs.find(x => x.id === act.job); if (!j || j.done) return 'done';
-      if (wait(act, g, 10)) return 'busy';
+      if (wait(act, g, masteryWait(10, v, 'build'))) return 'busy';
       act.w0 = undefined; swing();
       const k = advance(j, w, VS.claims, vx.stock, 1);
+      if (k > 0) { gainMastery(v, 'build', 1); tryApprentice(v, e.vai?.peer?.folk, 'build'); }
       if (!k && !j.done) { const m = nextMat(j); if (!canPay(vx.stock, m ?? null)) return 'done'; }
       const st = j.steps[Math.min(j.ap, j.steps.length - 1)];
       return st && hyp(st[0] + 0.5 - e.pos.x, st[2] + 0.5 - e.pos.z) > 9 ? 'done' : j.done ? 'done' : 'busy';
@@ -1071,8 +1092,8 @@ function doAct(g, s, v, e, act, c) {
       if (vx.stock.raw >= COOK_RAW) { vx.stock.raw -= COOK_RAW; s.food = Math.min(64, s.food + COOK_FOOD); P?.burst(e.pos.x, e.pos.y + 1.8, e.pos.z, 0xc0c0c0, 8, 0.05); } return 'done'; }
     case 'repair': { const [x, y, z, b] = act.step; if (w.get(x, y, z) === 0 && !VS.claims.player(w, x, y, z) && pay(vx.stock, matOfStep(b))) { VS.claims.mark(x, y, z); w.set(x, y, z, b); swing(); } return 'done'; }
     case 'light': { const [x, y, z] = act.at; if (w.get(x, y, z) === 0 && !VS.claims.player(w, x, y, z) && vx.stock.wood >= 1 && vx.lights < 24) { vx.stock.wood--; vx.lights++; VS.claims.mark(x, y, z); w.set(x, y, z, B.torch); swing(); } return 'done'; }
-    case 'craft': { if (wait(act, g, 35)) return 'busy'; swing(); if (doCraft(vx.stock)) { P?.burst(e.pos.x, e.pos.y + 1.8, e.pos.z, 0xffd870, 6, 0.08); g.audio?.play?.('click'); } return 'done'; }
-    case 'clear': { if (wait(act, g, 20)) return 'busy'; swing(); const r = doClear(w, VS.claims, act.at); inv.wood += r.wood; inv.stone += r.stone; return 'done'; }
+    case 'craft': { if (wait(act, g, masteryWait(35, v, 'craft'))) return 'busy'; swing(); if (doCraft(vx.stock)) { const mb = masteryBonus(v, 'craft'); if (mb > 0) vx.stock.craft = (vx.stock.craft || 0) + mb; gainMastery(v, 'craft', 1); tryApprentice(v, e.vai?.peer?.folk, 'craft'); P?.burst(e.pos.x, e.pos.y + 1.8, e.pos.z, 0xffd870, 6, 0.08); g.audio?.play?.('click'); } return 'done'; }
+    case 'clear': { if (wait(act, g, masteryWait(20, v, 'clear'))) return 'busy'; swing(); const r = doClear(w, VS.claims, act.at); inv.wood += r.wood + (r.wood > 0 ? masteryBonus(v, 'clear') : 0); inv.stone += r.stone; if (r.wood > 0 || r.stone > 0) { gainMastery(v, 'clear', 1); tryApprentice(v, e.vai?.peer?.folk, 'clear'); } return 'done'; }
     case 'trade_folk': {
       // a swap at the bell: what one carries most of for what the other carries most of
       const o = e.vai?.peer?.folk; if (!o || !o.inv) return 'stay';

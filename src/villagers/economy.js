@@ -11,6 +11,7 @@
 // reaches (ECON_DEMAND_MAX) and never lowered below what classic restock left.
 
 import { festivalDay } from './townlife.js';   // festival days are feast days
+import { hasVillEcon, villEconViews, villEconHour, villEconPrices } from '../core/core.js';
 
 // goods and what one unit is worth as food (food points) and at market (coin)
 export const GOODS = {
@@ -62,6 +63,45 @@ export const UNDER = {
 export const EAT_ORDER = ['meal', 'bread', 'fish', 'meat', 'wheat'];
 export const HOUSE_ROOM = 4;                               // people per house
 export const ECON_DEMAND_MAX = 6;
+const GOOD_KEYS = Object.keys(GOODS);
+const JOB_IDX = Object.fromEntries(JOB_ORDER.map((k, i) => [k, i]));
+const JOB_SLOTS = JOB_ORDER.map(k => JOBS[k].slots);
+
+function packEcon(E, v, day) {
+  let ruinCount = 0, firstRuin = null;
+  v.slots.fill(0);
+  for (let i = 0; i < E.b.length; i++) {
+    const x = E.b[i];
+    if (x.ruined) { ruinCount++; if (!firstRuin) firstRuin = x; continue; }
+    const sz = x.size || 1;
+    if (x.jobs) {
+      for (let k = 0; k < x.jobs.length; k++) {
+        const ji = JOB_IDX[x.jobs[k]];
+        if (ji !== undefined) v.slots[ji] += JOB_SLOTS[ji] * sz;
+      }
+    } else if (x.job) {
+      const ji = JOB_IDX[x.job];
+      if (ji !== undefined) v.slots[ji] += JOB_SLOTS[ji] * sz;
+    }
+  }
+  const m = v.meta;
+  m[0] = E.pop || 0;
+  m[1] = E.under ? 1 : 0;
+  m[2] = day ? 1 : 0;
+  m[3] = ruinCount;
+  m[4] = firstRuin ? (firstRuin.progress || 0) : 0;
+  m[5] = E.coin || 0;
+  m[6] = E.sold || 0;
+  m[7] = E.bought || 0;
+  m[8] = E.hours || 0;
+  const st = E.stock, md = E.made;
+  for (let g = 0; g < GOOD_KEYS.length; g++) {
+    const k = GOOD_KEYS[g];
+    v.stock[g] = st[k] || 0;
+    v.made[g] = md[k] || 0;
+  }
+  return { ruinCount, firstRuin };
+}
 
 // the jobs a building holds (a smithy smelts and forges; a barn keeps herds; a sawmill saws, a mill bakes)
 export function jobsOf(role) { if (/house|cottage|hut|home|dwelling|tenement/.test(role || '')) return []; return JOB_ORDER.filter(k => JOBS[k].at.test(role || '')).filter((k, _, a) => !(k === 'farmer' && a.length > 1)); }
@@ -93,7 +133,19 @@ export function staff(E) {
   return out;
 }
 // what one day needs of a good (people and the trades' inputs at full staff), for prices
-export function dailyNeed(E, w = staff(E)) {
+export function dailyNeed(E, w) {
+  if (w === undefined && hasVillEcon()) {
+    const v = villEconViews();
+    if (v) {
+      packEcon(E, v, true);
+      villEconPrices();
+      E.employed = v.meta[12];
+      const need = {};
+      for (let g = 0; g < GOOD_KEYS.length; g++) need[GOOD_KEYS[g]] = v.need[g];
+      return need;
+    }
+  }
+  if (w === undefined) w = staff(E);
   const need = {}; for (const g in GOODS) need[g] = 0;
   for (const k in w) { const J = E.under && UNDER.recipes[k] ? { ...JOBS[k], ...UNDER.recipes[k] } : JOBS[k]; if (!J?.in) continue; for (const [g, n] of Object.entries(J.in)) need[g] += n * w[k] * 12; }
   for (const [g, n] of Object.entries(E.under ? { ...WEAR, ...UNDER.wear } : WEAR)) need[g] += n * E.pop * 24;
@@ -103,6 +155,40 @@ export function dailyNeed(E, w = staff(E)) {
 // one hour. day: daylight hour (the trades work by day; people eat all day)
 export function economyHour(E, day = true) {
   if (!E || E.state === 'fallen') return E;
+  if (hasVillEcon()) {
+    const v = villEconViews();
+    if (v) {
+      const { ruinCount, firstRuin } = packEcon(E, v, day);
+      const ruinDone = villEconHour();
+      const m = v.meta;
+      E.hours = m[8];
+      E.milling = m[9];
+      E.hunger = m[10];
+      E.famine = m[11] > 0.5;
+      E.employed = m[12];
+      E.coin = m[5];
+      E.sold = m[6];
+      E.bought = m[7];
+      const st = E.stock, md = E.made, pr = {};
+      for (let g = 0; g < GOOD_KEYS.length; g++) {
+        const k = GOOD_KEYS[g];
+        st[k] = v.stock[g];
+        const mv = v.made[g];
+        if (mv !== 0 || k in md) md[k] = mv;
+        pr[k] = v.price[g];
+      }
+      E.price = pr;
+      if (firstRuin) {
+        firstRuin.progress = m[4];
+        if (ruinDone) {
+          firstRuin.ruined = false;
+          firstRuin.progress = 1;
+          if (ruinCount === 1 && E.state === 'rebuilding') E.state = 'thriving';
+        }
+      }
+      return E;
+    }
+  }
   E.hours++; E.milling = 0;
   const w = staff(E), st = E.stock, made = E.made;
   if (day) for (const k in w) {
@@ -148,7 +234,19 @@ export function economyHour(E, day = true) {
   return E;
 }
 // price multipliers (1 = the classic base) from need against stock: 0.5 (glut) .. 2 (scarce)
-export function prices(E, w = staff(E)) {
+export function prices(E, w) {
+  if (w === undefined && hasVillEcon()) {
+    const v = villEconViews();
+    if (v) {
+      packEcon(E, v, true);
+      villEconPrices();
+      E.employed = v.meta[12];
+      const out = {};
+      for (let g = 0; g < GOOD_KEYS.length; g++) out[GOOD_KEYS[g]] = v.price[g];
+      return out;
+    }
+  }
+  if (w === undefined) w = staff(E);
   const need = dailyNeed(E, w), out = {};
   for (const g in GOODS) { const n = need[g] + 0.5, s = (E.stock[g] || 0) + 0.5; out[g] = Math.max(0.5, Math.min(2, Math.sqrt(n / s))); }
   return out;
