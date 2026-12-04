@@ -273,6 +273,115 @@ export function synthLongHall(left, right, sr, rt60 = 9.5, wet = 0.82, dampHz = 
 }
 export const hasDread = () => !!(X && X.synth_render_dread_track);
 
+// ---------- world visibility cull BFS (core/src/cull.rs) ----------
+export const hasCull = () => !!(useWasm() && X.cull_flood);
+export function cullPrep(n) {
+  if (!hasCull()) return null;
+  const p = X.cull_init(n);
+  return new Uint16Array(mem.buffer, p, n);
+}
+export function cullFlood(D, YN, R, cby) {
+  const enclosed = X.cull_flood(D, YN, R, cby) !== 0;
+  const stamp = X.cull_stamp() >>> 0;
+  const vis = new Uint32Array(mem.buffer, X.cull_vis_ptr(), D * D * YN);
+  return { vis, stamp, enclosed };
+}
+
+// ---------- far-forest frustum + mask culling & bucket packing (core/src/cull.rs) ----------
+export const hasForestCull = () => !!(useWasm() && X.forest_push);
+export function forestCullBegin(planes24, maskData, maskX, maskZ, maskN, modelSlots4) {
+  if (!hasForestCull()) return false;
+  if (planes24) new Float32Array(mem.buffer, X.forest_planes_ptr(), 24).set(planes24);
+  const maskOn = !!(maskData && maskN > 0);
+  if (maskOn) {
+    const mp = X.forest_mask_ptr(maskData.length);
+    new Uint8Array(mem.buffer, mp, maskData.length).set(maskData);
+  }
+  const nSlots = modelSlots4 ? (modelSlots4.length >> 2) : 0;
+  const modP = X.forest_models_ptr(nSlots);
+  if (nSlots) new Uint32Array(mem.buffer, modP, nSlots * 4).set(modelSlots4);
+  X.forest_begin(planes24 ? 1 : 0, maskOn ? 1 : 0, maskX | 0, maskZ | 0, maskN | 0);
+  return true;
+}
+export function forestCullPush(inst, fRes, exact, x0, z0, x1, z1, maxTotal, radius) {
+  const nTrees = (inst.length / 5) | 0;
+  if (!nTrees) return;
+  const ip = X.forest_in_ptr(nTrees * 5);
+  new Float32Array(mem.buffer, ip, nTrees * 5).set(inst.subarray(0, nTrees * 5));
+  X.forest_push(nTrees, fRes | 0, exact ? 1 : 0, x0, z0, x1, z1, maxTotal >>> 0, radius);
+}
+export function forestCullBucket(b) {
+  const k = X.forest_bucket_count(b) >>> 0;
+  if (!k) return null;
+  return {
+    k,
+    ti: new Float32Array(mem.buffer, X.forest_ti_ptr(b), k * 4),
+    tm: new Float32Array(mem.buffer, X.forest_tm_ptr(b), k * 2),
+  };
+}
+export function forestCullStats() {
+  const s = new Uint32Array(mem.buffer, X.forest_stats_ptr(), 5);
+  return { total: s[0], quads: s[1], culledFrust: s[2], culledMask: s[3], culledBounds: s[4] };
+}
+
+// ---------- voxel volume fill (core/src/fields.rs) ----------
+export const hasVoxFill = () => !!(useWasm() && X.vox_fill);
+export function voxSetTables(occ, alb, emi) {
+  if (!hasVoxFill()) return false;
+  const n = occ.length;
+  X.vox_tables_init(n);
+  new Uint8Array(mem.buffer, X.vox_occ_ptr(), n).set(occ);
+  new Uint8Array(mem.buffer, X.vox_alb_ptr(), n * 3).set(alb.subarray(0, n * 3));
+  new Uint8Array(mem.buffer, X.vox_emi_ptr(), n * 4).set(emi.subarray(0, n * 4));
+  return true;
+}
+export function voxSecView() {
+  return new Uint16Array(mem.buffer, X.vox_sec_ptr(), 4096);
+}
+export function voxFill(uniformId, withEmi, outBuf, outEbuf) {
+  X.vox_fill(uniformId | 0, withEmi ? 1 : 0);
+  outBuf.set(new Uint8Array(mem.buffer, X.vox_out_ptr(), 4096 * 4));
+  if (withEmi && outEbuf) outEbuf.set(new Uint8Array(mem.buffer, X.vox_emi_out_ptr(), 4096 * 4));
+}
+
+// ---------- leaf field scanChunk (core/src/fields.rs) ----------
+export const hasLeafScan = () => !!(useWasm() && X.leaf_scan);
+export function leafSetTables(lf, tile, closed, logt, snow, valid) {
+  if (!hasLeafScan()) return false;
+  const n = lf.length;
+  X.leaf_tables_init(n);
+  new Uint8Array(mem.buffer, X.leaf_lf_ptr(), n).set(lf);
+  new Uint16Array(mem.buffer, X.leaf_tile_ptr(), n).set(tile.subarray(0, n));
+  new Uint8Array(mem.buffer, X.leaf_closed_ptr(), n).set(closed.subarray(0, n));
+  new Uint16Array(mem.buffer, X.leaf_logt_ptr(), n).set(logt.subarray(0, n));
+  new Uint8Array(mem.buffer, X.leaf_snow_ptr(), n).set(snow.subarray(0, n));
+  new Uint8Array(mem.buffer, X.leaf_valid_ptr(), n).set(valid.subarray(0, n));
+  return true;
+}
+export function leafPrep(ny) {
+  X.leaf_prepare(ny);
+  return {
+    grid: new Uint16Array(mem.buffer, X.leaf_grid_ptr(), 26 * 26 * ny),
+    light: new Uint16Array(mem.buffer, X.leaf_light_ptr(), 18 * 18 * (ny + 2)),
+  };
+}
+export function leafScan(x0, y0, z0, ny) {
+  const n = X.leaf_scan(x0 | 0, y0 | 0, z0 | 0, ny | 0) >>> 0;
+  const meta = new Float32Array(mem.buffer, X.leaf_meta_ptr(), 4);
+  const data = n ? new Float32Array(mem.buffer, X.leaf_out_ptr(), n * 12).slice() : new Float32Array(0);
+  return { data, n, branches: meta[1] | 0, ya: meta[2], yb: meta[3] };
+}
+
+// ---------- grass field active plant compaction (core/src/fields.rs) ----------
+export const hasPlantPack = () => !!(useWasm() && X.plant_pack);
+export function plantPack(plantData, S, camX, camZ, r) {
+  if (!hasPlantPack()) return null;
+  const dp = X.plant_data_ptr(plantData.length);
+  new Uint8Array(mem.buffer, dp, plantData.length).set(plantData);
+  const n = X.plant_pack(S | 0, camX | 0, camZ | 0, r | 0) >>> 0;
+  return { n, data: n ? new Float32Array(mem.buffer, X.plant_out_ptr(), n * 3) : null };
+}
+
 // ---------- villager work, expansion, pathing & coarse simulation (core/src/villagers.rs) ----------
 export const hasVillagers = () => !!(useWasm() && X && X.vill_sched_run);
 

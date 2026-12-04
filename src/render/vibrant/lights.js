@@ -37,11 +37,24 @@ export class PointLights {
       const col = w.chunks?.get?.(w.key(pcx + dx, pcz + dz)); if (!col) continue;
       for (let dy = -1; dy <= 1; dy++) {
         const cy = pcy + dy, s = col.secs?.get(cy); if (!s) continue;
-        if (s.d === null) { if (!E[s.id]) continue; }
-        else if (s.pal) { let any = false; for (let i = 0; i < s.n; i++) if (E[s.pal[i]]) { any = true; break; } if (!any) continue; }
+        if (s.d === null) {
+          const id = s.id, lv = E[id]; if (!lv) continue;
+          // Uniform emitting section (e.g. lava ocean): emit nearest cell instead of 4096 identical cells
+          const bx = (pcx + dx) * 16, by = cy * 16, bz = (pcz + dz) * 16;
+          const nx = Math.max(bx, Math.min(bx + 15, Math.floor(p.x))) + 0.5;
+          const ny = Math.max(by, Math.min(by + 15, Math.floor(p.y))) + 0.5;
+          const nz = Math.max(bz, Math.min(bz + 15, Math.floor(p.z))) + 0.5;
+          found.push([(nx - p.x) ** 2 + (ny - p.y) ** 2 + (nz - p.z) ** 2, nx, ny, nz, lv, id]);
+          continue;
+        }
+        if (s.pal) { let any = false; for (let i = 0; i < s.n; i++) if (E[s.pal[i]]) { any = true; break; } if (!any) continue; }
+        const dec = this._dec || (this._dec = new Uint16Array(4096));
+        if (typeof s.decode === 'function') s.decode(dec, 0);
+        else for (let i = 0; i < 4096; i++) dec[i] = s.get(i);
+        const bx = (pcx + dx) * 16, by = cy * 16, bz = (pcz + dz) * 16;
         for (let i = 0; i < 4096; i++) {
-          const id = s.get(i), lv = E[id]; if (!lv) continue;
-          const x = (pcx + dx) * 16 + (i & 15) + 0.5, y = cy * 16 + (i >> 8) + 0.5, z = (pcz + dz) * 16 + ((i >> 4) & 15) + 0.5;
+          const id = dec[i], lv = E[id]; if (!lv) continue;
+          const x = bx + (i & 15) + 0.5, y = by + (i >> 8) + 0.5, z = bz + ((i >> 4) & 15) + 0.5;
           found.push([(x - p.x) ** 2 + (y - p.y) ** 2 + (z - p.z) ** 2, x, y, z, lv, id]);
         }
       }

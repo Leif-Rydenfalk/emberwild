@@ -22,11 +22,11 @@ function mats() {
   for (const m of [base, glass]) { m.onBeforeCompile = patch; m.customProgramCacheKey = () => 'mobUvOff'; }
   return (MATS = { base, glass });
 }
-const M4 = new THREE.Matrix4(), INV = new THREE.Matrix4();
+const M4 = new THREE.Matrix4(), INV = new THREE.Matrix4(), _PV = new THREE.Matrix4(), _FR = new THREE.Frustum(), _SPH = new THREE.Sphere();
 function chainVisible(o, stop) { for (; o && o !== stop; o = o.parent) if (!o.visible) return false; return !stop || stop.visible; }
 
 export class MobBatch {
-  constructor(group) { this.group = group; this.b = new Map(); this.draws = 0; this.instances = 0; }
+  constructor(group) { this.group = group; this.b = new Map(); this.draws = 0; this.instances = 0; this.visMobs = 0; }
   batch(key, geo, glass) {
     let b = this.b.get(key);
     if (b && b.n < b.cap) return b;
@@ -48,33 +48,48 @@ export class MobBatch {
   }
   // hide or show a mob's own art meshes
   static own(m, on) { for (const n in m.meshes) m.meshes[n].visible = on; m.batched = !on; }
-  update(list) {
+  update(list, cam = null) {
     for (const b of this.b.values()) b.n = 0;
     this.group.updateMatrixWorld(); INV.copy(this.group.matrixWorld).invert();
-    let inst = 0;
-    for (const e of list) {
-      const m = e.model; if (!m?.art) continue;
+    const cull = !!(cam && cam.projectionMatrix && cam.matrixWorldInverse);
+    if (cull) _FR.setFromProjectionMatrix(_PV.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
+    let inst = 0, visMobs = 0;
+    for (let i = 0; i < list.length; i++) {
+      const e = list[i], m = e.model; if (!m?.art) continue;
       const solo = m.noBatch || m.dying || !m.uvOff || !m.baseBp;
       if (solo) { if (m.batched) MobBatch.own(m, true); continue; }
       if (!m.batched) MobBatch.own(m, false);
       if (!e.mesh.visible) continue;
+      if (cull) {
+        const p = e.mesh.position, hh = (e.h || 1) * 0.5;
+        _SPH.center.set(p.x, p.y + hh, p.z);
+        _SPH.radius = Math.max(e.w || 1, e.h || 1) * 1.5 + 2.5;
+        if (!_FR.intersectsSphere(_SPH)) continue;
+      }
+      visMobs++;
       e.mesh.updateMatrixWorld(true);
+      const spId = m.sp.id, uvx = m.uvOff[0], uvy = m.uvOff[1], geos = m.baseBp.geo;
       for (const n in m.meshes) {
         const mesh = m.meshes[n];
         if (!chainVisible(mesh.parent, e.mesh.parent)) continue;
-        const glass = mesh.material.transparent, geo = m.baseBp.geo[n]; if (!geo) continue;
-        const b = this.batch(m.sp.id + '|' + n + (glass ? '|g' : ''), geo, glass);
+        const glass = mesh.material.transparent, geo = geos[n]; if (!geo) continue;
+        const bk = mesh.userData._ewBk || (mesh.userData._ewBk = spId + '|' + n + (glass ? '|g' : ''));
+        const b = this.batch(bk, geo, glass);
         M4.multiplyMatrices(INV, mesh.matrixWorld);
-        b.im.setMatrixAt(b.n, M4); b.im.setColorAt(b.n, mesh.material.color); b.off.setXY(b.n, m.uvOff[0], m.uvOff[1]);
+        b.im.setMatrixAt(b.n, M4); b.im.setColorAt(b.n, mesh.material.color); b.off.setXY(b.n, uvx, uvy);
         b.n++; inst++;
       }
     }
     let draws = 0;
     for (const b of this.b.values()) {
       b.im.count = b.n; b.im.visible = b.n > 0; if (!b.n) continue;
-      draws++; b.im.instanceMatrix.needsUpdate = true; b.im.instanceColor.needsUpdate = true; b.off.needsUpdate = true;
+      draws++;
+      const im = b.im.instanceMatrix, ic = b.im.instanceColor, of = b.off;
+      im.clearUpdateRanges?.(); im.addUpdateRange?.(0, b.n * 16); im.needsUpdate = true;
+      if (ic) { ic.clearUpdateRanges?.(); ic.addUpdateRange?.(0, b.n * 3); ic.needsUpdate = true; }
+      of.clearUpdateRanges?.(); of.addUpdateRange?.(0, b.n * 2); of.needsUpdate = true;
     }
-    this.draws = draws; this.instances = inst;
+    this.draws = draws; this.instances = inst; this.visMobs = visMobs;
   }
   // stop batching (e.g. ?nobatch): give every mob its own meshes back
   clear(list) { for (const e of list) if (e.model?.batched) MobBatch.own(e.model, true); for (const b of this.b.values()) { this.group.remove(b.im); b.im.geometry.dispose(); } this.b.clear(); }

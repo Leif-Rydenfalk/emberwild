@@ -5,6 +5,8 @@
 //! State is one global instance (wasm is single threaded; each worker has its own instance).
 
 pub mod acoustics;
+pub mod cull;
+pub mod fields;
 pub mod light;
 pub mod mesh;
 pub mod mixer;
@@ -15,6 +17,8 @@ pub mod synth;
 pub mod tables;
 pub mod villagers;
 
+use cull::{CullState, ForestCullState};
+use fields::{LeafScanState, PlantPackState, VoxelFillState};
 use light::Region;
 use mesh::Mesher;
 use noise::Simplex;
@@ -29,6 +33,11 @@ pub struct State {
     pub noise: Vec<Simplex>,
     pub scratch: Vec<f64>,
     pub synth: SynthEngine,
+    pub cull: CullState,
+    pub forest: ForestCullState,
+    pub vox: VoxelFillState,
+    pub leaf: LeafScanState,
+    pub plant: PlantPackState,
     pub villagers: VillagerEngine,
 }
 
@@ -45,6 +54,11 @@ pub fn st() -> &'static mut State {
                 noise: Vec::new(),
                 scratch: Vec::new(),
                 synth: SynthEngine::new(),
+                cull: CullState::new(),
+                forest: ForestCullState::new(),
+                vox: VoxelFillState::new(),
+                leaf: LeafScanState::new(),
+                plant: PlantPackState::new(),
                 villagers: VillagerEngine::new(),
             }));
         }
@@ -253,6 +267,57 @@ pub extern "C" fn synth_render_dnb_dread(sr: f32, seed: u32, dur_sec: f32, darkn
     st().synth.render_dnb_dread(sr, seed, dur_sec, darkness, danger) as u32
 }
 
+// ---------- world visibility cull BFS (core/src/cull.rs) ----------
+#[no_mangle] pub extern "C" fn cull_init(n: u32) -> *mut u16 { let c = &mut st().cull; c.ensure(n as usize); c.conn.as_mut_ptr() }
+#[no_mangle] pub extern "C" fn cull_vis_ptr() -> *const u32 { st().cull.vis.as_ptr() }
+#[no_mangle] pub extern "C" fn cull_stamp() -> u32 { st().cull.stamp }
+/// Runs visibility flood; returns 1 if enclosed else 0 (read stamp via cull_stamp, vis array via cull_vis_ptr)
+#[no_mangle] pub extern "C" fn cull_flood(d: u32, yn: u32, r: u32, cby: u32) -> u32 { st().cull.flood(d as usize, yn as usize, r as usize, cby as usize).1 }
+
+// ---------- far-forest frustum + mask culling & bucket packing (core/src/cull.rs) ----------
+#[no_mangle] pub extern "C" fn forest_planes_ptr() -> *mut f32 { st().forest.planes.as_mut_ptr() }
+#[no_mangle] pub extern "C" fn forest_mask_ptr(bytes: u32) -> *mut u8 { let f = &mut st().forest; if f.mask.len() < bytes as usize { f.mask.resize(bytes as usize, 0); } f.mask.as_mut_ptr() }
+#[no_mangle] pub extern "C" fn forest_models_ptr(slots: u32) -> *mut u32 { let f = &mut st().forest; f.models.resize(slots as usize * 4, 0); f.models.as_mut_ptr() }
+#[no_mangle] pub extern "C" fn forest_in_ptr(floats: u32) -> *mut f32 { let f = &mut st().forest; if f.input.len() < floats as usize { f.input.resize(floats as usize, 0.0); } f.input.as_mut_ptr() }
+#[no_mangle] pub extern "C" fn forest_begin(frustum_on: u32, mask_on: u32, mask_x: i32, mask_z: i32, mask_n: i32) { st().forest.begin(frustum_on != 0, mask_on != 0, mask_x, mask_z, mask_n); }
+#[no_mangle]
+pub extern "C" fn forest_push(n_trees: u32, f_res: u32, exact: u32, x0: f32, z0: f32, x1: f32, z1: f32, max_total: u32, radius: f32) {
+    st().forest.push_trees(n_trees as usize, f_res, exact, x0, z0, x1, z1, max_total, radius);
+}
+#[no_mangle] pub extern "C" fn forest_bucket_count(b: u32) -> u32 { st().forest.counts.get(b as usize).copied().unwrap_or(0) }
+#[no_mangle] pub extern "C" fn forest_ti_ptr(b: u32) -> *const f32 { st().forest.ti[b as usize].as_ptr() }
+#[no_mangle] pub extern "C" fn forest_tm_ptr(b: u32) -> *const f32 { st().forest.tm[b as usize].as_ptr() }
+#[no_mangle] pub extern "C" fn forest_stats_ptr() -> *const u32 { st().forest.stats.as_ptr() }
+
+// ---------- voxel volume fill (core/src/fields.rs) ----------
+#[no_mangle] pub extern "C" fn vox_tables_init(n: u32) { st().vox.init_tables(n as usize); }
+#[no_mangle] pub extern "C" fn vox_occ_ptr() -> *mut u8 { st().vox.occ.as_mut_ptr() }
+#[no_mangle] pub extern "C" fn vox_alb_ptr() -> *mut u8 { st().vox.alb.as_mut_ptr() }
+#[no_mangle] pub extern "C" fn vox_emi_ptr() -> *mut u8 { st().vox.emi.as_mut_ptr() }
+#[no_mangle] pub extern "C" fn vox_sec_ptr() -> *mut u16 { st().vox.sec.as_mut_ptr() }
+#[no_mangle] pub extern "C" fn vox_out_ptr() -> *const u8 { st().vox.out_buf.as_ptr() }
+#[no_mangle] pub extern "C" fn vox_emi_out_ptr() -> *const u8 { st().vox.out_ebuf.as_ptr() }
+#[no_mangle] pub extern "C" fn vox_fill(uniform_id: i32, with_emi: u32) { st().vox.fill(uniform_id, with_emi); }
+
+// ---------- leaf field scanChunk (core/src/fields.rs) ----------
+#[no_mangle] pub extern "C" fn leaf_tables_init(n: u32) { st().leaf.init_tables(n as usize); }
+#[no_mangle] pub extern "C" fn leaf_lf_ptr() -> *mut u8 { st().leaf.lf.as_mut_ptr() }
+#[no_mangle] pub extern "C" fn leaf_tile_ptr() -> *mut u16 { st().leaf.tile.as_mut_ptr() }
+#[no_mangle] pub extern "C" fn leaf_closed_ptr() -> *mut u8 { st().leaf.closed.as_mut_ptr() }
+#[no_mangle] pub extern "C" fn leaf_logt_ptr() -> *mut u16 { st().leaf.logt.as_mut_ptr() }
+#[no_mangle] pub extern "C" fn leaf_snow_ptr() -> *mut u8 { st().leaf.snow.as_mut_ptr() }
+#[no_mangle] pub extern "C" fn leaf_valid_ptr() -> *mut u8 { st().leaf.valid.as_mut_ptr() }
+#[no_mangle] pub extern "C" fn leaf_prepare(ny: u32) { st().leaf.prepare(ny as usize); }
+#[no_mangle] pub extern "C" fn leaf_grid_ptr() -> *mut u16 { st().leaf.grid.as_mut_ptr() }
+#[no_mangle] pub extern "C" fn leaf_light_ptr() -> *mut u16 { st().leaf.light.as_mut_ptr() }
+#[no_mangle] pub extern "C" fn leaf_scan(x0: i32, y0: i32, z0: i32, ny: i32) -> u32 { st().leaf.scan(x0, y0, z0, ny) }
+#[no_mangle] pub extern "C" fn leaf_out_ptr() -> *const f32 { st().leaf.out.as_ptr() }
+#[no_mangle] pub extern "C" fn leaf_meta_ptr() -> *const f32 { st().leaf.meta.as_ptr() }
+
+// ---------- grass field active plant compaction (core/src/fields.rs) ----------
+#[no_mangle] pub extern "C" fn plant_data_ptr(bytes: u32) -> *mut u8 { let p = &mut st().plant; p.ensure(bytes as usize); p.data.as_mut_ptr() }
+#[no_mangle] pub extern "C" fn plant_pack(s: i32, cam_x: i32, cam_z: i32, r: i32) -> u32 { st().plant.pack(s, cam_x, cam_z, r) }
+#[no_mangle] pub extern "C" fn plant_out_ptr() -> *const f32 { st().plant.out.as_ptr() }
 // ---------- villager work, expansion, pathing & coarse simulation (core/src/villagers.rs) ----------
 #[no_mangle] pub extern "C" fn vill_sched_ctx() -> *mut f32 { st().villagers.sched_ctx.as_mut_ptr() }
 #[no_mangle] pub extern "C" fn vill_sched_alloc(n: u32) -> *mut f32 { let v = &mut st().villagers; v.alloc_schedule(n as usize); v.folk_in.as_mut_ptr() }

@@ -9,6 +9,7 @@
 //   hysteresis so it does not flicker between levels
 // - FramePacer: the steady frame cap (default 45 on desktop) that keeps a laptop GPU cool
 import { postMetrics } from './metricspost.js';   // trims an oversized sample under the server's 16 KB cap (no more 413s)
+import * as core from './core/core.js';
 const report = (kind, msg, extra) => { try { window.__ewErr?.(kind, msg, extra); } catch {} };
 
 // Quality ladder, cheapest change first. Each level is applied on top of the player's settings. ONE LOOK (Leif
@@ -181,10 +182,21 @@ export function memSample(g) {
 
 export class Perf {
   constructor(game) {
-    this.game = game; this.frames = []; this.seg = {}; this.mark = 0; this.t0 = performance.now();
+    this.game = game; this.frames = []; this.works = []; this.seg = {}; this.subSeg = {}; this.mark = 0; this.t0 = performance.now();
     const gl = game.renderer.getContext();
-    this.gl = gl; this.ext = gl.getExtension('EXT_disjoint_timer_query_webgl2'); this.gpu = [];
+    this.gl = gl; this.ext = gl.getExtension('EXT_disjoint_timer_query_webgl2'); this.gpu = []; this.gpuFrames = new Map();
+    // Detect GPU renderer string once (compact hardware tag + avoids Apple Metal render-pass splits on inner scene queries)
+    this.glInfo = (() => {
+      try {
+        const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+        const rend = String(dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER) || '').slice(0, 80);
+        const vend = String(dbg ? gl.getParameter(dbg.UNMASKED_VENDOR_WEBGL) : gl.getParameter(gl.VENDOR) || '').slice(0, 40);
+        const apple = /apple|metal/i.test(rend) || (/Macintosh/.test(globalThis.navigator?.userAgent || '') && !/nvidia|amd|radeon|intel/i.test(rend));
+        return { rend, vend, apple, maxTex: gl.getParameter(gl.MAX_TEXTURE_SIZE) || 0 };
+      } catch { return { rend: '', vend: '', apple: false, maxTex: 0 }; }
+    })();
     this.nFrame = 0;
+    this.gpuPeriod = this.glInfo.apple ? 12 : 6;   // Apple Metal: lower query cadence + no inner-scene pass splits
     // boot timings, ms since navigation start
     this.boot = { engine: Math.round(performance.now()), phases: globalThis.__ewBoot || null };
     // start one level better than where the last session settled, so a slow machine is smooth from the first second
@@ -229,8 +241,8 @@ export class Perf {
   // in 6: on Apple GPUs (ANGLE/Metal) every query splits the render pass, so timing every draw call cost
   // real frame time and the absolute numbers were meaningless anyway (shares only).
   instrument(renderer, composer) {
-    this.label = 'other'; this.pending = []; this.gpuBy = {}; this.timing = false; this.open = null;
-    const begin = (name) => { if (!this.timing || this.open) return false; const q = this.gl.createQuery(); this.gl.beginQuery(this.ext.TIME_ELAPSED_EXT, q); this.open = [q, name]; return true; };
+    this.label = 'other'; this.pending = []; this.gpuBy = {}; this.gpuByN = {}; this.timing = false; this.open = null;
+    const begin = (name) => { if (!this.timing || this.open) return false; const q = this.gl.createQuery(); this.gl.beginQuery(this.ext.TIME_ELAPSED_EXT, q); this.open = [q, name, this.nFrame]; return true; };
     const end = () => { this.gl.endQuery(this.ext.TIME_ELAPSED_EXT); this.pending.push(this.open); this.open = null; };
     for (const p of composer.passes) {
       const r = p.render.bind(p), name = p.ewName || p.constructor.name;
@@ -290,12 +302,16 @@ export class Perf {
   }
   phase(label) {
     if (this.phT && this.phT.ph !== label && this.label === 'scene') this.phFlush(label);
-    if (!this.timing || !this.open || this.label !== 'scene' || this.open[1] === label) return;
+    // On Apple Metal (TBDR), ending/beginning timer queries mid-render-pass splits the Metal render pass and reports
+    // inflated command-buffer durations; keep outer-pass queries (far, scene, clouds, bloom, grade) clean instead
+    if (this.glInfo?.apple || !this.timing || !this.open || this.label !== 'scene' || this.open[1] === label) return;
     this.gl.endQuery(this.ext.TIME_ELAPSED_EXT); this.pending.push(this.open);
-    const q = this.gl.createQuery(); this.gl.beginQuery(this.ext.TIME_ELAPSED_EXT, q); this.open = [q, label];
+    const q = this.gl.createQuery(); this.gl.beginQuery(this.ext.TIME_ELAPSED_EXT, q); this.open = [q, label, this.nFrame];
   }
-  begin() { this.mark = this.start = performance.now(); this.fc = this.calls; this.ft = this.tris; this.nFrame++; this.timing = !!this.ext && this.nFrame % 6 === 0; this.spikes.begin(this.game.tickBy); }
+  begin() { this.mark = this.start = performance.now(); this.fc = this.calls; this.ft = this.tris; this.nFrame++; this.timing = !!this.ext && this.nFrame % this.gpuPeriod === 0; this.spikes.begin(this.game.tickBy); }
   lap(name) { const t = performance.now(), d = t - this.mark; this.seg[name] = (this.seg[name] || 0) + d; this.spikes.lap(name, d); this.mark = t; }
+  // Sub-phase breakdown (renBy, fldBy, entBy, voxBy) averaged per frame over the 10 s sample window
+  sub(group, name, ms) { const g = this.subSeg[group] || (this.subSeg[group] = {}); g[name] = (g[name] || 0) + ms; }
   // work done on a vsync the frame cap skipped (pump + at most one tick): shows up as 'offframe' in spikes
   offFrame(ms) { this.off += ms; if (ms > 25) { this.spikes.n++; this.spikes.causes.offframe = (this.spikes.causes.offframe || 0) + ms; } }
   end(frameMs) {
@@ -315,6 +331,7 @@ export class Perf {
     }
     this.frameCalls = this.calls - this.fc; this.frameTris = this.tris - this.ft;
     const work = performance.now() - this.start;
+    this.works.push(work);
     { const j = (this.fwN++ & 127) * 2; this.fw[j] = this.start; this.fw[j + 1] = this.start + work; }
     // the heap on every spike-sized frame (work >= 25 ms or interval >= 50 ms) and every 16th frame between: Chrome's
     // performance.memory getter cost ~0.2 ms a frame (FPS builder 2026-12-03, gfxshot --prof on debian), so normal
@@ -327,14 +344,21 @@ export class Perf {
     if (this.adaptOn && g.playing && !g.player?.frozen && !document.hidden && this.adaptive.push(frameMs, work)) { g.applyQuality?.(); try { localStorage.setItem('ew-aq', this.adaptive.level); } catch {} }
     if (!this.ext || !this.pending.length) return;
     const disjoint = this.gl.getParameter(this.ext.GPU_DISJOINT_EXT);
-    let frameGpu = 0, done = 0;
     while (this.pending.length && this.gl.getQueryParameter(this.pending[0][0], this.gl.QUERY_RESULT_AVAILABLE)) {
-      const [q, label] = this.pending.shift();
+      const [q, label, fid] = this.pending.shift();
       const ms = this.gl.getQueryParameter(q, this.gl.QUERY_RESULT) / 1e6; this.gl.deleteQuery(q);
-      if (!disjoint) { this.gpuBy[label] = (this.gpuBy[label] || 0) + ms; frameGpu += ms; done++; }
+      if (!disjoint && Number.isFinite(ms) && ms >= 0 && ms < 2000) {
+        this.gpuBy[label] = (this.gpuBy[label] || 0) + ms;
+        this.gpuByN[label] = (this.gpuByN[label] || 0) + 1;
+        this.gpuFrames.set(fid, (this.gpuFrames.get(fid) || 0) + ms);
+      }
     }
-    if (done) this.gpu.push(frameGpu);
-    if (this.pending.length > 60) { for (const [q] of this.pending) this.gl.deleteQuery(q); this.pending = []; }
+    // Finalize frames whose queries have all retired (oldest remaining pending frame id is newer)
+    const minPending = this.pending.length ? this.pending[0][2] : Infinity;
+    for (const [fid, sum] of this.gpuFrames) {
+      if (fid < minPending) { this.gpu.push(sum); this.gpuFrames.delete(fid); }
+    }
+    if (this.pending.length > 60) { for (const [q] of this.pending) this.gl.deleteQuery(q); this.pending = []; this.gpuFrames.clear(); }
   }
   // what the network cost the boot: page, the bundle (main.js and its chunks), workers, wasm. A resource with
   // transferSize 0 came from the cache; a 304 costs a round trip but almost no bytes.
@@ -359,16 +383,56 @@ export class Perf {
   flush() {
     const g = this.game, f = this.frames.slice().sort((a, b) => a - b), n = f.length;
     this.markScene();
-    if (!n || !g.playing) { this.frames = []; this.seg = {}; this.gpu = []; this.gpuBy = {}; return; }
-    const pct = p => +f[Math.min(n - 1, Math.floor(n * p))].toFixed(1);
+    if (!n || !g.playing) { this.frames = []; this.works = []; this.seg = {}; this.subSeg = {}; this.gpu = []; this.gpuBy = {}; this.gpuByN = {}; this.gpuFrames.clear(); return; }
+    const pct = (arr, p) => +arr[Math.min(arr.length - 1, Math.floor(arr.length * p))].toFixed(1);
+    const ws = this.works.slice().sort((a, b) => a - b);
     const cpu = {}; for (const k in this.seg) cpu[k] = +(this.seg[k] / n).toFixed(2);
+    const subOut = (grp) => {
+      const o = this.subSeg[grp]; if (!o) return undefined;
+      const out = {}; for (const k in o) { const v = +(o[k] / n).toFixed(2); if (v >= 0.01) out[k] = v; }
+      return Object.keys(out).length ? out : undefined;
+    };
     const gs = this.gpu.slice().sort((a, b) => a - b);
-    // share of frames that missed a 60 Hz vsync (> 17.5 ms) and long stalls (> 50 ms): what "smooth" feels like
-    let miss = 0, long = 0; for (const x of f) { if (x > 17.5) miss++; if (x > 50) long++; }
+    // share of frames that missed a 60 Hz vsync (> 17.5 ms), jank (> 33.3 ms), long stalls (> 50 ms), and CPU vs GPU bound split
+    let miss = 0, jank = 0, long = 0, gpuB = 0, cpuB = 0;
+    for (let i = 0; i < n; i++) {
+      const fm = this.frames[i], wm = this.works[i] ?? 0;
+      if (fm > 17.5) { miss++; if (wm < fm * 0.5) gpuB++; else if (wm >= fm * 0.65) cpuB++; }
+      if (fm > 33.3) jank++;
+      if (fm > 50) long++;
+    }
+    const gf = g.grassField, lf = g.leafField, vv = g.voxels, eb = g.entities?.batch;
+    const fldStats = {
+      grassWin: gf?.stats?.win ? gf.stats.win.slice() : undefined,
+      plantsN: gf?.stats?.plantsActive ?? undefined,
+      leafDrawn: lf?.stats?.drawn ?? undefined,
+      leafBlk: lf?.stats?.blocks ?? undefined,
+      volUp: vv?.stats?.uploads ?? undefined,
+    };
+    if (vv?.stats) vv.stats.uploads = 0;
+    const entStats = {
+      mobs: g.entities?.list?.length ?? 0,
+      vis: eb?.visMobs ?? undefined,
+      drops: g.entities?.drops?.length ?? 0,
+      bDraws: eb?.draws ?? undefined,
+      bInst: eb?.instances ?? undefined,
+    };
+    const wasm = {
+      core: !!core.useWasm?.(),
+      cull: g.world?.stats?.cullWasm ? +(g.world.stats.cullLast || 0).toFixed(2) : 0,
+      forest: g.lod?.forest?.stats?.wasmMs != null ? +g.lod.forest.stats.wasmMs.toFixed(2) : undefined,
+      leaf: lf?.stats?.wasmScans ?? undefined,
+      vox: vv?.stats?.wasmFills ?? undefined,
+    };
     const s = { t: Date.now(), ver: g.version, ua: navigator.userAgent.slice(0, 120), cores: navigator.hardwareConcurrency, dpr: devicePixelRatio, ratio: g.renderer.getPixelRatio(),
       w: g.renderer.domElement.width, h: g.renderer.domElement.height, fps: +(n / ((performance.now() - this.t0) / 1000)).toFixed(1),
-      p50: pct(0.5), p95: pct(0.95), p99: pct(0.99), miss: +(miss / n).toFixed(3), long, cpu, gpuP50: gs.length ? +gs[gs.length >> 1].toFixed(2) : null,
-      mem: memSample(g), calls: this.frameCalls, tris: this.frameTris, gpuBy: Object.fromEntries(Object.entries(this.gpuBy || {}).map(([k, v]) => [k, +(v / Math.max(1, this.gpu.length)).toFixed(2)])), lod: g.lod?.perfSample?.(), /* LOD hook: fill progress */ chunks: g.world.chunks.size, ring: g.world.rdCur, inflight: g.world.stats.inflight, meshMs: +(g.world.stats.meshMs || 0).toFixed(1),
+      p50: pct(f, 0.5), p90: pct(f, 0.9), p95: pct(f, 0.95), p99: pct(f, 0.99), miss: +(miss / n).toFixed(3), jank, long,
+      cpuP50: ws.length ? pct(ws, 0.5) : null, cpuP95: ws.length ? pct(ws, 0.95) : null,
+      gpuBound: miss ? +(gpuB / miss).toFixed(2) : 0, cpuBound: miss ? +(cpuB / miss).toFixed(2) : 0,
+      cpu, renBy: subOut('ren'), fldBy: subOut('fld'), entBy: subOut('ent'), voxBy: subOut('vox'),
+      gpuP50: gs.length ? +gs[gs.length >> 1].toFixed(2) : null,
+      gl: this.glInfo, entStats, fldStats, wasm,
+      mem: memSample(g), calls: this.frameCalls, tris: this.frameTris, gpuBy: Object.fromEntries(Object.entries(this.gpuBy || {}).map(([k, v]) => [k, +(v / Math.max(1, this.gpuByN?.[k] || this.gpu.length)).toFixed(2)])), lod: g.lod?.perfSample?.(), /* LOD hook: fill progress */ chunks: g.world.chunks.size, ring: g.world.rdCur, inflight: g.world.stats.inflight, meshMs: +(g.world.stats.meshMs || 0).toFixed(1),
       mobs: g.entities.list.length, parts: g.particles?.n, dim: g.world.dim, rd: g.settings.rd, clouds: g.settings.clouds, bloom: g.settings.bloom, heapMB: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1048576) : null,
       tickBy: g.tickBy ? Object.fromEntries(Object.entries(g.tickBy).filter(([k, v]) => k !== 'n' && k !== 'queued' && v / Math.max(1, g.tickBy.n) >= 0.02).map(([k, v]) => [k, +(v / Math.max(1, g.tickBy.n)).toFixed(2)])) : null, queued: g.tickBy?.queued ?? null,   // ms per game tick by system
       aq: this.adaptOn ? this.adaptive.level : -1, fx: this.adaptOn ? this.adaptive.fx : 0, cap: g.pacer ? g.pacer.cap : (g.mobile?.capNow ?? null), aqChanges: this.adaptive.changes, mboot: this.boot,
@@ -385,6 +449,6 @@ export class Perf {
     w.stats.swapVolMs = 0; w.stats.swapGeoMs = 0; w.stats.instantEditMs = 0;
     w.pumpLog = []; this.holeSec = 0; this.holeCols = 0; this.holeN = 0;
     postMetrics(s);
-    this.last = s; this.frames = []; this.seg = {}; this.gpu = []; this.gpuBy = {}; this.t0 = performance.now(); g.tickBy = { n: 0 }; this.off = 0;
+    this.last = s; this.frames = []; this.works = []; this.seg = {}; this.subSeg = {}; this.gpu = []; this.gpuBy = {}; this.gpuByN = {}; this.gpuFrames.clear(); this.t0 = performance.now(); g.tickBy = { n: 0 }; this.off = 0;
   }
 }

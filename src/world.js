@@ -12,7 +12,8 @@ import { BLOCKS, BY_NAME as B, blockOf, TEX } from './blocks.js';
 import * as TX from './textures.js';
 import { isLeaf, faceTile } from './core/mesh-js.js';
 import * as OR from './orient.js';
-import { compileModule } from './core/core.js';
+import * as core from './core/core.js';
+const { compileModule } = core;
 import { meshLocal, meshSections, tablesFor, invalidateTables } from './editmesh.js';
 import { FADE_MS } from './lod.js';
 import * as W from './worldgen.js';
@@ -1292,7 +1293,7 @@ export class World {
     this.workers = [];
     // compile the wasm core once here; every worker instantiates the same Module (no per-worker fetch)
     this.wasmModule = null;
-    try { compileModule().then(m => { this.wasmModule = m; }, () => {}); } catch (e) { /* no wasm */ }
+    try { compileModule().then(m => { this.wasmModule = m; core.ready(m); }, () => {}); } catch (e) { /* no wasm */ }
     this._wT = [];
     const mkWorker = () => {
       const w = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
@@ -2304,57 +2305,62 @@ export class World {
     if (y0 === Infinity) return;
     y0 = Math.max(cy - 120, Math.min(y0, cy) - 1); y1 = Math.min(y0 + 254, Math.max(y1, cy) + 1);
     const D = 2 * R + 1, YN = y1 - y0 + 1, N = D * D * YN;
-    if (!this._cullConn || this._cullConn.length < N) { this._cullConn = new Uint16Array(N); this._cullSeen = new Uint32Array(N * 7); this._cullVis = new Uint32Array(N); this._cullQ = new Int32Array(N * 7 * 2); this._cullStamp = 0; }
-    const conn = this._cullConn, seen = this._cullSeen, visA = this._cullVis, q = this._cullQ;
-    const stamp = this._cullStamp = (this._cullStamp + 1) >>> 0 || (seen.fill(0), visA.fill(0), 1);
-    // connectivity per box node (x, z, y order), open where unknown
-    conn.fill(0x7fff, 0, N);
-    for (const c of this.cols.values()) {
-      const bx = c.cx - cx + R, bz = c.cz - cz + R; if (bx < 0 || bz < 0 || bx >= D || bz >= D || !c.conn?.size) continue;
-      const base = (bx * D + bz) * YN;
-      for (const [sy, bits] of c.conn) { const by = sy - y0; if (by >= 0 && by < YN) conn[base + by] = bits; }
-    }
-    const DX = [YN * D, -YN * D, 1, -1, YN, -YN];   // face 0 +x, 1 -x, 2 +y, 3 -y, 4 +z, 5 -z in node index steps
-    const start = ((R * D) + R) * YN + (cy - y0), cby = cy - y0;
-    let qh = 0, qt = 0; q[qt++] = start; q[qt++] = 6; visA[start] = stamp; seen[start * 7 + 6] = stamp;
-    while (qh < qt) {
-      const n = q[qh++], ef = q[qh++], bits = conn[n];
-      const by = n % YN, bz = ((n - by) / YN) % D, bx = ((n - by) / YN - bz) / D;
-      for (let f = 0; f < 6; f++) {
-        if (ef !== 6 && (f === ef || !(bits & (1 << CULL_PAIR[ef * 6 + f])))) continue;
-        // a straight line of sight never turns back along an axis: from the camera's section it only steps away from it
-        // (+x only at or beyond the camera's x, -x only at or before it, the same for y and z). Position-only, so turning
-        // still never changes what is hidden; it stops the flood from walking down a cave mouth and back up under the hill
-        if (f === 0 ? bx < R : f === 1 ? bx > R : f === 2 ? by < cby : f === 3 ? by > cby : f === 4 ? bz < R : bz > R) continue;
-        if ((f === 0 && bx === D - 1) || (f === 1 && bx === 0) || (f === 2 && by === YN - 1) || (f === 3 && by === 0) || (f === 4 && bz === D - 1) || (f === 5 && bz === 0)) continue;
-        const nn = n + DX[f], nf = f ^ 1, sk = nn * 7 + nf;
-        if (seen[sk] === stamp) continue; seen[sk] = stamp;
-        visA[nn] = stamp; q[qt++] = nn; q[qt++] = nf;
+    let stamp = 0, enclosed = true, usedWasm = false;
+    const wasmConn = core.cullPrep(N);
+    if (wasmConn) {
+      wasmConn.fill(0x7fff);
+      for (const c of this.cols.values()) {
+        const bx = c.cx - cx + R, bz = c.cz - cz + R; if (bx < 0 || bz < 0 || bx >= D || bz >= D || !c.conn?.size) continue;
+        const base = (bx * D + bz) * YN;
+        for (const [sy, bits] of c.conn) { const by = sy - y0; if (by >= 0 && by < YN) wasmConn[base + by] = bits; }
       }
-    }
-    // the 26 sections round the camera's always count as reached: on a section edge or corner (or with the eye inside a
-    // block, a solid section's conn = 0) the near plane can see into a diagonal neighbour the face flood never enters
-    for (let a = -1; a <= 1; a++) for (let b2 = -1; b2 <= 1; b2++) for (let c2 = -1; c2 <= 1; c2++) {
-      const by = cy - y0 + c2; if (by < 0 || by >= YN) continue;
-      visA[((R + a) * D + (R + b2)) * YN + by] = stamp;
-    }
-    // the verdict: visible = reached, or outside the box (never hide what the flood could not judge)
-    // enclosed: the flood never reached the top of the box (the open air over everything loaded) nor its sides - the eye is
-    // in a sealed cave or room, so nothing beyond the loaded box (LOD terrain, the surface ring, far castles, the sky) can be
-    // seen at all (lod.js skips its whole pass then; Leif 2026-11-29 in a cave: "how is this basically empty and laggy?" at
-    // 4.6 M triangles). Conservative like the flood: unknown connectivity is open, so any opening counts
-    let enclosed = true;
-    for (let bx = 0; bx < D && enclosed; bx++) for (let bz = 0; bz < D; bz++) {
-      const base = (bx * D + bz) * YN;
-      if (visA[base + YN - 1] === stamp) { enclosed = false; break; }
-      if (bx === 0 || bz === 0 || bx === D - 1 || bz === D - 1) { for (let by = 0; by < YN; by++) if (visA[base + by] === stamp) { enclosed = false; break; } if (!enclosed) break; }
+      const res = core.cullFlood(D, YN, R, cy - y0);
+      this._cullVis = res.vis;
+      stamp = res.stamp;
+      enclosed = res.enclosed;
+      usedWasm = true;
+    } else {
+      if (!this._cullConn || this._cullConn.length < N) { this._cullConn = new Uint16Array(N); this._cullSeen = new Uint32Array(N * 7); this._cullVisJs = new Uint32Array(N); this._cullQ = new Int32Array(N * 7 * 2); this._cullStamp = 0; }
+      const conn = this._cullConn, seen = this._cullSeen, visA = this._cullVis = this._cullVisJs, q = this._cullQ;
+      stamp = this._cullStamp = (this._cullStamp + 1) >>> 0 || (seen.fill(0), visA.fill(0), 1);
+      // connectivity per box node (x, z, y order), open where unknown
+      conn.fill(0x7fff, 0, N);
+      for (const c of this.cols.values()) {
+        const bx = c.cx - cx + R, bz = c.cz - cz + R; if (bx < 0 || bz < 0 || bx >= D || bz >= D || !c.conn?.size) continue;
+        const base = (bx * D + bz) * YN;
+        for (const [sy, bits] of c.conn) { const by = sy - y0; if (by >= 0 && by < YN) conn[base + by] = bits; }
+      }
+      const DX = [YN * D, -YN * D, 1, -1, YN, -YN];   // face 0 +x, 1 -x, 2 +y, 3 -y, 4 +z, 5 -z in node index steps
+      const start = ((R * D) + R) * YN + (cy - y0), cby = cy - y0;
+      let qh = 0, qt = 0; q[qt++] = start; q[qt++] = 6; visA[start] = stamp; seen[start * 7 + 6] = stamp;
+      while (qh < qt) {
+        const n = q[qh++], ef = q[qh++], bits = conn[n];
+        const by = n % YN, bz = ((n - by) / YN) % D, bx = ((n - by) / YN - bz) / D;
+        for (let f = 0; f < 6; f++) {
+          if (ef !== 6 && (f === ef || !(bits & (1 << CULL_PAIR[ef * 6 + f])))) continue;
+          if (f === 0 ? bx < R : f === 1 ? bx > R : f === 2 ? by < cby : f === 3 ? by > cby : f === 4 ? bz < R : bz > R) continue;
+          if ((f === 0 && bx === D - 1) || (f === 1 && bx === 0) || (f === 2 && by === YN - 1) || (f === 3 && by === 0) || (f === 4 && bz === D - 1) || (f === 5 && bz === 0)) continue;
+          const nn = n + DX[f], nf = f ^ 1, sk = nn * 7 + nf;
+          if (seen[sk] === stamp) continue; seen[sk] = stamp;
+          visA[nn] = stamp; q[qt++] = nn; q[qt++] = nf;
+        }
+      }
+      for (let a = -1; a <= 1; a++) for (let b2 = -1; b2 <= 1; b2++) for (let c2 = -1; c2 <= 1; c2++) {
+        const by = cy - y0 + c2; if (by < 0 || by >= YN) continue;
+        visA[((R + a) * D + (R + b2)) * YN + by] = stamp;
+      }
+      for (let bx = 0; bx < D && enclosed; bx++) for (let bz = 0; bz < D; bz++) {
+        const base = (bx * D + bz) * YN;
+        if (visA[base + YN - 1] === stamp) { enclosed = false; break; }
+        if (bx === 0 || bz === 0 || bx === D - 1 || bz === D - 1) { for (let by = 0; by < YN; by++) if (visA[base + by] === stamp) { enclosed = false; break; } if (!enclosed) break; }
+      }
     }
     const vis = this.vis = { cx, cz, y0, YN, D, R, stamp, enclosed, has: (k) => { const [x, z, y] = k.split(',').map(Number); return this.visAt(x, z, y); } };
     void vis;
     let hidden = 0;
     for (const grp of this.groups.values()) hidden += this.applyCull(grp);
     for (const ov of this.overrides.values()) { const v = this.vis.has(ov.key); for (const m of ov.meshes) m.visible = v; }
-    this.stats.culled = hidden; const ms = performance.now() - t0; this.stats.cullMs = Math.max(this.stats.cullMs || 0, ms); this.stats.cullLast = ms;
+    this.stats.culled = hidden; this.stats.cullWasm = usedWasm; const ms = performance.now() - t0; this.stats.cullMs = Math.max(this.stats.cullMs || 0, ms); this.stats.cullLast = ms;
   }
   visAt(x, z, y) {
     const v = this.vis; if (!v) return true;

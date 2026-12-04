@@ -559,9 +559,10 @@ export class Entities {
       for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) { const l = grid.get((cx + a) * 65536 + cz + b); if (l) for (const o of l) out.push(o); }
       return out.length > 1 ? out.sort((u, v) => u._i - v._i) : out;
     };
+    if (!this.drops.length) return;
     for (const d of [...this.drops]) {
       d.age++;
-      if (d.age > 6000 || d.n <= 0) { d._gone = true; this.group.remove(d.mesh); this.drops.splice(this.drops.indexOf(d), 1); continue; }
+      if (d.age > 6000 || d.n <= 0) { d._gone = true; if (d.mesh.material?.userData?.own) d.mesh.material.dispose(); this.group.remove(d.mesh); this.drops.splice(this.drops.indexOf(d), 1); continue; }
       // like items lying close together merge into one stack (classic item merging), checked every 10 ticks
       if (d.age % 10 === 0 && !d.extra?.ench) {   // drops with the same extras (essence) merge too, others never
         const max = ITEMS[d.id]?.maxStack || 64;
@@ -588,7 +589,7 @@ export class Entities {
         const left = g.ui?.pickup ? g.ui.pickup(d.id, d.n, d.extra) : p.give(d.id, d.n, d.extra);   // small things group into bundles (ui.js pickup)
         if (left < d.n) { g.audio.play('item_pop'); g.events.emit('pickup', d.id, d.n - left); }
         d.n = left;
-        if (!d.n) { d._gone = true; this.group.remove(d.mesh); this.drops.splice(this.drops.indexOf(d), 1); }
+        if (!d.n) { d._gone = true; if (d.mesh.material?.userData?.own) d.mesh.material.dispose(); this.group.remove(d.mesh); this.drops.splice(this.drops.indexOf(d), 1); }
       }   // classic: items don't drift toward you; only XP orbs are pulled in
     }
   }
@@ -645,6 +646,8 @@ export class Entities {
 
   // interpolate + animate
   render(alpha, time) {
+    const pf = this.game.perf;
+    let st = pf ? performance.now() : 0;
     for (const e of this.list) {
       const m = e.model;
       e.mesh.position.lerpVectors(e.prev, e.pos, alpha);
@@ -652,7 +655,7 @@ export class Entities {
       e.ryaw = (e.ryaw ?? e.yaw) + dyaw * 0.25;
       e.mesh.rotation.y = e.ryaw;
       if (m.anim) {   // art models (src/mobs/art): walk cycles, head look, grazing, tails, wings, swimming, death
-        if (m.reskin && e.skin !== undefined && e.skin !== m.skin) m.reskin(e.skin);
+        if (m.reskin && e.skin !== undefined && e.skin !== m.skin) { m.reskin(e.skin); e._mats = null; }
         m.anim(e, time, this.game, alpha);
         if (e.attackAnim > 0) e.attackAnim--;
         if (e.def.fly && !e.def.boss) e.mesh.position.y += Math.sin(time * 3 + e.id) * 0.06;
@@ -665,7 +668,7 @@ export class Entities {
         if (m.wings) m.wings.forEach((wg, i) => (wg.rotation.z = (i ? 1 : -1) * Math.sin(time * 4) * 0.5));
         if (e.def.fly && !m.wings) e.mesh.position.y += Math.sin(time * 4 + e.id) * 0.1;
         if (m.body && e.type === 'magma_blob') m.body.scale.y = e.onGround ? 0.85 : 1.15;
-        if (e.dead) { const st = e.deathStyle, d = e.dead + alpha; if (st === 'dissolve') { e.mesh.position.y += Math.min(0.5, d * 0.02); e.mesh.scale.setScalar(Math.max(0.05, 1 - d / 34)); } else if (st === 'burn') { e.mesh.rotation.z = Math.min(Math.PI / 2, d * 0.06); e.mesh.scale.setScalar(Math.max(0.2, 1 - d / 40)); } else e.mesh.rotation.z = Math.min(Math.PI / 2, d * 0.15); }
+        if (e.dead) { const st2 = e.deathStyle, d = e.dead + alpha; if (st2 === 'dissolve') { e.mesh.position.y += Math.min(0.5, d * 0.02); e.mesh.scale.setScalar(Math.max(0.05, 1 - d / 34)); } else if (st2 === 'burn') { e.mesh.rotation.z = Math.min(Math.PI / 2, d * 0.06); e.mesh.scale.setScalar(Math.max(0.2, 1 - d / 40)); } else e.mesh.rotation.z = Math.min(Math.PI / 2, d * 0.15); }
       }
       const red = (e.hurt > 0 && !e.dead) || (e.dead > 0 && e.dead < 4 && !e.vanishing);   // the hurt flash; a dead body keeps its own colours (it chars, thins or sinks: src/mobs/death.js)
       // light: the scene lights give the face shading at the open-sky level (main.js lightG); the colour scales by
@@ -679,10 +682,25 @@ export class Entities {
       const shade = Math.round(Math.min(6, e.lit ?? 1) * 20 * (e.dead && e.deathStyle === 'burn' ? Math.max(0.12, 1 - e.dead / 14) : 1)) / 20;   // a burning body chars
       if (red !== e.red || shade !== e.shade) {
         e.red = red; e.shade = shade;
-        e.mesh.traverse(o => { if (o.material) for (const mm of [].concat(o.material)) { if (!mm.userData.base) mm.userData.base = mm.color.clone(); mm.color.copy(red ? RED : mm.userData.base).multiplyScalar(red ? 1 : shade); } });
+        let mats = e._mats;
+        if (!mats) {
+          mats = e._mats = [];
+          e.mesh.traverse(o => {
+            if (!o.material) return;
+            if (Array.isArray(o.material)) { for (const mm of o.material) mats.push(mm); }
+            else mats.push(o.material);
+          });
+        }
+        for (let mi = 0; mi < mats.length; mi++) {
+          const mm = mats[mi];
+          if (!mm.userData.base) mm.userData.base = mm.color.clone();
+          mm.color.copy(red ? RED : mm.userData.base).multiplyScalar(red ? 1 : shade);
+        }
       }
     }
-    if (RENDER_HOOKS.mobBatch) try { (this.batch ||= RENDER_HOOKS.mobBatch(this.group)).update(this.list); } catch (err) { console.error(err); RENDER_HOOKS.mobBatch = null; this.batch?.clear?.(this.list); }
+    if (pf) { const t1 = performance.now(); pf.sub('ent', 'anim', t1 - st); st = t1; }
+    if (RENDER_HOOKS.mobBatch) try { (this.batch ||= RENDER_HOOKS.mobBatch(this.group)).update(this.list, this.game.camera); } catch (err) { console.error(err); RENDER_HOOKS.mobBatch = null; this.batch?.clear?.(this.list); }
+    if (pf) { const t1 = performance.now(); pf.sub('ent', 'batch', t1 - st); st = t1; }
     for (const k of this.primed) {
       if (!k.mesh) continue;
       const a = Math.min(1, ((this.game.alpha ?? 1))), y = k.pos.y + 0.49;
@@ -699,7 +717,8 @@ export class Entities {
         const w = this.game.world, b = Math.max(w.brightnessAt?.(d.pos.x, d.pos.y + 0.3, d.pos.z) ?? 1, w.brightnessAt?.(d.pos.x, d.pos.y + 1.3, d.pos.z) ?? 1);
         if (!d.mesh.material.userData.own) {
           const m0 = d.mesh.material;
-          d.mesh.material = new THREE.MeshBasicMaterial({ map: m0.map, alphaTest: m0.alphaTest ?? 0.1, side: m0.side, transparent: false });
+          // Standardize alphaTest so Three.js shares ONE cached MeshBasicMaterial shader program across drops (prevents mid-play progNew compiles)
+          d.mesh.material = new THREE.MeshBasicMaterial({ map: m0.map, alphaTest: m0.alphaTest > 0 ? 0.1 : 0, side: m0.side, transparent: false });
           d.mesh.material.userData.own = true;
         }
         { // HDR: the light field at the item (rgb: warm by a torch), the brighter of its cell and the one above, never
@@ -728,5 +747,6 @@ export class Entities {
       d.mesh.position.set(d.pos.x, d.pos.y + 0.15 + Math.sin(time * 2.5 + d.age * 0.01) * 0.06, d.pos.z);
       d.mesh.rotation.y = time * 1.4 + (d.spin || 0);
     }
+    if (pf) pf.sub('ent', 'drops', performance.now() - st);
   }
 }

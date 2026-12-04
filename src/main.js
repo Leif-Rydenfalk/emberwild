@@ -939,16 +939,22 @@ class Game {
     this.lod.update(!under && !lava && sight >= 1); // LOD hook: moves fog/camera far out to the LOD range in the overworld
     this.perf?.lap('lod');   // the far view alone; the rest of this block is 'vox' (point lights, voxel volume) and 'fields' (grass, leaves, halos)
     if (sight < 1) { u.fogSky.value = 0; u.fogNear.value *= sight; u.fogFar.value = Math.max(4, u.fogFar.value * sight); u.fogColor.value.multiplyScalar(0.15); }
+    const pf = this.perf;
+    let st = pf ? performance.now() : 0;
     this.post.update(cam, this.sky.u.sunDir.value, L.daylight, this.world.dim, under, cam.aspect, this.sky.u.sunCol.value, this.sky._air?.name);
     this.sky.adapt(this.world, cam, dt);                                  // eye adaptation (exposure)
+    if (pf) { const t1 = performance.now(); pf.sub('vox', 'post', t1 - st); st = t1; }
     try { this.ambientFx?.update(dt); } catch (e) { /* never break a frame */ }
+    if (pf) { const t1 = performance.now(); pf.sub('vox', 'ambFx', t1 - st); st = t1; }
     try { this.rain?.update(dt); } catch (e) { /* never break a frame */ }
     { // ground wetness: builds over ~a minute of local rain, dries over a few minutes after
       const r = this.world.dim === 0 ? (this.sky?.localRain ?? 0) : 0, wv = u.wet.value;
       u.wet.value = Math.max(0, Math.min(1, wv + (r > 0.1 ? dt / 60 * Math.min(1, r * 1.5) : -dt / 200))); }
+    if (pf) { const t1 = performance.now(); pf.sub('vox', 'rain', t1 - st); st = t1; }
     // the light scan runs in every path: the halos need it (render/vibrant/halos.js); the traced lights read it only with
     // Vibrant on (pLightN below; 0 otherwise)
     this.pointLights?.update();
+    if (pf) { const t1 = performance.now(); pf.sub('vox', 'lights', t1 - st); st = t1; }
     if (this.vibShadow) {   // Vibrant: keep the voxel volume filled around you, shadows on
       const on = this.vibShadow.enabled = this.vibrantOn() && (this.vibTier ?? 3) > 0;
       u.vibOn.value = on ? 1 : 0;
@@ -959,15 +965,21 @@ class Game {
       if (u.voxOn) u.voxOn.value = on || vr ? 1 : 0;
       // round 15 (his M1 rows: 'vox' 4-11 ms a frame while moving, 3 section refills a frame of 4096 cells + two 3D uploads
       // each, for reflections of water that was often not on screen): 3 refills a frame only while water was drawn within
-      // the last second (world.waterSeenT, the water material's onBeforeRender), else 1 keeps the volume warm
-      if (vr) { const ws = this.world.waterSeenT && performance.now() - this.world.waterSeenT < 1000; this.voxels.update(this.mobile ? (ws ? 2 : 1) : (ws ? 3 : 1)); u.volMin.value.copy(this.voxels.min); }
-      if (on) { this.voxels.update(this.mobile ? 3 : 6); u.volMin.value.copy(this.voxels.min); u.pLightN.value = Math.min(this.pointLights.n, this.vibTier >= 3 ? 32 : this.vibTier >= 2 ? 12 : 0); u.giOn.value = this.vibTier >= 3 ? 1 : 0; this.probes.on = this.vibTier >= 2; u.probeOn.value = this.probes.on ? 1 : 0; } else { u.pLightN.value = 0; u.probeOn.value = 0; }
+      // the last second (world.waterSeenT, the water material's onBeforeRender), else 1 keeps the volume warm; skip the
+      // GI emission volume upload (etex) when Vibrant GI is off (50% fewer Metal 3D texture uploads)
+      if (vr) { const ws = this.world.waterSeenT && performance.now() - this.world.waterSeenT < 1000; this.voxels.update(this.mobile ? (ws ? 2 : 1) : (ws ? 3 : 1), false); u.volMin.value.copy(this.voxels.min); }
+      if (on) { this.voxels.update(this.mobile ? 3 : 6, true); u.volMin.value.copy(this.voxels.min); u.pLightN.value = Math.min(this.pointLights.n, this.vibTier >= 3 ? 32 : this.vibTier >= 2 ? 12 : 0); u.giOn.value = this.vibTier >= 3 ? 1 : 0; this.probes.on = this.vibTier >= 2; u.probeOn.value = this.probes.on ? 1 : 0; } else { u.pLightN.value = 0; u.probeOn.value = 0; }
     }
+    if (pf) { pf.sub('vox', 'vol', performance.now() - st); }
     this.perf?.lap('vox');
+    if (pf) st = performance.now();
     this.halos?.update(dt, this.bloom?.enabled !== false);   // a halo is part of the glow: off with it
     if (this.grass) { this.grass.update(dt); u.windDir.value.copy(this.grass.u.windDir.value); u.windStr.value = this.grass.u.windStr.value; u.grassR.value = this.grass.mesh.visible && !under ? this.grass.R : 0; }
+    if (pf) { const t1 = performance.now(); pf.sub('fld', 'halos', t1 - st); st = t1; }
     this.grassField?.update(dt);
+    if (pf) { const t1 = performance.now(); pf.sub('fld', 'grass', t1 - st); st = t1; }
     this.leafField?.update(dt);
+    if (pf) { pf.sub('fld', 'leaf', performance.now() - st); }
     u.toneInline.value = this.post.pass.enabled ? 0 : 1;                  // phones without the grade: shaders finish the frame
     this.renderer.toneMappingExposure = u.exposure.value;
     { // open-sky light level and colour (the terrain's top-face light), see post.js
@@ -992,26 +1004,36 @@ class Game {
       u.heldLightColor?.value.setRGB(hc[0] * dc[0] * fp, hc[1] * dc[1] * fp, hc[2] * dc[2] * fp);   // light.js: a torch ~1900 K amber, a lantern ~2500 K, soul fire cyan; cools slightly when guttering under dread
     }
     this.perf?.lap('fields');
+    if (pf) st = performance.now();
     this.entities.render(alpha, u.time.value);
+    if (pf) { const t1 = performance.now(); pf.sub('ent', 'core', t1 - st); st = t1; }
     for (const h of HOOKS.render) try { h(this, dt, alpha); } catch (e) { console.error(e); }   // parity: vehicles, thrown things
+    if (pf) { pf.sub('ent', 'hooks', performance.now() - st); }
     this.perf?.lap('ents');
     this.particles.update(dt);
     this.updateSelection();
     this.updateHand(dt);
     this.perf?.lap('fx');
+    if (pf) st = performance.now();
     this.sky.renderClouds(this.renderer, cam);
+    if (pf) { const t1 = performance.now(); pf.sub('ren', 'clouds', t1 - st); st = t1; }
     // the hand is a pass inside the composer (after the scene, before glow and grade): rendering it straight to
     // the screen after the grade cost a full framebuffer reload on tiled GPUs (5.5 ms on Leif's M1), and it now
     // gets the same HDR grade as the world
     if (this.handPass) this.handPass.enabled = false;
     this.handRoot.visible = !this.gfx && (!this.ui.open || !this.ui.screen?.titleScreen);   // no hand in graphics-only mode
     this.world.cull?.();   // visibility with this frame's camera (a section change re-floods before the draw)
+    if (pf) { const t1 = performance.now(); pf.sub('ren', 'cull', t1 - st); st = t1; }
     try { this.lod?.renderFar?.(this.renderer, cam); } catch (e) { console.error('far pass', e); }   // the far view as pixel art, into its own low-res target (lod.js)
+    if (pf) { const t1 = performance.now(); pf.sub('ren', 'far', t1 - st); st = t1; }
     try { this.handPx?.before(this.renderer, cam); } catch (e) { console.error('hand pass', e); }   // the hand as pixel art, into its own low-res target (handpx.js)
+    if (pf) { const t1 = performance.now(); pf.sub('ren', 'hand', t1 - st); st = t1; }
     try { this.composer.render(); }   // one look: always the HDR composer (glow + AgX grade); phones without the grade pass tonemap inline
     catch (e) { if (!this.fillMissingUniforms(e)) throw e; }
     finally { this.handPx?.after(cam); }
+    if (pf) { const t1 = performance.now(); pf.sub('ren', 'comp', t1 - st); st = t1; }
     try { this.shots?.afterRender(); } catch {}   // same task as the draw: the drawing buffer still holds this frame (src/shots.js)
+    if (pf) { pf.sub('ren', 'shots', performance.now() - st); }
   }
   // A material uniform entry left undefined (`{ k: wu.k }` after k was renamed) throws inside three's upload on every frame and the
   // world never draws (v0.53.35 and v0.53.38 shipped that way while builders edited shared shader chunks). Give each

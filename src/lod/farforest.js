@@ -13,6 +13,7 @@
 // chunk mask: the real tree is there). Hidden where the real-block surface ring shows the same ground.
 // Tiles with cells of 8 blocks draw the 2-block voxel model, cells of 16 the 4-block one (a voxel ~1-2 far pixels).
 import * as THREE from '../../vendor/three.module.js';
+import * as core from '../core/core.js';
 import { farVertex } from './farvert.js';
 import { FOREST_STRIDE, tileGround } from './forestgen.js';
 import { VSTRIDE } from './treelib.js';
@@ -52,14 +53,16 @@ export const TREE_PULL = `
   bool tMir = ti.w > 3.5; int tRot = int(ti.w - (tMir ? 4.0 : 0.0) + 0.5);
   int tk = tMir ? (tc == 1 ? 2 : tc == 2 ? 1 : tc == 4 ? 3 : tc == 5 ? 2 : 0) : (tc == 3 ? 0 : tc == 4 ? 2 : tc == 5 ? 3 : tc);   // mirrored: reversed winding
   // a bucket's spare vertices (models are padded to the bucket's power of two: up to half the invocations) stop before
-  // any matrix work; the rest take the per-tree view test
+  // any matrix work; the rest take the chunk/surface mask check and per-tree view test BEFORE texelFetch(treeVox)
   tDead = float(tq) >= tm.y;
+  fc = floor(ti.xz / 16.0);
+  if (!tDead && farHidden()) tDead = true;
   if (!tDead) {
     vec4 tcp = lodProj * (viewMatrix * vec4(ti.xyz + vec3(0.0, 8.0, 0.0), 1.0));
     float tmg = 22.0 * max(abs(lodProj[0][0]), abs(lodProj[1][1]));
     tDead = tcp.w < -22.0 || abs(tcp.x) > tcp.w + tmg || abs(tcp.y) > tcp.w + tmg;
   }
-  if (tDead) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }   // a culled tree or a bucket's spare vertices: no fetch, no chunk vertex work
+  if (tDead) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }   // a culled/hidden tree or a bucket's spare vertices: no fetch, no chunk vertex work
   int tv = int(tm.x + 0.5) + tq * 4 + tk;
   uvec4 td = texelFetch(treeVox, ivec3(tv & 511, (tv >> 9) & 511, tv >> 18), 0);
   vec3 tp = vec3(float(td.r & 1023u) - 512.0, float((td.r >> 10) & 4095u) - 1024.0, float(td.r >> 22) - 512.0) * 0.5 - vec3(0.5, 0.0, 0.5);
@@ -70,7 +73,6 @@ export const TREE_PULL = `
   vec4 lt = vec4(float(td.b & 255u), float((td.b >> 8) & 255u), float((td.b >> 16) & 255u), float(td.b >> 24)) / 255.0;
   vec2 fx = vec2(float(td.a & 255u), float((td.a >> 8) & 255u));
   float tile = float(td.a >> 16);
-  fc = floor(ti.xz / 16.0);
 `;
 const GP = 'gl_Position = farHidden() ? vec4(2.0, 2.0, 2.0, 1.0) : lodProj * mv;';
 const HOLE = '#ifndef EW_SOLID\n  // The opaque material';
@@ -85,6 +87,24 @@ export function treeVertex(vs) {
 export function treeFragment(fs) {
   if (!fs.includes(HOLE)) return null;
   return fs.replace(HOLE, '  if (t.a < 0.5) t = vec4(0.16, 0.2, 0.1, 1.0);   // far trees: a leaf hole takes the dark inner-leaf tone (no discard)\n' + HOLE);
+}
+
+// Extract 6 normalized frustum planes [nx, ny, nz, d]*6 from a projection*view Matrix4 (exact Three.js Frustum equations)
+const _fvp = new THREE.Matrix4(), _fpl = new Float32Array(24);
+function extractPlanes(proj, viewInv, out) {
+  _fvp.multiplyMatrices(proj, viewInv);
+  const m = _fvp.elements;
+  const setP = (i, a, b, c, d) => {
+    const l = Math.hypot(a, b, c); const inv = l > 1e-12 ? 1 / l : 0;
+    out[i] = a * inv; out[i + 1] = b * inv; out[i + 2] = c * inv; out[i + 3] = d * inv;
+  };
+  setP(0, m[3] - m[0], m[7] - m[4], m[11] - m[8], m[15] - m[12]);   // right
+  setP(4, m[3] + m[0], m[7] + m[4], m[11] + m[8], m[15] + m[12]);   // left
+  setP(8, m[3] + m[1], m[7] + m[5], m[11] + m[9], m[15] + m[13]);   // bottom
+  setP(12, m[3] - m[1], m[7] - m[5], m[11] - m[9], m[15] - m[13]);  // top
+  setP(16, m[3] - m[2], m[7] - m[6], m[11] - m[10], m[15] - m[14]); // far
+  setP(20, m[3] + m[2], m[7] + m[6], m[11] + m[10], m[15] + m[14]); // near
+  return out;
 }
 
 export class FarForest {
@@ -179,25 +199,64 @@ export class FarForest {
   // near tile's own ground (its height layer), so a tree never vanishes on approach when the tile turns finer.
   fill(picked) {
     if (!this.on) return;
-    // the view: tiles outside a widened view cone are not submitted at all (their trees would only be culled vertex by
-    // vertex); refilled when the camera turns or moves enough to bring new tiles in
-    const cam = this.lod.game.camera, V = this._view || (this._view = { x: 0, z: 0, a: 0, half: Math.PI });
+    // the view: tiles outside the view cone are skipped, and every surviving tile's trees are per-tree frustum +
+    // chunk/surface-mask culled (Rust/WASM core/src/cull.rs, < 0.2 ms for 40k trees, exact match to farHidden() & TREE_PULL)
+    const cam = this.lod.game.camera, V = this._view || (this._view = { x: 0, y: 0, z: 0, a: 0, p: 0, half: Math.PI, mv: -1 });
+    const maskVer = (this.lod.surf?.ver || 0) + (this.lod.maskTex?.version || 0);
     if (cam) {
-      const e = cam.matrixWorld.elements, fx = -e[8], fz = -e[10], a = Math.atan2(fz, fx), cp = cam.position;
-      const half = Math.min(Math.PI, Math.atan(Math.tan((cam.fov || 70) * Math.PI / 360) * (cam.aspect || 1.8)) + 0.45);   // half horizontal fov + ~26 degrees
+      const e = cam.matrixWorld.elements, fx = -e[8], fy = -e[9], fz = -e[10], a = Math.atan2(fz, fx), pt = Math.asin(Math.max(-1, Math.min(1, fy))), cp = cam.position;
+      const half = Math.min(Math.PI, Math.atan(Math.tan((cam.fov || 70) * Math.PI / 360) * (cam.aspect || 1.8)) + 0.35);
       let da = Math.abs(a - V.a); if (da > Math.PI) da = 2 * Math.PI - da;
-      if (da > 0.2 || Math.hypot(cp.x - V.x, cp.z - V.z) > 96 || Math.abs(half - V.half) > 0.05 || (fx * fx + fz * fz < 0.04) !== V.down) { V.x = cp.x; V.z = cp.z; V.a = a; V.half = half; V.down = fx * fx + fz * fz < 0.04; this.dirty = true; }
+      const dp = Math.abs(pt - V.p);
+      if (da > 0.08 || dp > 0.08 || Math.hypot(cp.x - V.x, cp.z - V.z) > 16 || Math.abs(cp.y - V.y) > 16 || Math.abs(half - V.half) > 0.05 || (fx * fx + fz * fz < 0.04) !== V.down || maskVer !== V.mv) {
+        V.x = cp.x; V.y = cp.y; V.z = cp.z; V.a = a; V.p = pt; V.half = half; V.down = fx * fx + fz * fz < 0.04; V.mv = maskVer; this.dirty = true;
+      }
     }
     if (!this.dirty) return;
     if (!this.material()) { this.dirty = false; return; }
     this.dirty = false;
+    const tFill0 = performance.now();
     const tiles = this.lod.tiles, key = (x, z, s) => s + ':' + x + ':' + z, SL = this.slotList;
+    // Frustum planes (lodProj * viewInv) + chunk/surface mask (exact match to farvert.js farHidden() under FAR_UNDER_SURF)
+    const lp = this.lod.uniforms?.lodProj?.value;
+    const planes = cam && lp && cam.matrixWorldInverse ? extractPlanes(lp, cam.matrixWorldInverse, _fpl) : null;
+    const MD = this.lod.maskData, mInfo = this.lod.uniforms?.maskInfo?.value || this.lod.uniforms?.farMaskInfo?.value;
+    const mOn = !!(MD && mInfo && mInfo.z > 0 && this.lod.maskX !== undefined);
+    const mX = mOn ? this.lod.maskX : 0, mZ = mOn ? this.lod.maskZ : 0, mN = mOn ? (mInfo.z | 0) : 0;
+    // Conservative sphere radius: 22 blocks (TREE_PULL reach) + 16 blocks motion/turn hysteresis
+    const RAD = 38.0;
+    const useWasm = core.hasForestCull();
+    if (useWasm) {
+      let mt = this._modTbl;
+      if (!mt || mt.length < SL.length * 4) mt = this._modTbl = new Uint32Array(Math.max(256, SL.length * 2) * 4);
+      for (let i = 0; i < SL.length; i++) {
+        const s = SL[i], o = i * 4, f2 = s?.f?.[2], f4 = s?.f?.[4];
+        mt[o] = f2 ? f2.off : 0; mt[o + 1] = f2 ? f2.quads : 0;
+        mt[o + 2] = f4 ? f4.off : 0; mt[o + 3] = f4 ? f4.quads : 0;
+      }
+      core.forestCullBegin(planes, mOn ? MD : null, mX, mZ, mN, mt.subarray(0, SL.length * 4));
+    }
     const n = new Int32Array(NB), TI = this._ti || (this._ti = []), TM = this._tm || (this._tm = []);
-    let total = 0, nt = 0, borrowed = 0, quads = 0;
+    let total = 0, nt = 0, borrowed = 0, quads = 0, cFrust = 0, cMask = 0;
     const put = (L, f, x0, z0, x1, z1, exact = false) => {
+      if (useWasm) { core.forestCullPush(L, f, exact, x0, z0, x1, z1, MAXI, RAD); return; }
+      const negR = -RAD;
       for (let i = 0; i < L.length && total < MAXI; i += FOREST_STRIDE) {
         const x = L[i], z = L[i + 2]; if (x < x0 || x >= x1 || z < z0 || z >= z1) continue;
         const y = L[i + 1];
+        if (mOn) {
+          const cx = Math.floor(x / 16) - mX, cz = Math.floor(z / 16) - mZ;
+          if (cx >= 0 && cz >= 0 && cx < mN && cz < mN) { const mi = (cz * mN + cx) * 2; if (MD[mi] >= 255 || MD[mi + 1] >= 255) { cMask++; continue; } }
+        }
+        if (planes) {
+          const cy = y + 8;
+          if (planes[0] * x + planes[1] * cy + planes[2] * z + planes[3] < negR ||
+              planes[4] * x + planes[5] * cy + planes[6] * z + planes[7] < negR ||
+              planes[8] * x + planes[9] * cy + planes[10] * z + planes[11] < negR ||
+              planes[12] * x + planes[13] * cy + planes[14] * z + planes[15] < negR ||
+              planes[16] * x + planes[17] * cy + planes[18] * z + planes[19] < negR ||
+              planes[20] * x + planes[21] * cy + planes[22] * z + planes[23] < negR) { cFrust++; continue; }
+        }
         const s = SL[L[i + 3]]; if (!s) continue;
         const r = exact ? s.f[f] : s.f[f] || s.f[f === 2 ? 4 : 2]; if (!r) continue;   // exact (a near tile): never the coarse 4-block model up close
         if (r.quads > 1 << B1) continue;
@@ -227,8 +286,6 @@ export class FarForest {
         let p = null;
         for (let P = S * 2; P <= S * 8 && !p; P *= 2) { const q = tiles.get(key(Math.floor(t.x / P) * P, Math.floor(t.z / P) * P, P)); if (q?.forest) p = q; }
         if (!p) continue;
-        // the trees of its square on its ground, kept per tile (scanned once per parent forest / height layer, not every
-        // refill: a refill is cheap however many near tiles wait); new scans are budgeted per refill (the rest next frame)
         let B = t.forestBorrow;
         if (!B || B.src !== p.forest || B.layer !== t.layer || B.hv !== t.hv) {
           if (budget <= 0) { this.dirty = true; continue; }
@@ -247,14 +304,21 @@ export class FarForest {
       }
       if (!done) { const h = S / 2; for (const [a, b] of [[0, 0], [h, 0], [0, h], [h, h]]) { const c = tiles.get(key(t.x + a, t.z + b, h)); if (c?.forest) { put(c.forest, f, c.x, c.z, c.x + h, c.z + h); borrowed++; } } }
     }
+    if (useWasm) {
+      const ws = core.forestCullStats();
+      total = ws.total; quads = ws.quads; cFrust = ws.culledFrust; cMask = ws.culledMask;
+    }
     let draws = 0, sent = 0;
     for (let b = 0; b < NB; b++) {
-      sent += n[b] * CAP[b] * 2;
-      const k = n[b], me = k ? this.bucketMesh(b) : this.meshes[b];
+      const wb = useWasm ? core.forestCullBucket(b) : null;
+      const k = useWasm ? (wb ? wb.k : 0) : n[b];
+      sent += k * CAP[b] * 2;
+      const me = k ? this.bucketMesh(b) : this.meshes[b];
       if (!me) continue;
       const g = me.geometry;
       if (k) {
-        for (const [nm, src, w] of [['ti', TI[b], 4], ['tm', TM[b], 2]]) {
+        const srcTI = useWasm ? wb.ti : TI[b], srcTM = useWasm ? wb.tm : TM[b];
+        for (const [nm, src, w] of [['ti', srcTI, 4], ['tm', srcTM, 2]]) {
           let at = g.attributes[nm];
           if (at.array.length < k * w) { at = new THREE.InstancedBufferAttribute(new Float32Array(Math.ceil(k * 1.5) * w), w).setUsage(THREE.DynamicDrawUsage); g.setAttribute(nm, at); }
           at.array.set(src.subarray(0, k * w)); at.clearUpdateRanges(); at.addUpdateRange(0, k * w); at.needsUpdate = true;
@@ -263,6 +327,7 @@ export class FarForest {
       }
       g.instanceCount = k; me.visible = k > 0;
     }
-    Object.assign(this.stats, { trees: total, tiles: nt, borrowed, tris: quads * 2, sent, draws, culledTiles: culled });   // sent: triangles submitted, the buckets' padding included
+    const fillMs = performance.now() - tFill0;
+    Object.assign(this.stats, { trees: total, tiles: nt, borrowed, tris: quads * 2, sent, draws, culledTiles: culled, culledFrust: cFrust, culledMask: cMask, wasmMs: useWasm ? fillMs : 0 });   // sent: triangles submitted, the buckets' padding included
   }
 }

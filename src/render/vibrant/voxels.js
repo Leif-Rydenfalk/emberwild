@@ -6,6 +6,7 @@
 // R: 255 opaque, ~150 leaves (light filters through), 200 partial solids (slabs, stairs), 0 air / water /
 // glass / plants. The window (in world cells) is window.min .. window.min + size; outside it rays see air.
 import * as THREE from '../../../vendor/three.module.js';
+import * as core from '../../core/core.js';
 import { BLOCKS } from '../../blocks.js';
 import { lightColor } from '../../light.js';
 
@@ -29,10 +30,12 @@ export class VoxelVolume {
     this.dirty = new Set();                                // section keys whose blocks changed
     this.buf = new Uint8Array(4096 * 4);
     this.min = new THREE.Vector3(); this.center = null;
-    this.stats = { uploads: 0, ms: 0 };
+    this.stats = { uploads: 0, ms: 0, wasmFills: 0 };
+    this._wasmTbl = false; this._emiOn = false;
     game.world.blockListeners?.push((x, y, z) => this.dirty.add((x >> 4) + ',' + (y >> 4) + ',' + (z >> 4)));
   }
   refreshTable() {
+    this._wasmTbl = false;
     this.occ.fill(0); this.alb.fill(128); this.emi.fill(0);
     let px = null, COLS = 32;
     try { const cv = this.game.atlasCanvas; COLS = cv.width / 16; px = cv.getContext('2d').getImageData(0, 0, cv.width, cv.height); } catch (e) { px = null; }
@@ -50,7 +53,10 @@ export class VoxelVolume {
     }
   }
   // follow the player: the window is centred on the player's section (x, z) and spans 4 sections in y
-  update(budget = 6) {
+  // withEmi: false when Vibrant GI is off (water reflections only read `tex`, never `etex` — skips 50% of 3D uploads)
+  update(budget = 6, withEmi = true) {
+    if (withEmi && !this._emiOn) { this._emiOn = true; this.slot.fill(null); this._done = false; }
+    else if (!withEmi) this._emiOn = false;
     const g = this.game, w = g.world, p = g.camera.position, t0 = performance.now();
     const pcx = Math.floor(p.x / 16), pcy = Math.floor(p.y / 16), pcz = Math.floor(p.z / 16);
     const x0 = pcx - SX / 2, y0 = pcy - SY / 2 + 1, z0 = pcz - SZ / 2;   // one section below the eye's, two above it
@@ -67,36 +73,55 @@ export class VoxelVolume {
     for (const [ix, iy, iz] of want) {
       if (n >= budget) break;
       const cx = x0 + ix, cy = y0 + iy, cz = z0 + iz, key = cx + ',' + cy + ',' + cz;
-      const sx = ((cx % SX) + SX) % SX, sy = ((cy % SY) + SY) % SY, sz = ((cz % SZ) + SZ) % SZ, si = sx + sx * 0 + (sy * SX) + sz * SX * SY;
+      const sx = ((cx % SX) + SX) % SX, sy = ((cy % SY) + SY) % SY, sz = ((cz % SZ) + SZ) % SZ, si = sx + (sy * SX) + sz * SX * SY;
       const held = this.slot[si];
       if (held === key && !this.dirty.has(key)) continue;
       const col = w.chunks?.get?.(w.key(cx, cz)), sec = col?.secs?.get(cy);
       if (!sec && held === key + '!') { waiting = true; continue; }   // still waiting for that section: already zeroed
-      this.fill(sec);
-      this.upload(sx * 16, sy * 16, sz * 16);
+      this.fill(sec, withEmi);
+      this.upload(sx * 16, sy * 16, sz * 16, withEmi);
       this.slot[si] = sec ? key : key + '!'; this.dirty.delete(key); n++; if (!sec) waiting = true;
     }
     this._done = n < budget; this._waiting = waiting;
     if (this._done) this.dirty.clear();   // a full pass handled every changed section in the window; the rest lie outside it
     this.stats.uploads += n; this.stats.ms = this.stats.ms * 0.9 + (performance.now() - t0) * 0.1;
   }
-  fill(sec) {
+  fill(sec, withEmi = true) {
     const b = this.buf, e = this.ebuf, O = this.occ, A = this.alb, M = this.emi;
-    if (!sec) { b.fill(0); e.fill(0); return; }
-    const put = (o, id) => { b[o] = O[id] || 0; b[o + 1] = A[id * 3]; b[o + 2] = A[id * 3 + 1]; b[o + 3] = A[id * 3 + 2]; e[o] = M[id * 4]; e[o + 1] = M[id * 4 + 1]; e[o + 2] = M[id * 4 + 2]; e[o + 3] = M[id * 4 + 3]; };
+    if (core.hasVoxFill()) {
+      if (!this._wasmTbl) this._wasmTbl = core.voxSetTables(O, A, M);
+      if (this._wasmTbl) {
+        if (!sec) core.voxFill(-2, withEmi, b, e);
+        else if (sec.d === null) core.voxFill(sec.id, withEmi, b, e);
+        else {
+          const dst = core.voxSecView();
+          if (typeof sec.decode === 'function') sec.decode(dst, 0);
+          else for (let i = 0; i < 4096; i++) dst[i] = sec.get(i);
+          core.voxFill(-1, withEmi, b, e);
+        }
+        this.stats.wasmFills = (this.stats.wasmFills || 0) + 1;
+        return;
+      }
+    }
+    if (!sec) { b.fill(0); if (withEmi) e.fill(0); return; }
+    const put = withEmi
+      ? (o, id) => { b[o] = O[id] || 0; b[o + 1] = A[id * 3]; b[o + 2] = A[id * 3 + 1]; b[o + 3] = A[id * 3 + 2]; e[o] = M[id * 4]; e[o + 1] = M[id * 4 + 1]; e[o + 2] = M[id * 4 + 2]; e[o + 3] = M[id * 4 + 3]; }
+      : (o, id) => { b[o] = O[id] || 0; b[o + 1] = A[id * 3]; b[o + 2] = A[id * 3 + 1]; b[o + 3] = A[id * 3 + 2]; };
     if (sec.d === null) { for (let i = 0; i < 4096; i++) put(i * 4, sec.id); return; }
     // section order is x + z*16 + y*256; the texture wants x + y*W + z*W*H inside the 16^3 block
     for (let y = 0; y < 16; y++) for (let z = 0; z < 16; z++) { const s = z * 16 + y * 256, d = y * 16 + z * 256; for (let x = 0; x < 16; x++) put((d + x) * 4, sec.get(s + x)); }
   }
-  upload(x, y, z) {
+  upload(x, y, z, withEmi = true) {
     const r = this.game.renderer, gl = r.getContext();
-    for (const [tex, data] of [[this.tex, this.buf], [this.etex, this.ebuf]]) {
+    const uploadOne = (tex, data) => {
       let p = r.properties.get(tex);
       if (!p.__webglTexture) { r.initTexture(tex); p = r.properties.get(tex); }
-      if (!p.__webglTexture) continue;
+      if (!p.__webglTexture) return;
       r.state.bindTexture(gl.TEXTURE_3D, p.__webglTexture);
       gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
       gl.texSubImage3D(gl.TEXTURE_3D, 0, x, y, z, 16, 16, 16, gl.RGBA, gl.UNSIGNED_BYTE, data);
-    }
+    };
+    uploadOne(this.tex, this.buf);
+    if (withEmi) uploadOne(this.etex, this.ebuf);
   }
 }

@@ -27,6 +27,7 @@
 // Tiers (Options "Grass Field"): full = 3 lattices to 32 blocks (~150k instances, 256 blades/block at the feet, three draws),
 // some = 2 lattices to 16 blocks (~26k, 40/block). Phones default to some, desktops to full.
 import * as THREE from '../vendor/three.module.js';
+import * as core from './core/core.js';
 import { BLOCKS, BY_NAME } from './blocks.js';
 import { isLeaf } from './core/mesh-js.js';
 import { TONE_GLSL, CLOUD_FIELD } from './sky.js';
@@ -321,10 +322,11 @@ void main(){
 // count, light] [top tile, base y] [hanging tile, length, light] [anchor y, tip tile]. Instances: column x level (0-3
 // standing, 4-11 hanging), rejected in the vertex shader when the column has nothing at that level.
 const PLANT_V = `
-uniform sampler2D plantTex, tintMap, tileInfo; uniform float surfS, time, windStr, plantR, cols, rows; uniform vec2 windDir; uniform vec4 plantWin[8]; uniform float plantPer;
+uniform sampler2D plantTex, tintMap, tileInfo; uniform float surfS, time, windStr, plantR, cols, rows; uniform vec2 windDir; uniform vec4 plantWin[8]; uniform float plantPer, plantUseList;
 uniform vec4 push[8]; uniform float pushN; uniform float modelR;
 uniform vec4 heldLight; uniform vec3 heldLightColor;
 uniform vec3 skyLight, ambient, keyDir, keyRad, torchLight; uniform float fogNear, fogFar;
+attribute vec3 plantInst;
 varying vec2 vF2; varying vec3 vLight, vTint; varying vec4 vX;   // vF2: tile uv; vX: fog, edge fade, sway amount, stem seed
 flat varying float vTileP, vMf;
 vec4 hash42(vec2 p){ vec4 p4 = fract(vec4(p.xyxy) * vec4(0.1031, 0.1030, 0.0973, 0.1099)); p4 += dot(p4, p4.wzxy + 33.33); return fract((p4.xxyz + p4.yzzw) * p4.zywx); }
@@ -335,9 +337,14 @@ vec2 bandCell(vec4 B[8], int id){
   return vec2(-1e6);
 }
 void main(){
-  int per = max(1, int(plantPer + 0.5)), lvi = gl_InstanceID / per;   // plantWin: the view's bands of the 2 plantR square (viewWindow), plantPer their cells
-  float lv = float(lvi);
-  vec2 cell = floor(cameraPosition.xz) + bandCell(plantWin, gl_InstanceID - lvi * per) - plantR;
+  vec2 cell; float lv;
+  if (plantUseList > 0.5) {
+    cell = plantInst.xy; lv = plantInst.z;
+  } else {
+    int per = max(1, int(plantPer + 0.5)), lvi = gl_InstanceID / per;   // plantWin: the view's bands of the 2 plantR square (viewWindow), plantPer their cells
+    lv = float(lvi);
+    cell = floor(cameraPosition.xz) + bandCell(plantWin, gl_InstanceID - lvi * per) - plantR;
+  }
   ivec2 pc = ivec2(mod(cell, surfS)) * ivec2(4, 1);
   bool hang = lv > 3.5; float k = hang ? lv - 4.0 : lv;
   vec4 P0 = floor(texelFetch(plantTex, pc + ivec2(hang ? 2 : 0, 0), 0) * 255.0 + 0.5);
@@ -533,6 +540,7 @@ function plantGeometry() {
   for (let p = 0; p < 2; p++) { const b0 = pos.length / 3; for (let j = 0; j <= 4; j++) pos.push(-0.5, j / 4, p, 0.5, j / 4, p); for (let j = 0; j < 4; j++) { const b = b0 + j * 2; idx.push(b, b + 1, b + 3, b, b + 3, b + 2); } }
   const g = new THREE.InstancedBufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.instanceCount = 0;
+  g.setAttribute('plantInst', new THREE.InstancedBufferAttribute(new Float32Array(256 * 3), 3).setUsage(THREE.DynamicDrawUsage));
   return g;
 }
 export const PLANT_LEVELS = 12;   // 0-3 a standing stack, 4-11 a hanging strand
@@ -587,14 +595,21 @@ export class GrassField {
       game.scene.add(this.leafMesh); }
     // plants: the shared plant texels / radius also tell the chunk shader which cross quads to skip (world.js plantTex)
     for (const k of ['plantTex', 'plantS', 'plantR']) if (!wu[k]) wu[k] = { value: k === 'plantTex' ? null : k === 'plantS' ? 1 : 0 };
-    Object.assign(this.u, { plantTex: wu.plantTex, plantR: wu.plantR, plantWin: { value: winBands() }, plantPer: { value: 4 } });
+    Object.assign(this.u, { plantTex: wu.plantTex, plantR: wu.plantR, plantWin: { value: winBands() }, plantPer: { value: 4 }, plantUseList: { value: 0 } });
     share('atlas', null); share('tileInfo', null); share('cols', 32); share('rows', 64);
     this.plantMesh = new THREE.Mesh(plantGeometry(), new THREE.ShaderMaterial({ uniforms: this.u, vertexShader: PLANT_V, fragmentShader: PLANT_F, side: THREE.DoubleSide }));
     this.plantMesh.frustumCulled = false; this.plantMesh.renderOrder = 0.5; this.plantMesh.name = 'grassfield-plants'; this.plantMesh.visible = false;
-    { const W = new Array(GRASS_BANDS * 4).fill(0), pm = this.plantMesh;   // the view's bands of the plant square too (viewWindow), every level
-      // (no height slab: a column's plants keep the heights of its last scan, which may lag the eye by more than the scan band)
+    this._plantVer = 0; this._plantPackVer = -1; this._plantCx = NaN; this._plantCz = NaN; this._plantsN = -1;
+    { const W = new Array(GRASS_BANDS * 4).fill(0), pm = this.plantMesh;   // active plant list avoids submitting 200k+ empty plant triangles every frame
       pm.onBeforeRender = (r, sc, cam, geo) => {
         const R = this.u.plantR.value, side = R * 2, full = geo.instanceCount; pm.userData.full = full;
+        if (!this.noWin && this._plantsN >= 0) {
+          this.u.plantUseList.value = 1;
+          geo.instanceCount = this._plantsN;
+          this.stats.win[3] = this._plantsN; this.stats.plantsActive = this._plantsN;
+          return;
+        }
+        this.u.plantUseList.value = 0;
         if (this.noWin || !full || !side) { setBands(this.u.plantWin.value, null, side || 2); this.u.plantPer.value = (side || 2) ** 2; return; }
         const n = viewWindow(cam, 1, side, R, 3, W, GRASS_BANDS);
         setBands(this.u.plantWin.value, W, side); this.u.plantPer.value = Math.max(1, n);
@@ -736,7 +751,7 @@ export class GrassField {
         }
       }
     }
-    this._mDirty = true;
+    this._mDirty = true; this._plantVer++;
     if (onlyX < 0) this.sigs.set(cx + ',' + cz, this.sigOf(c, py));
     return true;
   }
@@ -764,17 +779,80 @@ export class GrassField {
   clearSlot(cx, cz) {
     const S = this.S, D = this.surfData, C = this.canoData;
     for (let lz = 0; lz < 16; lz++) { const z = cz * 16 + lz, row = ((z % S) + S) % S * S; for (let lx = 0; lx < 16; lx++) { const o = (row + (((cx * 16 + lx) % S) + S) % S) * 4; D[o] = D[o + 1] = D[o + 2] = D[o + 3] = 0; C[o] = C[o + 1] = C[o + 2] = C[o + 3] = 0; this.plantData.fill(0, o * 4, o * 4 + 16); } }
+    this._plantVer++;
+  }
+  // Compacts only active plant cells within plantR+4 into the plantInst attribute (Rust/WASM core/src/fields.rs or JS fallback).
+  // Rebuilt only when plantData changes or the camera moves >= 4 blocks; eliminates ~97% of dead plant vertex/triangle work.
+  rebuildPlants(cam) {
+    if (!this.plantData || !this.plantR || !cam) return;
+    const cx = Math.floor(cam.position.x), cz = Math.floor(cam.position.z);
+    if (this._plantPackVer === this._plantVer && Math.abs(cx - this._plantCx) < 4 && Math.abs(cz - this._plantCz) < 4) return;
+    this._plantPackVer = this._plantVer; this._plantCx = cx; this._plantCz = cz;
+    const R = this.plantR + 4, S = this.S, g = this.plantMesh.geometry;
+    let n = 0, src = null;
+    if (core.hasPlantPack()) {
+      const res = core.plantPack(this.plantData, S, cx, cz, R);
+      if (res) { n = res.n; src = res.data; }
+    } else {
+      const D = this.plantData, side = R * 2, x0 = cx - R, z0 = cz - R;
+      let buf = this._plantScratch || (this._plantScratch = new Float32Array(1024 * 3));
+      for (let dz = 0; dz < side; dz++) {
+        const wz = z0 + dz, row = (((wz % S) + S) % S) * S;
+        for (let dx = 0; dx < side; dx++) {
+          const wx = x0 + dx, o = (row + (((wx % S) + S) % S)) * 16;
+          if (D[o] | D[o + 1]) {
+            const ns = Math.min(4, D[o + 2] & 15);
+            for (let lv = 0; lv < ns; lv++) {
+              if ((n + 1) * 3 > buf.length) { const b2 = new Float32Array(buf.length * 2); b2.set(buf); buf = this._plantScratch = b2; }
+              const k = n++ * 3; buf[k] = wx; buf[k + 1] = wz; buf[k + 2] = lv;
+            }
+          }
+          if (D[o + 8] | D[o + 9]) {
+            const nh = Math.min(8, D[o + 10]);
+            for (let j = 0; j < nh; j++) {
+              if ((n + 1) * 3 > buf.length) { const b2 = new Float32Array(buf.length * 2); b2.set(buf); buf = this._plantScratch = b2; }
+              const k = n++ * 3; buf[k] = wx; buf[k + 1] = wz; buf[k + 2] = 4 + j;
+            }
+          }
+        }
+      }
+      src = buf;
+    }
+    this._plantsN = n;
+    this.stats.plantsActive = n;
+    if (n > 0 && src) {
+      let at = g.attributes.plantInst;
+      if (!at || at.array.length < n * 3) {
+        at = new THREE.InstancedBufferAttribute(new Float32Array(Math.max(256, n * 2) * 3), 3).setUsage(THREE.DynamicDrawUsage);
+        g.setAttribute('plantInst', at);
+      }
+      at.array.set(src.subarray(0, n * 3));
+      at.clearUpdateRanges?.(); at.addUpdateRange?.(0, n * 3); at.needsUpdate = true;
+    }
   }
   slotKey(cx, cz) { const n = this.S >> 4; return (((cx % n) + n) % n) + ',' + (((cz % n) + n) % n); }
-  // pushers: the player and the nearest mobs bend the blades away
+  // pushers: the player and the 3 nearest mobs bend the blades away (zero allocations per frame)
   updatePushers() {
     const g = this.game, P = this.u.push.value, cam = g.camera.position; let n = 0;
-    const add = (x, y, z, r) => { if (n < 4) P[n++].set(x, y, z, r); };
-    const pp = g.player?.pos; if (pp) add(pp.x, pp.y, pp.z, 0.9);
-    const cand = [];
-    for (const list of [g.entities?.list, g.creatures?.list, g.animals?.list]) if (list) for (const e of list) { const p = e.pos; if (!p || e.dead) continue; const d = hypR(p.x - cam.x, p.z - cam.z); if (d < 24) cand.push([d, p, e.w || e.r || 0.6]); }
-    cand.sort((a, b) => a[0] - b[0]);
-    for (const [, p, r] of cand) { if (n >= 4) break; add(p.x, p.y, p.z, Math.max(0.6, r + 0.3)); }
+    const pp = g.player?.pos; if (pp) P[n++].set(pp.x, pp.y, pp.z, 0.9);
+    const cx = cam.x, cz = cam.z;
+    let d0 = 576, p0 = null, r0 = 0, d1 = 576, p1 = null, r1 = 0, d2 = 576, p2 = null, r2 = 0;
+    const scan = (list) => {
+      if (!list) return;
+      for (let i = 0; i < list.length; i++) {
+        const e = list[i], p = e.pos; if (!p || e.dead) continue;
+        const dx = p.x - cx, dz = p.z - cz, d2v = dx * dx + dz * dz;
+        if (d2v >= d2) continue;
+        const rr = e.w || e.r || 0.6;
+        if (d2v < d0) { d2 = d1; p2 = p1; r2 = r1; d1 = d0; p1 = p0; r1 = r0; d0 = d2v; p0 = p; r0 = rr; }
+        else if (d2v < d1) { d2 = d1; p2 = p1; r2 = r1; d1 = d2v; p1 = p; r1 = rr; }
+        else { d2 = d2v; p2 = p; r2 = rr; }
+      }
+    };
+    scan(g.entities?.list); scan(g.creatures?.list); scan(g.animals?.list);
+    if (p0 && n < 4) P[n++].set(p0.x, p0.y, p0.z, Math.max(0.6, r0 + 0.3));
+    if (p1 && n < 4) P[n++].set(p1.x, p1.y, p1.z, Math.max(0.6, r1 + 0.3));
+    if (p2 && n < 4) P[n++].set(p2.x, p2.y, p2.z, Math.max(0.6, r2 + 0.3));
     this.u.pushN.value = n;
   }
   update(dt) {
@@ -829,6 +907,7 @@ export class GrassField {
       for (const [cx, cz] of this.queue) { const k = cx + ',' + cz; if (this.owner.get(this.slotKey(cx, cz)) === k && (this.stamp.get(k) ?? -1) !== this.sunGen) { if (this.scanColumn(cx, cz, cam.position.y)) { this.stamp.set(k, this.sunGen); changed = true; } break; } }
     }
     if (changed) this.surf.needsUpdate = this.cano.needsUpdate = this.plantT.needsUpdate = true;
+    if (this.plantR > 0) this.rebuildPlants(cam);
     this.stats.cols = this.owner.size;
     { const mk = Math.floor(cam.position.x) + ',' + Math.floor(cam.position.z); if (this.models.R > 0 && (this._mDirty || mk !== this._mKey)) { this._mKey = mk; this._mDirty = false; this.models.rebuild(this); this.models.mesh.visible = this.models.n > 0; } }
     this.stats.scanMs = this.stats.scanMs * 0.9 + (performance.now() - t0) * 0.1;

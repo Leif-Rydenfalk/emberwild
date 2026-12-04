@@ -26,6 +26,7 @@
 //   flutters on its own frequency and phase, gusts flip a few to their paler underside.
 // Tiers follow the Grass Field option (full / some / off); phones get 'some'. Cost: see LEAF_TIERS and stats.
 import * as THREE from '../vendor/three.module.js';
+import * as core from './core/core.js';
 import { BLOCKS } from './blocks.js';
 import { isLeaf } from './core/mesh-js.js';
 import { TONE_GLSL } from './sky.js';
@@ -290,8 +291,10 @@ export class LeafField {
     const n = BLOCKS.length; this._nBlocks = n;
     const L = Math.max(n, 65536);
     this.LF = new Uint8Array(L); this.TILE = new Uint16Array(L); this.CLOSED = new Uint8Array(L); this.LOGT = new Uint16Array(L);
+    this.VALID = new Uint8Array(L); this._wasmTbl = false;
     BLOCKS.forEach((b, i) => {
       if (!b) return;
+      this.VALID[i] = 1;
       if (isLeaf(b) && b.tiles) { this.LF[i] = CONIFER.test(b.name) ? 2 : 1; this.TILE[i] = b.tiles.side ?? b.tiles.top ?? 0; this.CLOSED[i] = 1; }
       else if (b.solid && b.shape === 'cube' && !b.cutout && !b.translucent) this.CLOSED[i] = 1;
       const base = String(b.name || '').replace(/_(x|y|z|ns|ew|ud|axis.*)$/, '');
@@ -320,7 +323,7 @@ export class LeafField {
     const w = this.game.world, c = w.chunks?.get?.(w.key(cx, cz)); if (!c || !c.secs) return null;
     if (BLOCKS.length !== this._nBlocks) this.refreshIds();
     const LF = this.LF, TL = this.TILE, CL = this.CLOSED, LG = this.LOGT;
-    if (SNOW.length < BLOCKS.length) { SNOW = new Uint8Array(Math.max(65536, BLOCKS.length)); BLOCKS.forEach((b, i) => { if (b?.snowLayer) SNOW[i] = 1; }); }
+    if (SNOW.length < BLOCKS.length) { SNOW = new Uint8Array(Math.max(65536, BLOCKS.length)); BLOCKS.forEach((b, i) => { if (b?.snowLayer) SNOW[i] = 1; }); this._wasmTbl = false; }
     const secs = c.secs, light = c.light, x0 = cx * 16, z0 = cz * 16;
     const has = (s, T) => s.d === null ? T[s.id] > 0 : (s.pal && s.bits !== 16 ? s.pal.subarray(0, s.n).some((id) => T[id] > 0) : true);
     // the sections that hold leaves or logs, one above and below them decoded into one flat column (fast neighbour reads)
@@ -329,7 +332,126 @@ export class LeafField {
     const meta = { ref: c, ns: secs.size, nl: light?.size ?? 0, secs: [...secs.values()], branches: 0 };
     if (lo > hi) return Object.assign(meta, { data: new Float32Array(0), n: 0 });
     lo--; hi++;
-    const ny = (hi - lo + 1) * 16, y0 = lo * 16, F = this._flat && this._flat.length >= ny * 256 ? this._flat : (this._flat = new Uint16Array(ny * 256 * 2));
+    const ny = (hi - lo + 1) * 16, y0 = lo * 16;
+    // Rust/WASM 1:1 path (core/src/fields.rs): fills padded 26x26xny block grid + 18x18x(ny+2) light grid and runs the entire scan in WASM
+    if (core.hasLeafScan()) {
+      if (!this._wasmTbl) this._wasmTbl = core.leafSetTables(LF, TL, CL, LG, SNOW, this.VALID);
+      if (this._wasmTbl) {
+        const { grid, light: lBuf } = core.leafPrep(ny);
+        grid.fill(0);
+        const secTmp = this._secTmp || (this._secTmp = new Uint16Array(4096));
+        // Center chunk sections into [lx+5, lz+5]
+        for (let cy = lo; cy <= hi; cy++) {
+          const s = secs.get(cy); if (!s) continue;
+          const ry0 = (cy - lo) * 16;
+          if (s.d === null) {
+            if (!s.id) continue;
+            for (let ly = 0; ly < 16; ly++) {
+              const rb = (ry0 + ly) * 676;
+              for (let lz = 0; lz < 16; lz++) grid.fill(s.id, rb + (lz + 5) * 26 + 5, rb + (lz + 5) * 26 + 21);
+            }
+          } else {
+            s.decode(secTmp, 0);
+            for (let ly = 0; ly < 16; ly++) {
+              const rb = (ry0 + ly) * 676, sb = ly * 256;
+              for (let lz = 0; lz < 16; lz++) grid.set(secTmp.subarray(sb + lz * 16, sb + lz * 16 + 16), rb + (lz + 5) * 26 + 5);
+            }
+          }
+        }
+        // Neighbor 5-block halo (covers 6-neighbor open mask + 5-block log search + inCrown raymarch)
+        for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
+          if (!dx && !dz) continue;
+          const nc = w.chunks?.get?.(w.key(cx + dx, cz + dz)); if (!nc?.secs) continue;
+          const ax = dx < 0 ? 11 : 0, bx = dx > 0 ? 4 : 15, az = dz < 0 ? 11 : 0, bz = dz > 0 ? 4 : 15;
+          for (let cy = lo; cy <= hi; cy++) {
+            const ns = nc.secs.get(cy); if (!ns) continue;
+            const ry0 = (cy - lo) * 16;
+            if (ns.d === null) {
+              if (!ns.id) continue;
+              const ox = ax + dx * 16 + 5, wx = bx - ax + 1;
+              for (let ly = 0; ly < 16; ly++) {
+                const rb = (ry0 + ly) * 676;
+                for (let lz2 = az; lz2 <= bz; lz2++) grid.fill(ns.id, rb + (lz2 + dz * 16 + 5) * 26 + ox, rb + (lz2 + dz * 16 + 5) * 26 + ox + wx);
+              }
+            } else {
+              ns.decode(secTmp, 0);
+              for (let ly = 0; ly < 16; ly++) {
+                const rb = (ry0 + ly) * 676, sb = ly * 256;
+                for (let lz2 = az; lz2 <= bz; lz2++) {
+                  const dst = rb + (lz2 + dz * 16 + 5) * 26 + dx * 16 + 5;
+                  for (let lx2 = ax; lx2 <= bx; lx2++) grid[dst + lx2] = secTmp[sb + (lz2 << 4) + lx2];
+                }
+              }
+            }
+          }
+        }
+        // Light grid 18 x 18 x (ny + 2) for lx in -1..16, lz in -1..16, y in y0-1..y0+ny (0xFFFF = missing)
+        lBuf.fill(0xFFFF);
+        const wl = w._light;
+        if (light) {
+          for (let cy = lo; cy <= hi; cy++) {
+            const g = light.get(cy); if (g === undefined) continue;
+            const ry0 = (cy - lo) * 16;
+            if (typeof g === 'number') {
+              const v = g < 0 ? 0xFFFF : g;
+              for (let ly = 0; ly < 16; ly++) {
+                const rb = (ry0 + ly + 1) * 324;
+                for (let lz = 0; lz < 16; lz++) lBuf.fill(v, rb + (lz + 1) * 18 + 1, rb + (lz + 1) * 18 + 17);
+              }
+            } else {
+              for (let ly = 0; ly < 16; ly++) {
+                const rb = (ry0 + ly + 1) * 324, sb = ly * 256;
+                for (let lz = 0; lz < 16; lz++) {
+                  const dst = rb + (lz + 1) * 18 + 1, src = sb + lz * 16;
+                  for (let lx = 0; lx < 16; lx++) lBuf[dst + lx] = g[src + lx];
+                }
+              }
+            }
+          }
+          // Bottom/top 1-layer light caps (y0 - 1 and y0 + ny)
+          for (const [ry, wy] of [[-1, y0 - 1], [ny, y0 + ny]]) {
+            const g = light.get(wy >> 4); if (g === undefined) continue;
+            const rb = (ry + 1) * 324;
+            if (typeof g === 'number') {
+              const v = g < 0 ? 0xFFFF : g;
+              for (let lz = 0; lz < 16; lz++) lBuf.fill(v, rb + (lz + 1) * 18 + 1, rb + (lz + 1) * 18 + 17);
+            } else {
+              const sb = (wy & 15) << 8;
+              for (let lz = 0; lz < 16; lz++) {
+                const dst = rb + (lz + 1) * 18 + 1, src = sb + lz * 16;
+                for (let lx = 0; lx < 16; lx++) lBuf[dst + lx] = g[src + lx];
+              }
+            }
+          }
+        } else if (wl) {
+          for (let ry = -1; ry <= ny; ry++) {
+            const wy = y0 + ry, rb = (ry + 1) * 324;
+            for (let lz = 0; lz < 16; lz++) {
+              const dst = rb + (lz + 1) * 18 + 1;
+              for (let lx = 0; lx < 16; lx++) { const v = wl.call(w, x0 + lx, wy, z0 + lz); lBuf[dst + lx] = v < 0 ? 0xFFFF : v; }
+            }
+          }
+        }
+        // Side 1-block light borders (lx = -1, lx = 16, lz = -1, lz = 16)
+        for (let ry = 0; ry < ny; ry++) {
+          const wy = y0 + ry, rb = (ry + 1) * 324;
+          for (let i = 0; i < 16; i++) {
+            const v0 = wl ? wl.call(w, x0 - 1, wy, z0 + i) : 0xF0;
+            const v1 = wl ? wl.call(w, x0 + 16, wy, z0 + i) : 0xF0;
+            const v2 = wl ? wl.call(w, x0 + i, wy, z0 - 1) : 0xF0;
+            const v3 = wl ? wl.call(w, x0 + i, wy, z0 + 16) : 0xF0;
+            lBuf[rb + (i + 1) * 18 + 0] = v0 < 0 ? 0xFFFF : v0;
+            lBuf[rb + (i + 1) * 18 + 17] = v1 < 0 ? 0xFFFF : v1;
+            lBuf[rb + 0 * 18 + (i + 1)] = v2 < 0 ? 0xFFFF : v2;
+            lBuf[rb + 17 * 18 + (i + 1)] = v3 < 0 ? 0xFFFF : v3;
+          }
+        }
+        const res = core.leafScan(x0, y0, z0, ny);
+        this.stats.wasmScans = (this.stats.wasmScans || 0) + 1;
+        return Object.assign(meta, res);
+      }
+    }
+    const F = this._flat && this._flat.length >= ny * 256 ? this._flat : (this._flat = new Uint16Array(ny * 256 * 2));
     for (let cy = lo; cy <= hi; cy++) { const s = secs.get(cy), off = (cy - lo) * 4096; if (s) s.decode(F, off); else F.fill(0, off, off + 4096); }
     const at = (lx, y, lz) => {
       if (y < y0 || y >= y0 + ny) return 0;
