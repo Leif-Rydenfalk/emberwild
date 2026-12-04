@@ -361,3 +361,176 @@ export function villCoarseSim(state16, folkProfs, jobMats) {
   const paid = X.vill_coarse_run(na);
   return { paid, state: new Float32Array(mem.buffer, X.vill_coarse_state(), 16).slice() };
 }
+
+// ---------- Mob AI resumable A* pathfinding & path smoothing (core/src/nav.rs) ----------
+export const hasNav = () => !!(X && X.nav_step_search && X.nav_smooth);
+
+let navTablesN = -1;
+const NAV_H = { lava: 1, fire: 1, soul_fire: 1, ember_fire: 1, cactus: 1, magma_rock: 1, berry_bush: 1, campfire: 1, dripstone_spike: 1, silk_web: 1, cobweb: 1 };
+const navFullBox = d => d.shape !== 'boxes' || (d.boxes || []).some(b => b[0] <= 0 && b[2] <= 0 && b[3] >= 16 && b[5] >= 16);
+const navIsFolkDoor = d => d.name?.startsWith('oak_door') || d.name?.includes('trapdoor');
+
+export function navSyncTables(BLOCKS, orient = null) {
+  if (!hasNav()) return false;
+  if (navTablesN === BLOCKS.length) return true;
+  const N = 65536;
+  const bp = X.nav_base_ptr(), fp = X.nav_fl_ptr(), ep = X.nav_ex_ptr();
+  const base = new Uint16Array(mem.buffer, bp, N);
+  const fl = new Uint8Array(mem.buffer, fp, N);
+  const ex = new Uint8Array(mem.buffer, ep, N);
+  fl.fill(0); ex.fill(0);
+  const of0 = orient?.ORIENT_FIRST ?? 1e9, of1 = orient?.ORIENT_LAST ?? -1, oBase = orient?.BASE;
+  for (let id = 0; id < N; id++) base[id] = (id >= of0 && id <= of1 && oBase?.[id] !== undefined) ? oBase[id] : id;
+  for (let id = 1; id < BLOCKS.length && id < N; id++) {
+    const d = BLOCKS[id]; if (!d) continue;
+    let f = 0, e = 0;
+    if (NAV_H[d.name] || d.fluid === 'lava' || d.damage) f |= 1;
+    if (d.liquid && (d.fluid || d.name) === 'water') f |= 2;
+    if (d.solid && !d.liquid && !/fence|_wall$/.test(d.name)) f |= 4;
+    if (d.climb) f |= 8;
+    if (d.door) f |= 16;
+    if (d.solid && d.shape === 'boxes' && (d.boxes || []).every(b => b[4] <= 2)) f |= 32;
+    if (d.solid) f |= 64;
+    if (d.liquid) f |= 128;
+    if (d.door?.open) e |= 1;
+    if (d.trapdoor) e |= 2;
+    if ((d.solid && !navIsFolkDoor(d)) || d.liquid) e |= 4;
+    if (d.solid && !d.liquid && navFullBox(d) && !/fence|wall/.test(d.name)) e |= 8;
+    fl[id] = f; ex[id] = e;
+  }
+  navTablesN = BLOCKS.length;
+  return true;
+}
+
+let navWorld = null, navDim = 0, navChunksVer = -1, navActiveGet = null;
+const navHooked = new WeakSet();
+
+export function navBindWorld(get, freshIfUnbound = false) {
+  const w = get?._world || null;
+  if (w && Array.isArray(w.blockListeners)) {
+    const dim = w.dim | 0, ver = w.chunks?.ver ?? 0;
+    if (w !== navWorld || dim !== navDim || ver !== navChunksVer) {
+      X.nav_clear_world();
+      navWorld = w; navDim = dim; navChunksVer = ver; navActiveGet = null;
+    }
+    if (!navHooked.has(w)) {
+      navHooked.add(w);
+      w.blockListeners.push((x, y, z, old, b) => {
+        if (w === navWorld && X?.nav_set_cell) X.nav_set_cell(Math.floor(x), Math.floor(y), Math.floor(z), b | 0);
+      });
+    }
+    return w;
+  }
+  if (freshIfUnbound || navWorld !== null || get !== navActiveGet) {
+    X.nav_clear_world();
+    navWorld = null; navDim = 0; navChunksVer = -1; navActiveGet = get;
+  }
+  return null;
+}
+
+export function navFillSection(get, world, cx, cy, cz) {
+  if (world?.section) {
+    const sec = world.section(cx << 4, cy << 4, cz << 4);
+    if (!sec) { X.nav_put_unloaded(cx, cy, cz); return; }
+    if (sec.uniform) { X.nav_put_uniform(cx, cy, cz, sec.id); return; }
+    const sp = X.nav_stage_ptr();
+    const stage = new Uint16Array(mem.buffer, sp, 4096);
+    sec.decode(stage, 0);
+    X.nav_put_raw(cx, cy, cz, 1);
+    return;
+  }
+  const sp = X.nav_stage_ptr();
+  const stage = new Uint16Array(mem.buffer, sp, 4096);
+  const bx = cx << 4, by = cy << 4, bz = cz << 4;
+  let i = 0, first = -2, same = true;
+  for (let ly = 0; ly < 16; ly++) {
+    const wy = by + ly;
+    for (let lz = 0; lz < 16; lz++) {
+      const wz = bz + lz;
+      for (let lx = 0; lx < 16; lx++) {
+        const id = get(bx + lx, wy, wz);
+        const v = id < 0 ? 0xffff : (id & 0xffff);
+        if (i === 0) first = v; else if (same && v !== first) same = false;
+        stage[i++] = v;
+      }
+    }
+  }
+  if (same) {
+    if (first === 0xffff) X.nav_put_unloaded(cx, cy, cz);
+    else X.nav_put_uniform(cx, cy, cz, first);
+  } else {
+    X.nav_put_raw(cx, cy, cz, 0);
+  }
+}
+
+export function navProfileFlags(prof) {
+  return (prof.climb ? 1 : 0) | (prof.swim ? 2 : 0) | (prof.doors === 'open' ? 4 : 0) | (prof.doors === 'break' ? 8 : 0) | (prof.noGap ? 16 : 0) | (prof.wide ? 32 : 0);
+}
+
+export function navStartSearch(get, from, goal, prof, total, BLOCKS, orient) {
+  navSyncTables(BLOCKS, orient);
+  navBindWorld(get, true);
+  return X.nav_start_search(from[0] | 0, from[1] | 0, from[2] | 0, goal[0] | 0, goal[1] | 0, goal[2] | 0, prof.h | 0, prof.maxFall | 0, navProfileFlags(prof), total >>> 0);
+}
+
+export function navFreeSearch(handle) { if (hasNav()) X.nav_free_search(handle >>> 0); }
+
+export function navStepSearch(handle, get, lim) {
+  const world = navBindWorld(get, false);
+  let left = lim | 0, totalSpent = 0, done = false, over = false, ver = 0;
+  for (let guard = 0; guard < 512 && left > 0; guard++) {
+    const status = X.nav_step_search(handle >>> 0, left >>> 0);
+    const mp = X.nav_meta_ptr();
+    const meta = new Int32Array(mem.buffer, mp, 8);
+    totalSpent += meta[1];
+    left -= meta[1];
+    done = meta[2] !== 0;
+    over = meta[3] !== 0;
+    ver = meta[4];
+    if (status === 0) break;
+    navFillSection(get, world, meta[5], meta[6], meta[7]);
+  }
+  return { spent: totalSpent, done, over, ver };
+}
+
+export function navResultPath(handle) {
+  const n = X.nav_result_path(handle >>> 0);
+  if (!n) return null;
+  const pp = X.nav_path_buf(n * 4);
+  const raw = new Int32Array(mem.buffer, pp, n * 4);
+  const path = new Array(n);
+  for (let i = 0; i < n; i++) {
+    const o = i * 4;
+    path[i] = [raw[o], raw[o + 1], raw[o + 2], raw[o + 3]];
+  }
+  return path;
+}
+
+export function navSmooth(get, from, path, prof, BLOCKS, orient) {
+  navSyncTables(BLOCKS, orient);
+  const world = navBindWorld(get, false);
+  const n = path.length;
+  const pp = X.nav_path_buf(n * 4);
+  const buf = new Int32Array(mem.buffer, pp, n * 4);
+  for (let i = 0; i < n; i++) {
+    const w = path[i], o = i * 4;
+    buf[o] = w[0] | 0; buf[o + 1] = w[1] | 0; buf[o + 2] = w[2] | 0; buf[o + 3] = w[3] ? 1 : 0;
+  }
+  const flags = navProfileFlags(prof), hw = prof.hw || 0.3;
+  let outLen = n;
+  for (let guard = 0; guard < 512; guard++) {
+    const status = X.nav_smooth(from[0] | 0, from[1] | 0, from[2] | 0, n >>> 0, prof.h | 0, flags >>> 0, hw);
+    const mp = X.nav_meta_ptr();
+    const meta = new Int32Array(mem.buffer, mp, 8);
+    if (status === 0) { outLen = meta[1]; break; }
+    navFillSection(get, world, meta[5], meta[6], meta[7]);
+  }
+  const op = X.nav_path_buf(outLen * 4);
+  const outRaw = new Int32Array(mem.buffer, op, outLen * 4);
+  const out = new Array(outLen);
+  for (let i = 0; i < outLen; i++) {
+    const o = i * 4;
+    out[i] = [outRaw[o], outRaw[o + 1], outRaw[o + 2], outRaw[o + 3]];
+  }
+  return out;
+}

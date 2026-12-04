@@ -8,6 +8,7 @@ pub mod acoustics;
 pub mod light;
 pub mod mesh;
 pub mod mixer;
+pub mod nav;
 pub mod noise;
 pub mod synth;
 pub mod tables;

@@ -3,6 +3,8 @@
 // the goal when it is far or the budget runs out, path smoothing, stuck detection with recovery, and steering
 // that looks one waypoint ahead so mobs do not jitter at corners. Pure (works on any world with get(x, y, z)).
 import { BLOCKS } from '../../../blocks.js';
+import * as OR from '../../../orient.js';
+import * as core from '../../../core/core.js';
 
 export const NAV = { budget: 400, perSearch: 250, total: 3000, repath: 20, farDist: 48, reach: 0.4, stuckTicks: 30 };
 const H = { lava: 1, fire: 1, soul_fire: 1, ember_fire: 1, cactus: 1, magma_rock: 1, berry_bush: 1, campfire: 1, dripstone_spike: 1, silk_web: 1, cobweb: 1 };
@@ -106,6 +108,8 @@ export function cachedGet(world) {
       if (v === UNKNOWN) { const id = world.get(x, y, z); if (id < 0) return id; v = a[i] = id; }   // unloaded stays unknown (asked again)
       return v;
     };
+    C.get._world = world;
+    if (!core.loaded()) core.ready(world.wasmModule || null).catch(() => {});
   }
   return C.get;
 }
@@ -120,14 +124,25 @@ export function resetBudget(tick, g) { if (BUDGET.tick !== tick || BUDGET.g !== 
 // (NAV.perSearch nodes, drawn from the shared BUDGET) over several ticks up to NAV.total nodes, instead of a fresh
 // 250-node search every 20 ticks that always ends at the same dead end (a cliff foot nearer the goal as the crow
 // flies). Leif 2026-12-01 174344: "pathfinding AI must be able to clear places like this much better".
-export function startSearch(get, from, goal, prof, total = NAV.total) {
+// Uses Rust/WASM (core/src/nav.rs) when loaded for 1:1 identical behavior at native speed; JS twin below is fallback & parity reference.
+export function startSearchJS(get, from, goal, prof, total = NAV.total) {
   const [gx, gy, gz] = goal, h = (x, y, z) => (Math.abs(x - gx) + Math.abs(z - gz)) * 1.05 + Math.abs(y - gy) * 1.2;   // Manhattan for a 4-way grid (slightly greedy)
   const start = { x: from[0], y: from[1], z: from[2], g: 0, f: h(...from), up: null };
   const S = { get, goal, prof, h, heap: [start], seen: new Map(), n: 0, total, best: start, bestH: h(...from), start, done: false, over: false, ver: 0 };
   S.seen.set(key(...from), 0); return S;
 }
+export function startSearch(get, from, goal, prof, total = NAV.total) {
+  if (core.useWasm() && core.hasNav()) {
+    const h = core.navStartSearch(get, from, goal, prof, total, BLOCKS, OR);
+    return { _wasm: h, get, goal, prof, n: 0, total, start: { x: from[0] | 0, y: from[1] | 0, z: from[2] | 0 }, done: false, over: false, ver: 0 };
+  }
+  return startSearchJS(get, from, goal, prof, total);
+}
+export function freeSearch(S) {
+  if (S && S._wasm !== undefined && S._wasm >= 0) { core.navFreeSearch(S._wasm); S._wasm = -1; }
+}
 // expands up to `lim` more nodes (also bounded by the shared per-tick BUDGET); returns the nodes spent
-export function stepSearch(S, max = NAV.perSearch) {
+export function stepSearchJS(S, max = NAV.perSearch) {
   const lim = Math.min(max, Math.max(50, BUDGET.left), S.total - S.n);
   const { get, prof, h, heap, seen } = S, [gx, gy, gz] = S.goal;
   const push = n => { heap.push(n); let i = heap.length - 1; while (i) { const p = (i - 1) >> 1; if (heap[p].f <= heap[i].f) break; [heap[p], heap[i]] = [heap[i], heap[p]]; i = p; } };
@@ -164,17 +179,34 @@ export function stepSearch(S, max = NAV.perSearch) {
   if (!S.done && (!heap.length || S.n >= S.total)) S.over = true;   // exhausted (no way) or out of nodes: the best partial path is all there is
   return n;
 }
+export function stepSearch(S, max = NAV.perSearch) {
+  if (S._wasm !== undefined) {
+    if (S._wasm < 0 || S.done || S.over) return 0;
+    const lim = Math.min(max, Math.max(50, BUDGET.left), S.total - S.n);
+    if (lim <= 0) { if (!S.done && S.n >= S.total) S.over = true; return 0; }
+    const r = core.navStepSearch(S._wasm, S.get, lim);
+    S.n += r.spent; BUDGET.left -= r.spent;
+    S.done = r.done; S.over = r.over; S.ver = r.ver;
+    return r.spent;
+  }
+  return stepSearchJS(S, max);
+}
 export function searchResult(S) {
+  if (S._wasm !== undefined) {
+    if (S._wasm < 0) return null;
+    const path = core.navResultPath(S._wasm);
+    return path ? { path, done: S.done, nodes: S.n, get: S.get } : null;
+  }
   if (S.best === S.start) return null;
   const path = []; for (let c = S.best; c && c.up; c = c.up) path.unshift([c.x, c.y, c.z, c.jump ? 1 : 0]);
   return { path, done: S.done, nodes: S.n, get: S.get };   // get: the memoised reader (smoothing reuses it)
 }
 // returns { path: [[x, y, z]...], done } (done: reached the goal; else the best partial path toward it) or null
 export function findPath(get, from, goal, prof, max = NAV.perSearch) {
-  const S = startSearch(get, from, goal, prof, max); stepSearch(S, max); return searchResult(S);
+  const S = startSearch(get, from, goal, prof, max); stepSearch(S, max); const res = searchResult(S); freeSearch(S); return res;
 }
 // skip waypoints that can be walked to in a straight line on the same level (string pulling, looking at most 8 ahead)
-export function smooth(get, from, path, prof) {
+export function smoothJS(get, from, path, prof) {
   if (path.length < 3) return path;
   const out = []; let ax = from[0], ay = from[1], az = from[2], i = 0;
   while (i < path.length) {
@@ -187,6 +219,11 @@ export function smooth(get, from, path, prof) {
     out.push(path[j]); ax = path[j][0]; ay = path[j][1]; az = path[j][2]; i = j + 1;
   }
   return out;
+}
+export function smooth(get, from, path, prof) {
+  if (path.length < 3) return path;
+  if (core.useWasm() && core.hasNav()) return core.navSmooth(get, from, path, prof, BLOCKS, OR);
+  return smoothJS(get, from, path, prof);
 }
 function clearLine(get, x0, y, z0, x1, z1, prof) {
   const dx = x1 - x0, dz = z1 - z0, l = Math.hypot(dx, dz), n = Math.ceil(l * 2), sw = (prof.hw || 0.3) + 0.02, px = -dz / (l || 1) * sw, pz = dx / (l || 1) * sw;
@@ -223,7 +260,7 @@ export function navigate(g, e, tx, ty, tz, opts = {}) {
       // a far goal is searched a slice a tick: an unfinished search of the same goal goes on where it stopped; else a fresh one from here
       const from = [Math.floor(e.pos.x - sh), nodeY(get, e.pos.x, e.pos.y, e.pos.z, prof), Math.floor(e.pos.z - sh)];
       let S = open && now - sr.t0 < 150 ? sr : null;
-      if (!S) { S = startSearch(get, from, goal, prof, (opts.max ?? NAV.perSearch) < 100 ? opts.max : opts.total ?? NAV.total); S.t0 = now; S.sver = -1; }
+      if (!S) { if (sr) freeSearch(sr); S = startSearch(get, from, goal, prof, (opts.max ?? NAV.perSearch) < 100 ? opts.max : opts.total ?? NAV.total); S.t0 = now; S.sver = -1; }
       stepSearch(S, opts.max ?? NAV.perSearch);
       N.srch = S.done || S.over ? null : S;
       if (S.ver !== S.sver || !N.path) {   // the best node moved: a new (partial or whole) path, and the mob joins it at the waypoint nearest to it
@@ -232,6 +269,7 @@ export function navigate(g, e, tx, ty, tz, opts = {}) {
         let bi = 0, bd = 1e9; for (let k = 0; k < N.path.length; k++) { const q = N.path[k], dd = Math.hypot(q[0] + off - e.pos.x, q[2] + off - e.pos.z) + Math.abs(q[1] - e.pos.y) * 2; if (dd < bd) { bd = dd; bi = k; } }
         N.i = bi;
       }
+      if (!N.srch) freeSearch(S);
       N.at = now; N.goal = goal; N.done = !!S.done;
       N.next = N.srch ? now + 1 : now + (S.over && !S.done ? NAV.repath * 3 : opts.repath ?? NAV.repath) + ((e.id || 0) % 7);   // searching on next tick; a search that found no way waits longer; periodic repath staggered per mob
     }
