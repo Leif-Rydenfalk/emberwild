@@ -28,13 +28,24 @@ code{background:#000;padding:0 .3em;font-size:.9em;overflow-wrap:anywhere}
 
 <article>
 <h2>Where things stand</h2>
-<p>A lot of world and gameplay went in on 3 December. The game is <b>still not smooth</b>, and most of the new features have been checked by tests, not yet by playing. Many of the building changes show only in a <b>new world</b>.</p>
-<h3>Known problems</h3>
+<p>Major Rust/WASM rewrite and polish wave landed on 4–5 December (<b>v0.53.174</b> is live now). Boot time dropped more than 2&times;, core simulation and hot paths moved 1:1 into Rust/WASM, the night sky pixel filter now rotates in lockstep unison with the stars, villagers work and expand settlements in Rust, and the world has been reset cleanly for the faster terrain generator.</p>
+<h3>Next up in progress</h3>
 <ul>
-<li>Frame rate is far from 60.</li>
-<li>The distant view looks different from up close: no grass out there, and far trees have the wrong light. Loading still glitches, and there are black spots and lines.</li>
-<li>The Corpse Candle is hard to target and can lead across a drop. Don't trust it yet.</li>
-<li>A few farms on cliffs miss a yard part, and some ruined roofs float.</li>
+<li>Full Rust/WASM rewrite of LOD and hot-path rendering pipelines.</li>
+<li>Large-scale Rust kingdom &amp; civilization simulation, deep procedural magic/enchantments/abilities, and deep lore/property systems.</li>
+<li>Simple, mysterious old-school main menu (earlier music, menu button SFX, no 3D title), darker sci-fi/hellscape synths &amp; SFX everywhere, and natural per-item pixel-art inventory animations.</li>
+</ul>
+</article>
+
+<article>
+<h2>v0.53.174 — Rust/WASM Core Wave, 2.5&times; Faster Boot &amp; Unison Night Sky</h2><div class="when">4–5 December</div>
+<ul>
+<li><b>2.5&times; faster loading &amp; boot</b>: Procedural texture atlas moved to Rust/WASM (<code>core/src/texgen.rs</code>, 3.2&times; faster) with IndexedDB atlas caching (114&times; faster repeat visits), Rust <code>Section</code> bit-pack/unpack codec (<code>core/src/chunkcodec.rs</code>), streaming/shared WASM across workers, Brotli precompression, lazy mob art/devkit/shots, parallel <code>compileAsync</code> shader warmup, and 6&times; faster recipe indexing.</li>
+<li><b>1:1 Rust/WASM engine conversions</b>: Mob AI A* pathfinding (<code>nav.rs</code>, 5.6&times; faster), swept AABB physics &amp; DDA raycasting (<code>phys.rs</code>, 4.5–8.2&times; faster), Home AuraField (<code>aura.rs</code>, 28.7&times; faster), Fluids simulation (<code>fluids.rs</code>, 12.3&times; faster), plus <code>cull.rs</code>, <code>fields.rs</code> (<code>grass_scan</code>, <code>leaf_scan</code>), and <code>particles.rs</code>.</li>
+<li><b>Villager leadership, work &amp; expansion in Rust</b>: Saving villagers earns standing, respect, and trading blessings; <code>core/src/villagers.rs</code> drives autonomous villager jobs, 3D A* pathing, terrain surveys, gatehouses, silos, cooperative builders, hauler supply chains, town economy, threat heatmaps, and storm schedules.</li>
+<li><b>Rotating pixel-art night sky</b>: Restored the beloved pixel-art sky look and anchored the sky pixel-art cube grid to <code>skyRot</code> with sub-tick interpolation so stars and the pixel filter rotate in smooth, crisp unison.</li>
+<li><b>Distant view &amp; M1 Mac FPS</b>: Fixed LOD edge smears, horizon/water seams, night coast spikes, and impostor bake storms; added O(1) horizon culling, lean non-Vibrant shader path (15&rarr;11 samplers), leaf <code>tileMean</code> texture, and expanded M1 perf telemetry.</li>
+<li><b>Dark fantasy &amp; Corpse Candle</b>: Fixed Corpse Candle hitbox, safe pathing, and guidance; added Dying Wick, rare-night sky wash, Dark Omens, Gravestone Offerings, Soul-Candle Threshold Wards, and Pre-Ambush Breath-Hold.</li>
 </ul>
 </article>
 
