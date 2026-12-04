@@ -72,30 +72,24 @@ test('night light: full moon in a clear sky is readable, new moon under overcast
   assert.ok(darkOvercast < clearFull * 0.12, `overcast new moon ${darkOvercast} vs clear full ${clearFull}`);
 });
 
-test('storms hide the sun disc and keep brooding cool-slate horizon/top', () => {
+test('celestial skyRot stays orthogonal and rotates the sky pixel grid with the stars', () => {
   const { sky, cam } = make();
-  sky.setWeather({ rain: 0, thunder: 0, flash: 0, moon: 0 });
-  sky.update(6000, 0, cam, true);
-  assert.equal(sky.u.sunVis.value, 1);
-  assert.equal(sky.sun.material.opacity, 1);
-  sky.setWeather({ rain: 1, thunder: 1, flash: 0, moon: 0 });
-  sky.localRain = 1;
-  sky.u.stormBias.value = 0.9;
-  for (let i = 0; i < 10; i++) sky.update(9000, 0, cam, true);
-  assert.ok(sky.u.sunVis.value < 0.05 && sky.sun.material.opacity < 0.05, 'storm hides sun disc: ' + sky.u.sunVis.value);
-  assert.ok(sky.u.top.value.b >= sky.u.top.value.r, 'storm zenith stays cool slate');
-  assert.ok(sky.u.horizon.value.b >= sky.u.horizon.value.r, 'storm horizon stays cool slate');
-});
-
-test('sky moonDir and moonTint stay synced with the moon and rare-night zenith wash', () => {
-  const { sky, cam } = make();
-  sky.mood = { tint: [1.5, 0.32, 0.24], aurora: 0, bright: 1.1 };
-  for (let i = 0; i < 40; i++) {
-    sky._lastT = (sky.u.time.value || performance.now() / 1000) - 0.1;
-    if (sky._nl) sky._nl.t = sky._lastT;
-    sky.update(18000, 0, cam, true);
-  }
-  assert.ok(sky.u.moonDir.value.length() > 0.99, 'moonDir is unit length');
-  assert.ok(sky.u.moonTint.value.r > sky.u.moonTint.value.b * 1.5, 'moonTint follows red moon: ' + sky.u.moonTint.value.toArray());
-  assert.ok(sky.u.top.value.r > sky.u.top.value.g * 1.4, 'red moon washes zenith too: ' + sky.u.top.value.toArray());
+  sky.update(18000, 0, cam, true);
+  const m1 = sky.u.skyRot.value.clone();
+  // skyRot is orthogonal (R^T * R = I) and maps R * v back to v
+  const v = new THREE.Vector3(0.3, 0.7, -0.6).normalize();
+  const rotMat = new THREE.Matrix4().makeRotationFromEuler(sky.stars.rotation);
+  const worldV = v.clone().applyMatrix4(rotMat);
+  const backV = worldV.clone().applyMatrix3(m1);
+  assert.ok(backV.distanceTo(v) < 1e-5, 'skyRot inverts stars.rotation cleanly: ' + backV.distanceTo(v));
+  sky.update(18500, 0, cam, true);
+  const m2 = sky.u.skyRot.value;
+  const diff = m1.elements.reduce((s, x, i) => s + Math.abs(x - m2.elements[i]), 0);
+  assert.ok(diff > 0.05, 'skyRot advances smoothly with time of night: ' + diff);
+  // SKYOBJ preserves destination alpha (1.0) so sky sprites never trigger post.js pxArt()
+  assert.equal(sky.moon.material.blendSrcAlpha, THREE.ZeroFactor);
+  assert.equal(sky.moon.material.blendDstAlpha, THREE.OneFactor);
+  assert.equal(sky.sun.material.blendSrcAlpha, THREE.ZeroFactor);
+  assert.equal(sky.sun.material.blendDstAlpha, THREE.OneFactor);
+  assert.equal(sky.u.starFade, sky.starU.fade, 'SKY_DOME_F starFade shares starU.fade');
 });

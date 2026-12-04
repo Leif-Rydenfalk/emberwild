@@ -919,7 +919,8 @@ class Game {
     { const k = this._vaultK = p.vaultCam?.(alpha) || 0; if (k) { cam.position.y -= 0.16 * k; cam.rotation.x -= 0.14 * k; cam.rotation.z += 0.03 * k; } }   // the vault's pull-up (player.js VAULT): a dip and a glance down at the fence
     const fovT = this.settings.fov * (p.sprint ? 1.12 : 1) * (this.bowPull ? 1 - Math.min(1, this.bowPull / 20) * 0.15 : 1) * (this.zoomMul || 1);   // zoomMul: spyglass, gliding (parity)
     cam.fov += (fovT - cam.fov) * Math.min(1, dt * 10); cam.updateProjectionMatrix();
-    const L = this.sky.update(this.time, this.world.dim, cam, this.dawnRestored);
+    const skyTime = (this.time + (this.playing && !this.paused ? Math.min(1, Math.max(0, alpha || 0)) : 0)) % 24000;
+    const L = this.sky.update(skyTime, this.world.dim, cam, this.dawnRestored);
     this.sky.feed(this.world.uniforms);   // key light, dome colours (HDR)
     this.daylight = L.daylight;
     const u = this.world.uniforms;

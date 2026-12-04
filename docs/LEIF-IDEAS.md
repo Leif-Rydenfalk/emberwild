@@ -4,6 +4,13 @@ Rule (Leif 2026-12-04): "write down tehe dieas i give you." and "always add \"so
 htat its elfi reyfnalk words". Each idea: his words verbatim, marked "/Leif Rydenfalk"; every idea of the AI's is
 marked "(Sonnet 5.5)". Never reword his words, never mark anything else as his.
 
+## 2026-12-04: Pixel filter and sky rotate together in unison
+
+Leif Rydenfalk's words, verbatim:
+- "the night sky wiht the stars is what i was looking for. i love the sky look. everything about it before. the only problem was the star movement at night vcs the pxielart filter and it didnt look unison" /Leif Rydenfalk
+- "it should still have the exact same pixel art look but move in unison with the filter" /Leif Rydenfalk
+- "the pixel filter and the sky shoudl rotate with eachtoehr" /Leif Rydenfalk
+
 ## 2026-12-04: Saving villagers makes you their leader
 
 Leif Rydenfalk's words, verbatim: "when you kill amonter and save villagers and they are nearby they start respecitng you as aleader and
