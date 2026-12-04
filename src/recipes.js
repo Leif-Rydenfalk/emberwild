@@ -144,8 +144,25 @@ for (const p of [...PLANKS, ...LOGS, B.crafting_table, B.chest, B.ladder, B.oak_
 const setOf = k => k.set || (k._sn === k.length ? k._s : (k._sn = k.length, k._s = new Set(k)));
 const matches = (k, id) => Array.isArray(k) ? (k.length < 4 ? k.includes(id) : setOf(k).has(id)) : k === id;
 // exact: every key is one id (a specific recipe); generic recipes (lists, tags) only win when no exact one fits
-const isExact = r => (r.shapeless || Object.values(r.key)).every(v => !Array.isArray(v));
-const cellsOf = r => r.shapeless ? r.shapeless.length : r.pattern.join('').replace(/ /g, '').length;
+function isExact(r) {
+  if (r.shapeless) {
+    for (let i = 0; i < r.shapeless.length; i++) if (Array.isArray(r.shapeless[i])) return false;
+    return true;
+  }
+  const key = r.key;
+  for (const k in key) if (Array.isArray(key[k])) return false;
+  return true;
+}
+function cellsOf(r) {
+  if (r.shapeless) return r.shapeless.length;
+  let n = 0;
+  const p = r.pattern;
+  for (let y = 0; y < p.length; y++) {
+    const row = p[y];
+    for (let x = 0; x < row.length; x++) if (row.charCodeAt(x) !== 32) n++;
+  }
+  return n;
+}
 function reqIdOf(r) {
   if (r.shapeless) return r.shapeless[0];
   for (const row of r.pattern) for (let i = 0; i < row.length; i++) { const ch = row[i]; if (ch !== ' ') return r.key[ch]; }
@@ -153,28 +170,73 @@ function reqIdOf(r) {
 }
 
 // recipes by cell count, split into exact (indexed by a required item id for O(1) lookup) and generic,
-// preserving RECIPES priority order via _ord. Incrementally indexes appended recipes in O(1); rebuilds if mutated.
-let IDX = null, idxLen = 0, idxFirst = null;
-export function invalidateRecipes() { IDX = null; idxLen = 0; idxFirst = null; }
-function indexOne(r, ord) {
+// preserving RECIPES priority order via _ord. Supports O(1) append, prepend (promoteLast), and removal (removeRecipeAt).
+let IDX = null, idxLen = 0, idxFirst = null, idxMinOrd = 0, idxMaxOrd = 0;
+export function invalidateRecipes() { IDX = null; idxLen = 0; idxFirst = null; idxMinOrd = 0; idxMaxOrd = 0; }
+function indexOne(r, ord, prepend = false) {
   if (r._cells === undefined) { r._cells = cellsOf(r); r._exact = isExact(r); r._req = r._exact ? reqIdOf(r) : undefined; }
   r._ord = ord;
   const b = (IDX[r._cells] ||= { byItem: new Map(), generic: [] });
   if (r._exact && typeof r._req === 'number') {
     let arr = b.byItem.get(r._req);
     if (!arr) b.byItem.set(r._req, arr = []);
-    arr.push(r);
+    if (prepend) arr.unshift(r); else arr.push(r);
   } else {
-    b.generic.push(r);
+    if (prepend) b.generic.unshift(r); else b.generic.push(r);
   }
 }
-function bucket(n) {
+function ensureIdx() {
   const len = RECIPES.length, first = RECIPES[0];
   if (!IDX || len < idxLen || first !== idxFirst) {
-    IDX = []; idxLen = 0; idxFirst = first;
+    IDX = []; idxLen = 0; idxFirst = first; idxMinOrd = 0; idxMaxOrd = 0;
   }
-  while (idxLen < len) { indexOne(RECIPES[idxLen], idxLen); idxLen++; }
+  while (idxLen < len) { indexOne(RECIPES[idxLen], idxMaxOrd++, false); idxLen++; }
+}
+function bucket(n) {
+  ensureIdx();
   return IDX[n] || null;
+}
+// O(1) move of the just-appended last recipe to RECIPES[0] without rebuilding IDX
+export function promoteLast() {
+  if (RECIPES.length < 2) return;
+  const r = RECIPES.pop();
+  const wasIndexed = IDX && idxLen > RECIPES.length && RECIPES[0] === idxFirst;
+  if (wasIndexed) {
+    const b = IDX[r._cells];
+    if (b) {
+      const list = (r._exact && typeof r._req === 'number') ? b.byItem.get(r._req) : b.generic;
+      if (list) { const j = list.lastIndexOf(r); if (j >= 0) list.splice(j, 1); }
+    }
+    RECIPES.unshift(r);
+    idxFirst = r;
+    indexOne(r, --idxMinOrd, true);
+  } else if (IDX && idxLen === RECIPES.length && RECIPES[0] === idxFirst) {
+    RECIPES.unshift(r);
+    idxFirst = r;
+    idxLen++;
+    indexOne(r, --idxMinOrd, true);
+  } else {
+    RECIPES.unshift(r);
+    invalidateRecipes();
+  }
+}
+// O(1) removal of RECIPES[i] without rebuilding IDX
+export function removeRecipeAt(i) {
+  if (i < 0 || i >= RECIPES.length) return;
+  const r = RECIPES[i];
+  const canPatch = IDX && i < idxLen && RECIPES[0] === idxFirst;
+  RECIPES.splice(i, 1);
+  if (canPatch) {
+    const b = IDX[r._cells];
+    if (b) {
+      const list = (r._exact && typeof r._req === 'number') ? b.byItem.get(r._req) : b.generic;
+      if (list) { const j = list.indexOf(r); if (j >= 0) list.splice(j, 1); }
+    }
+    idxLen--;
+    idxFirst = RECIPES[0];
+  } else {
+    invalidateRecipes();
+  }
 }
 // grid: array of item ids (0 empty), w x w. Returns the recipe ({out, n, ...}) or null. A recipe with a
 // resolver (family planks, family shapes, flower dyes) comes back as a copy with its resolved `out`.
@@ -223,20 +285,39 @@ export function matchRecipe(grid, w) {
 }
 function fits(r, grid, w, ids, minx, miny, gw, gh) {
   if (r.shapeless) {
-    if (r.shapeless.length !== ids.length) return false;
+    const sh = r.shapeless;
+    if (sh.length !== ids.length) return false;
+    if (sh.length === 1) return matches(sh[0], ids[0]);
     const left = ids.slice();
-    for (const k of r.shapeless) { const j = left.findIndex(id => matches(k, id)); if (j < 0) return false; left.splice(j, 1); }
+    for (let i = 0; i < sh.length; i++) {
+      const k = sh[i];
+      let j = -1;
+      for (let m = 0; m < left.length; m++) if (matches(k, left[m])) { j = m; break; }
+      if (j < 0) return false;
+      left.splice(j, 1);
+    }
     return true;
   }
-  const ph = r.pattern.length, pw = r._pw ??= Math.max(...r.pattern.map(s => s.length));
+  const pat = r.pattern, ph = pat.length;
+  let pw = r._pw;
+  if (pw === undefined) {
+    pw = 0;
+    for (let y = 0; y < ph; y++) if (pat[y].length > pw) pw = pat[y].length;
+    r._pw = pw;
+  }
   if (pw !== gw || ph !== gh) return false;
-  for (const mirror of [false, true]) {
+  const key = r.key;
+  for (let mirror = 0; mirror < 2; mirror++) {
     let ok = true;
-    for (let y = 0; y < gh && ok; y++) for (let x = 0; x < gw && ok; x++) {
-      const ch = (r.pattern[y][mirror ? pw - 1 - x : x] || ' ');
-      const id = grid[(y + miny) * w + x + minx];
-      if (ch === ' ') { if (id) ok = false; }
-      else if (!id || !matches(r.key[ch], id)) ok = false;
+    for (let y = 0; y < gh && ok; y++) {
+      const row = pat[y], rlen = row.length, gy = (y + miny) * w + minx;
+      for (let x = 0; x < gw && ok; x++) {
+        const px = mirror ? pw - 1 - x : x;
+        const ch = px < rlen ? row[px] : ' ';
+        const id = grid[gy + x];
+        if (ch === ' ') { if (id) ok = false; }
+        else if (!id || !matches(key[ch], id)) ok = false;
+      }
     }
     if (ok) return true;
   }
@@ -338,7 +419,7 @@ registerLogSmelting();
 // covered): refreshes the tags, adds the WP7 building recipes, the stone family sets, flower dyes, and smelting
 // and fuel by material. Every step only adds what is missing, so it is idempotent.
 let finN = -1, finT = -1e9, finR = -1;
-const api = () => ({ matchRecipe, recipeFits, invalidateRecipes, shaped, shapeless, RECIPES, SMELT, SMELT_INFO, SMELT_XP_BY_OUT, FUEL });
+const api = () => ({ matchRecipe, recipeFits, invalidateRecipes, promoteLast, removeRecipeAt, shaped, shapeless, RECIPES, SMELT, SMELT_INFO, SMELT_XP_BY_OUT, FUEL });
 export let CLASSIC_STATS = null;
 const now = () => globalThis.performance?.now?.() ?? Date.now();
 // force: check the registry now (otherwise at most once a second: counting the registry is the only cost)

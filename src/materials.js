@@ -93,11 +93,27 @@ export const hasTag = (id, t) => tagsOf(id).includes(t);
 
 const TAGS = {};          // tag -> live array (with .set and .tag)
 let regN = -1;
+function makeTag(t) {
+  let a = TAGS[t];
+  if (!a) { a = []; a.tag = t; a.set = new Set(); TAGS[t] = a; }
+  return a;
+}
+// pre-create every known rule/sound tag so ensureTags() fills all of them in a single pass
+for (const [t] of TAG_RULES) makeTag(t);
+for (const k in SOUND_CLASS) makeTag(SOUND_CLASS[k]);
+makeTag('block'); makeTag('item');
 // recipes keep the returned array; it is refilled in place whenever the registry grows
 export function tag(t) {
   if (!TAGS[t]) {
-    const a = []; a.tag = t; a.set = new Set(); TAGS[t] = a;
-    if (!ensureTags()) for (const id of Object.keys(ITEMS).map(Number).sort((x, y) => x - y)) { const d = ITEMS[id]; if (d && d.name !== 'air' && tagsOf(d).includes(t)) { a.push(id); a.set.add(id); } }
+    const a = makeTag(t);
+    if (!ensureTags()) {
+      for (const k in ITEMS) {
+        const d = ITEMS[k];
+        if (d && d.name !== 'air' && tagsOf(d).includes(t)) { const id = +k; a.push(id); a.set.add(id); }
+      }
+    }
+  } else {
+    ensureTags();
   }
   return TAGS[t];
 }
@@ -106,11 +122,13 @@ export function ensureTags() {
   if (n === regN) return false;
   regN = n;
   for (const t in TAGS) { TAGS[t].length = 0; TAGS[t].set.clear(); }
-  const ids = Object.keys(ITEMS).map(Number).sort((a, b) => a - b);
-  for (const id of ids) {
-    const d = ITEMS[id]; if (!d || d.name === 'air') continue;
-    delete d._tags;
-    for (const t of tagsOf(d)) { const a = TAGS[t]; if (a) { a.push(id); a.set.add(id); } }
+  // ES2015 OwnPropertyKeys visits integer keys (0..2^32-2) in ascending numeric order
+  for (const k in ITEMS) {
+    const id = +k;
+    const d = ITEMS[k]; if (!d || d.name === 'air') continue;
+    d._tags = undefined;
+    const ts = tagsOf(d);
+    for (let i = 0; i < ts.length; i++) { const a = TAGS[ts[i]]; if (a) { a.push(id); a.set.add(id); } }
   }
   return true;
 }
@@ -165,16 +183,33 @@ const SIDE = ['mend', 'swift', 'haste', 'sight', 'luck', 'levity', 'warmth', 'wa
 const KEYS = ['density', 'toughness', 'flexibility', 'grain', 'warmth', 'conductivity', 'rarity'];
 
 // family of a wood thing by name (oak_stairs_0, hewn_fir_log, cherry_door, cane_bundle ...); null when none
+let famNames = null, famSet = null, famHasUnderscore = null;
+function initWoodFams() {
+  famNames = [...FAMILY_DEFS.map(f => f.name), ...Object.keys(WOOD)].sort((a, b) => b.length - a.length);
+  famSet = new Set(famNames);
+  famHasUnderscore = famNames.filter(f => f.includes('_'));
+}
 export function woodFamily(id) {
   const d = typeof id === 'object' ? id : ITEMS[id]; if (!d) return null;
   if (d.family) return d.family;
-  const n = d.name.replace(/^hewn_/, '');
-  if (/^cane_|^hewn_cane/.test(d.name)) return 'cane';
-  for (const f of WOOD_FAMILY_NAMES()) if (n === f || n.startsWith(f + '_')) return f;
-  return null;
+  if (d._wf !== undefined) return d._wf;
+  const raw = d.name;
+  if (raw.startsWith('cane_') || raw.startsWith('hewn_cane')) return (d._wf = 'cane');
+  const n = raw.startsWith('hewn_') ? raw.slice(5) : raw;
+  if (!famNames) initWoodFams();
+  if (famSet.has(n)) return (d._wf = n);
+  for (let i = 0; i < famHasUnderscore.length; i++) {
+    const f = famHasUnderscore[i];
+    if (n.startsWith(f + '_')) return (d._wf = f);
+  }
+  const u = n.indexOf('_');
+  if (u > 0) {
+    const head = n.slice(0, u);
+    if (famSet.has(head)) return (d._wf = head);
+  }
+  return (d._wf = null);
 }
-let famNames = null;
-const WOOD_FAMILY_NAMES = () => famNames ||= [...FAMILY_DEFS.map(f => f.name), ...Object.keys(WOOD)].sort((a, b) => b.length - a.length);
+const WOOD_FAMILY_NAMES = () => (famNames || (initWoodFams(), famNames));
 const FAMILY_DEF = Object.fromEntries(FAMILY_DEFS.map(f => [f.name, f]));
 
 function woodOffsets(fam) {

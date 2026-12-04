@@ -4,7 +4,7 @@
 // settings and cached profile, then loads the game clean. Kept: the player name and the multiplayer token and grant
 // (identity, not game data). The server's copy of a profile is separate (saves/.profiles/<name>).
 const KEEP = new Set(['ew-player-name', 'ew-mp-grant', 'ew-mp-token']);
-export const RESET_DBS = ['emberwild', 'emberwild-imported', 'ew-lod', 'ew-gencache'];
+export const RESET_DBS = ['emberwild', 'emberwild-imported', 'ew-lod', 'ew-gencache', 'ew-atlas-cache'];
 export const wantsReset = (search) => /[?&]reset=all(&|$)/.test(search || '');
 export function clearStorage(ls) {
   const gone = [];

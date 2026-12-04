@@ -3,6 +3,7 @@ dist/
 _iter/
 emberwild
 *.gz
+*.br
 *.map
 
 # player data, telemetry and server state: never in the repo

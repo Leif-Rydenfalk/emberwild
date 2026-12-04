@@ -3,7 +3,7 @@
 // Painter signature is the textures.js one: fn(img: Uint8ClampedArray(16*16*4), rng: () => [0,1)).
 import { addPainter } from '../textures.js';
 import { mulberry } from '../noise.js';
-import { wasmCalm, wasmBarkRaw, wasmWoodPlanks } from '../core/texwasm.js';
+import { wasmCalm, wasmBarkRaw, wasmWoodPlanks, wasmBarkPlates, wasmWoodRings, wasmVineStrands } from '../core/texwasm.js';
 
 export const FLORA_PAINTERS = {};   // texture name -> painter (only flora textures)
 // Every flora painter is post-processed by calm(): Leif wants discrete, low-contrast natural tiles.
@@ -105,6 +105,7 @@ function barkRamp(b) {
 export function barkPlates(base, moss) {
   let B = null;
   return (img, r) => {
+    if (wasmBarkPlates(img, r, base, moss)) return;
     B = B || barkRamp(base);
     const sm = t => t * t * (3 - 2 * t);
     // 1-D wrapping noise helpers
@@ -356,6 +357,7 @@ export function woodPlanks(base, o = {}) {
 export function woodRings(ring, bark, o = {}) {
   let Rr = null, Bk = null;
   return (img, r) => {
+    if (wasmWoodRings(img, r, ring, bark, o.light ?? 110)) return;
     Rr = Rr || woodRamp(ring, o.light ?? 110); Bk = Bk || barkRamp(bark);
     const ph = r() * 6.283, wob = 0.5 + r() * 0.6, cx = 7.5 + (r() - 0.5), cy = 7.5 + (r() - 0.5);
     for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
@@ -386,6 +388,7 @@ export function px(img, x, y, c) {
 // rows of the letter I): two woody stems that wander and meet themselves top to bottom (so a stack of blocks hangs as one),
 // dense pointed leaves on both sides in three tones, and a shorter young shoot between them. ramp: [stem, dark, mid, light].
 export function vineStrands(img, r, ramp, glow) {
+  if (wasmVineStrands(img, r, ramp, glow)) return;
   const [STEM, D, M, L] = ramp, LEAF = [[[1, -1, L], [0, 0, M], [1, 0, M], [2, 0, D], [1, 1, D]], [[0, 0, M], [1, 0, L], [0, 1, D], [1, 1, M]]];
   const leaf = (x, y, side, k) => { for (const [dx, dy, c] of LEAF[k]) pxc(img, x + side * (dx + 1), y + dy, c); };
   const strand = (x0, y0, len, phase) => {

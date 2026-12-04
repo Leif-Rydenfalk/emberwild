@@ -293,3 +293,87 @@ export function wasmLeafKit(img, r, style, rp, blossom) {
   img.set(v.img);
   return true;
 }
+
+export function wasmBarkPlates(img, r, base, moss) {
+  if (r.s === undefined) return false;
+  const v = views(); if (!v || !v.X.tex_bark_plates) return false;
+  r.s = v.X.tex_bark_plates(
+    r.s >>> 0, base[0], base[1], base[2],
+    moss ? 1 : 0, moss ? moss[0] : 0, moss ? moss[1] : 0, moss ? moss[2] : 0
+  ) >>> 0;
+  img.set(v.img);
+  return true;
+}
+
+export function wasmWoodRings(img, r, ring, bark, cap = 110) {
+  if (r.s === undefined) return false;
+  const v = views(); if (!v || !v.X.tex_wood_rings) return false;
+  r.s = v.X.tex_wood_rings(
+    r.s >>> 0, ring[0], ring[1], ring[2], bark[0], bark[1], bark[2], cap
+  ) >>> 0;
+  img.set(v.img);
+  return true;
+}
+
+export function wasmVineStrands(img, r, ramp, glow) {
+  if (r.s === undefined) return false;
+  const v = views(); if (!v || !v.X.tex_vine_strands) return false;
+  v.img.set(img);
+  writeRamp(v.ramp, 0, ramp);
+  if (glow) {
+    v.ramp[16] = glow[0]; v.ramp[17] = glow[1]; v.ramp[18] = glow[2]; v.ramp[19] = glow[3] ?? 255;
+  }
+  r.s = v.X.tex_vine_strands(r.s >>> 0, glow ? 1 : 0) >>> 0;
+  img.set(v.img);
+  return true;
+}
+
+export function wasmDirt(img, r, rp, pebbles = true) {
+  if (r.s === undefined || rp.length > 128) return false;
+  const v = views(); if (!v || !v.X.tex_dirt) return false;
+  writeRamp(v.ramp, 0, rp);
+  r.s = v.X.tex_dirt(r.s >>> 0, rp.length, pebbles ? 1 : 0) >>> 0;
+  img.set(v.img);
+  return true;
+}
+
+export function wasmAshlar(img, r, rp) {
+  if (r.s === undefined || rp.length > 128) return false;
+  const v = views(); if (!v || !v.X.tex_ashlar) return false;
+  writeRamp(v.ramp, 0, rp);
+  r.s = v.X.tex_ashlar(r.s >>> 0, rp.length) >>> 0;
+  img.set(v.img);
+  return true;
+}
+
+export function wasmCrack(img, r, dark, lip, n = 2, len = 6) {
+  if (r.s === undefined) return false;
+  const v = views(); if (!v || !v.X.tex_crack) return false;
+  v.img.set(img);
+  const darkRgba = ((dark[0] & 255) | ((dark[1] & 255) << 8) | ((dark[2] & 255) << 16) | (((dark[3] ?? 255) & 255) << 24)) >>> 0;
+  const lipRgba = lip ? (((lip[0] & 255) | ((lip[1] & 255) << 8) | ((lip[2] & 255) << 16) | (((lip[3] ?? 255) & 255) << 24)) >>> 0) : 0;
+  r.s = v.X.tex_crack(r.s >>> 0, n | 0, len | 0, darkRgba, lip ? 1 : 0, lipRgba) >>> 0;
+  img.set(v.img);
+  return true;
+}
+
+export function wasmLeafUnder(img) {
+  const v = views(); if (!v || !v.X.tex_leaf_under) return false;
+  v.img.set(img);
+  v.X.tex_leaf_under();
+  img.set(v.img);
+  return true;
+}
+
+export function wasmOreClusters(img, r, rp, n = 4, sz = 5, glint = true) {
+  if (r.s === undefined || rp.length < 4) return null;
+  const v = views(); if (!v || !v.X.tex_ore_clusters) return null;
+  v.img.set(img);
+  writeRamp(v.ramp, 0, rp);
+  const cnt = v.X.tex_ore_clusters(r.s >>> 0, n | 0, sz | 0, glint ? 1 : 0, rp.glossy ? 1 : 0);
+  r.s = v.X.tex_rng_state() >>> 0;
+  img.set(v.img);
+  const pts = new Array(cnt);
+  for (let i = 0; i < cnt; i++) pts[i] = [v.cellsPts[i * 2], v.cellsPts[i * 2 + 1]];
+  return pts;
+}

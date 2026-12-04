@@ -2516,6 +2516,660 @@ impl TexGen {
         self.rng = r;
         r
     }
+
+    // ---------- Phase 2 procedural painters (1:1 ports of flora/paint.js & textures.js) ----------
+
+    /// 1:1 port of src/flora/paint.js barkRamp
+    fn build_bark_ramp(base_r: f64, base_g: f64, base_b: f64) -> [[u8; 4]; 6] {
+        let mut b = [base_r, base_g, base_b];
+        let l0 = b[0] * 0.3 + b[1] * 0.59 + b[2] * 0.11;
+        if l0 > 90.0 {
+            b = shade3(b, 90.0 / l0);
+        }
+        let sh = [30.0, 20.0, 40.0];
+        let li = [236.0, 200.0, 150.0];
+        let ff = [0.44, 0.62, 0.76, 0.88, 0.99, 1.1];
+        let mut out = [[0u8; 4]; 6];
+        for k in 0..6 {
+            let mut c = shade3(b, ff[k]);
+            if k < 3 {
+                c = mix3(c, sh, ((3 - k) as f64) * 0.07);
+            } else if k > 3 {
+                c = mix3(c, li, ((k - 3) as f64) * 0.05);
+            }
+            let l = (c[0] + c[1] + c[2]) / 3.0;
+            for j in 0..3 {
+                c[j] = clamp_f(l + (c[j] - l) * 1.1);
+            }
+            out[k] = [
+                u8_clamp(js_round(c[0])),
+                u8_clamp(js_round(c[1])),
+                u8_clamp(js_round(c[2])),
+                255,
+            ];
+        }
+        out
+    }
+
+    /// 1:1 port of src/flora/paint.js woodRamp
+    fn build_wood_ramp(base_r: f64, base_g: f64, base_b: f64, cap: f64) -> [[u8; 4]; 6] {
+        let mut b = [base_r, base_g, base_b];
+        let l0 = b[0] * 0.3 + b[1] * 0.59 + b[2] * 0.11;
+        if l0 > cap {
+            b = shade3(b, cap / l0);
+        }
+        let sh = [28.0, 18.0, 36.0];
+        let li = [240.0, 206.0, 150.0];
+        let ff = [0.42, 0.62, 0.76, 0.88, 1.0, 1.12];
+        let mut out = [[0u8; 4]; 6];
+        for k in 0..6 {
+            let mut c = shade3(b, ff[k]);
+            if k < 3 {
+                c = mix3(c, sh, ((3 - k) as f64) * 0.09);
+            } else if k > 3 {
+                c = mix3(c, li, ((k - 3) as f64) * 0.05);
+            }
+            let g = c[0] * 0.3 + c[1] * 0.59 + c[2] * 0.11;
+            for j in 0..3 {
+                c[j] = g + (c[j] - g) * 0.86;
+            }
+            out[k] = [
+                u8_clamp(js_round(c[0])),
+                u8_clamp(js_round(c[1])),
+                u8_clamp(js_round(c[2])),
+                255,
+            ];
+        }
+        out
+    }
+
+    /// 1:1 port of src/flora/paint.js barkPlates
+    pub fn bark_plates(
+        &mut self,
+        rng_in: u32,
+        br: f32,
+        bg: f32,
+        bb: f32,
+        has_moss: u32,
+        mr: f32,
+        mg: f32,
+        mb: f32,
+    ) -> u32 {
+        let mut r = rng_in;
+        let b_ramp = Self::build_bark_ramp(br as f64, bg as f64, bb as f64);
+        let col_tone = Noise1D::new(&mut r, 8);
+        let sway = Noise1D::new(&mut r, 2);
+        let sway_amp = 0.6 + mulberry_next(&mut r) * 0.6;
+        let mut streak: [Noise1D; 16] = core::array::from_fn(|_| {
+            let g = 2 + (mulberry_next(&mut r) * 3.0) as usize;
+            Noise1D::new(&mut r, g)
+        });
+        let _ = &mut streak;
+        let mut t_arr = [0i8; 256];
+        for y in 0..16 {
+            let off = js_round((sway.sample(y as f64) - 0.5) * 2.0 * sway_amp) as i32;
+            for x in 0..16 {
+                let cx = ((x as i32 - off + 16) & 15) as usize;
+                let c = col_tone.sample(cx as f64);
+                let s = streak[cx].sample(y as f64);
+                let mut t: i8 = if c < 0.3 { 2 } else if c < 0.66 { 3 } else { 4 };
+                if s > 0.74 {
+                    t += 1;
+                } else if s < 0.24 {
+                    t -= 1;
+                }
+                t_arr[y * 16 + x] = t.clamp(1, 4);
+            }
+        }
+        let nf = 2 + if mulberry_next(&mut r) < 0.55 { 1 } else { 0 };
+        let mut used = [0i32; 3];
+        let mut used_n = 0usize;
+        for _ in 0..nf {
+            let mut x = (mulberry_next(&mut r) * 16.0) as i32;
+            for _ in 0..6 {
+                let mut too_close = false;
+                for j in 0..used_n {
+                    let d = (used[j] - x).abs();
+                    if d.min(16 - d) < 4 {
+                        too_close = true;
+                        break;
+                    }
+                }
+                if !too_close {
+                    break;
+                }
+                x = (mulberry_next(&mut r) * 16.0) as i32;
+            }
+            used[used_n] = x;
+            used_n += 1;
+            let y0 = (mulberry_next(&mut r) * 16.0) as i32;
+            let len = 9 + (mulberry_next(&mut r) * 8.0) as i32;
+            for s in 0..len {
+                let y = (y0 + s) & 15;
+                let end = s == 0 || s == len - 1;
+                let idx = ((y as usize) * 16) + ((x & 15) as usize);
+                t_arr[idx] = if end { 1 } else { 0 };
+                if !end {
+                    let li = ((y as usize) * 16) + (((x - 1) & 15) as usize);
+                    let ri = ((y as usize) * 16) + (((x + 1) & 15) as usize);
+                    t_arr[li] = (t_arr[li] - 1).max(1);
+                    if t_arr[ri] < 4 && t_arr[ri] > 0 {
+                        t_arr[ri] = (t_arr[ri] + 1).min(4);
+                    }
+                }
+                if mulberry_next(&mut r) < 0.14 {
+                    x += if mulberry_next(&mut r) < 0.5 { 1 } else { -1 };
+                }
+            }
+        }
+        if mulberry_next(&mut r) < 0.6 {
+            let x0 = (mulberry_next(&mut r) * 16.0) as i32;
+            let y = (mulberry_next(&mut r) * 16.0) as i32;
+            let w = 2 + (mulberry_next(&mut r) * 2.0) as i32;
+            for q in 0..w {
+                let cx = ((x0 + q) & 15) as usize;
+                let i = (y as usize) * 16 + cx;
+                if t_arr[i] > 0 {
+                    t_arr[i] = 1;
+                }
+                let j = (((y + 1) & 15) as usize) * 16 + cx;
+                if t_arr[j] > 0 && t_arr[j] < 4 {
+                    t_arr[j] += 1;
+                }
+            }
+        }
+        for i in 0..256 {
+            let c = b_ramp[t_arr[i] as usize];
+            let o = i * 4;
+            self.img[o] = c[0];
+            self.img[o + 1] = c[1];
+            self.img[o + 2] = c[2];
+            self.img[o + 3] = 255;
+        }
+        if has_moss != 0 {
+            let moss = [mr as f64, mg as f64, mb as f64];
+            let m0 = shade3(moss, 0.45);
+            let m1 = shade3(moss, 0.58);
+            let m2 = shade3(moss, 0.72);
+            let mc = [
+                [u8_clamp(m0[0]), u8_clamp(m0[1]), u8_clamp(m0[2]), 255],
+                [u8_clamp(m1[0]), u8_clamp(m1[1]), u8_clamp(m1[2]), 255],
+                [u8_clamp(m2[0]), u8_clamp(m2[1]), u8_clamp(m2[2]), 255],
+            ];
+            for _ in 0..2 {
+                let x = used[(mulberry_next(&mut r) * (used_n as f64)) as usize];
+                let y = (mulberry_next(&mut r) * 16.0) as i32;
+                let h = 2 + (mulberry_next(&mut r) * 3.0) as i32;
+                for s in 0..h {
+                    pxw_write_u8(&mut self.img, x, y + s, mc[if s == 0 { 2 } else { 1 }]);
+                    if mulberry_next(&mut r) < 0.5 {
+                        pxw_write_u8(&mut self.img, x + 1, y + s, mc[0]);
+                    }
+                }
+            }
+        }
+        self.rng = r;
+        r
+    }
+
+    /// 1:1 port of src/flora/paint.js woodRings
+    pub fn wood_rings(
+        &mut self,
+        rng_in: u32,
+        rr: f32,
+        rg: f32,
+        rb: f32,
+        br: f32,
+        bg: f32,
+        bb: f32,
+        cap: f32,
+    ) -> u32 {
+        let mut r = rng_in;
+        let r_ramp = Self::build_wood_ramp(rr as f64, rg as f64, rb as f64, cap as f64);
+        let b_ramp = Self::build_bark_ramp(br as f64, bg as f64, bb as f64);
+        let ph = mulberry_next(&mut r) * 6.283;
+        let wob = 0.5 + mulberry_next(&mut r) * 0.6;
+        let cx = 7.5 + (mulberry_next(&mut r) - 0.5);
+        let cy = 7.5 + (mulberry_next(&mut r) - 0.5);
+        for y in 0..16 {
+            for x in 0..16 {
+                let dx = (x as f64) - 7.5;
+                let dy = (y as f64) - 7.5;
+                let m = dx.abs().max(dy.abs());
+                let c = if m > 6.6 {
+                    let k = if x == 0 || y == 0 {
+                        3
+                    } else if (x * 5 + y * 3) % 3 == 0 {
+                        1
+                    } else {
+                        2
+                    };
+                    b_ramp[k]
+                } else if m > 5.6 {
+                    r_ramp[4]
+                } else {
+                    let ex = (x as f64) - cx;
+                    let ey = (y as f64) - cy;
+                    let a = ey.atan2(ex);
+                    let d = ex.abs().max(ey.abs()) * 0.4
+                        + ex.hypot(ey) * 0.6
+                        + (a * 3.0 + ph).sin() * wob * 0.35;
+                    let mut t: i32 = if ((d * 0.9).floor() as i32) % 2 != 0 { 2 } else { 3 };
+                    if d < 2.6 {
+                        t -= 1;
+                    }
+                    if d < 0.9 {
+                        t = 0;
+                    }
+                    r_ramp[t.max(0) as usize]
+                };
+                let o = (y * 16 + x) * 4;
+                self.img[o] = c[0];
+                self.img[o + 1] = c[1];
+                self.img[o + 2] = c[2];
+                self.img[o + 3] = 255;
+            }
+        }
+        if mulberry_next(&mut r) < 0.75 {
+            let a = mulberry_next(&mut r) * 6.283;
+            let l = 2 + (mulberry_next(&mut r) * 2.0) as i32;
+            for s in 3..(3 + l) {
+                let px = js_round(cx + a.cos() * (s as f64)) as i32;
+                let py = js_round(cy + a.sin() * (s as f64)) as i32;
+                pxw_write_u8(&mut self.img, px, py, r_ramp[0]);
+            }
+        }
+        self.rng = r;
+        r
+    }
+
+    /// 1:1 port of src/flora/paint.js vineStrands (reads 4 ramp colors + optional 5th glow from self.ramp[0..20])
+    pub fn vine_strands(&mut self, rng_in: u32, has_glow: u32) -> u32 {
+        let mut r = rng_in;
+        let c_stem = [self.ramp[0], self.ramp[1], self.ramp[2], self.ramp[3]];
+        let c_d = [self.ramp[4], self.ramp[5], self.ramp[6], self.ramp[7]];
+        let c_m = [self.ramp[8], self.ramp[9], self.ramp[10], self.ramp[11]];
+        let c_l = [self.ramp[12], self.ramp[13], self.ramp[14], self.ramp[15]];
+        let leaf0: [(i32, i32, [u8; 4]); 5] = [
+            (1, -1, c_l), (0, 0, c_m), (1, 0, c_m), (2, 0, c_d), (1, 1, c_d),
+        ];
+        let leaf1: [(i32, i32, [u8; 4]); 4] = [
+            (0, 0, c_m), (1, 0, c_l), (0, 1, c_d), (1, 1, c_m),
+        ];
+        let strand = |img: &mut [u8; 1024], r: &mut u32, x0: i32, y0: i32, len: i32, phase: i32| {
+            let at_x = |y: i32| x0 + js_round((((y + phase) as f64) * PI / 8.0).sin() * 1.1) as i32;
+            for y in y0..(y0 + len) {
+                px_write_u8(img, at_x(y), y, c_stem);
+            }
+            let mut side: i32 = if mulberry_next(r) < 0.5 { 1 } else { -1 };
+            let mut y = y0 + (mulberry_next(r) * 2.0) as i32;
+            while y < y0 + len - 1 {
+                let ax = at_x(y);
+                if mulberry_next(r) < 0.65 {
+                    for &(dx, dy, c) in &leaf0 {
+                        px_write_u8(img, ax + side * (dx + 1), y + dy, c);
+                    }
+                } else {
+                    for &(dx, dy, c) in &leaf1 {
+                        px_write_u8(img, ax + side * (dx + 1), y + dy, c);
+                    }
+                }
+                y += 2 + (mulberry_next(r) * 2.0) as i32;
+                side = -side;
+            }
+            if len < 16 {
+                px_write_u8(img, at_x(y0 + len), y0 + len, c_l);
+                px_write_u8(img, at_x(y0 + len - 1) + 1, y0 + len - 1, c_m);
+            }
+        };
+        let x1 = 3 + (mulberry_next(&mut r) * 2.0) as i32;
+        let p1 = (mulberry_next(&mut r) * 16.0) as i32;
+        strand(&mut self.img, &mut r, x1, 0, 16, p1);
+        let x2 = 11 + (mulberry_next(&mut r) * 2.0) as i32;
+        let p2 = (mulberry_next(&mut r) * 16.0) as i32;
+        strand(&mut self.img, &mut r, x2, 0, 16, p2);
+        let x3 = 7 + (mulberry_next(&mut r) * 2.0) as i32;
+        let l3 = 6 + (mulberry_next(&mut r) * 7.0) as i32;
+        let p3 = (mulberry_next(&mut r) * 16.0) as i32;
+        strand(&mut self.img, &mut r, x3, 0, l3, p3);
+        if has_glow != 0 {
+            let glow = [self.ramp[16], self.ramp[17], self.ramp[18], self.ramp[19]];
+            let mut n = 0usize;
+            for _ in 0..60 {
+                if n >= 4 {
+                    break;
+                }
+                let x = (mulberry_next(&mut r) * 16.0) as i32;
+                let y = (mulberry_next(&mut r) * 16.0) as i32;
+                if self.img[((y as usize) * 16 + (x as usize)) * 4 + 3] != 0 {
+                    px_write_u8(&mut self.img, x, y, glow);
+                    n += 1;
+                }
+            }
+        }
+        self.rng = r;
+        r
+    }
+
+    /// 1:1 port of src/textures.js dirtP (reads ramp of length n_ramp from self.ramp)
+    pub fn dirt(&mut self, rng_in: u32, n_ramp: u32, pebbles: u32) -> u32 {
+        let mut r = rng_in;
+        let n = n_ramp as usize;
+        fbm_fill(&mut r, &[(2, 2, 0.1), (4, 4, 0.3), (8, 8, 0.6)], &mut self.field);
+        let mut t = [0.0f32; 256];
+        for y in 0..16i32 {
+            for x in 0..16i32 {
+                let i = at(x, y);
+                let h = self.field[i] as f64;
+                let lh = h - (self.field[at(x - 1, y - 1)] as f64);
+                t[i] = (0.46 + (h - 0.5) * 0.5 + lh * 0.55 + (mulberry_next(&mut r) - 0.5) * 0.3) as f32;
+            }
+        }
+        let m = 5 + (mulberry_next(&mut r) * 3.0) as i32;
+        for _ in 0..m {
+            let x = (mulberry_next(&mut r) * 16.0) as i32;
+            let y = (mulberry_next(&mut r) * 16.0) as i32;
+            t[at(x, y)] += 0.3;
+            t[at(x + 1, y)] -= 0.05;
+            t[at(x, y + 1)] -= 0.05;
+            t[at(x + 1, y + 1)] -= 0.3;
+            t[at(x + 2, y + 1)] -= 0.12;
+            t[at(x + 1, y + 2)] -= 0.12;
+        }
+        for i in 0..256 {
+            let idx = ((t[i] as f64) * (n as f64)).floor() as i32;
+            let k = idx.clamp(0, (n as i32) - 1) as usize;
+            let ro = k * 4;
+            let o = i * 4;
+            self.img[o] = self.ramp[ro];
+            self.img[o + 1] = self.ramp[ro + 1];
+            self.img[o + 2] = self.ramp[ro + 2];
+            self.img[o + 3] = self.ramp[ro + 3];
+        }
+        if mulberry_next(&mut r) < 0.34 {
+            let mut x = (mulberry_next(&mut r) * 16.0) as i32;
+            let mut y = (mulberry_next(&mut r) * 16.0) as i32;
+            let dx = if mulberry_next(&mut r) < 0.5 { 1 } else { -1 };
+            let len = 4 + (mulberry_next(&mut r) * 3.0) as i32;
+            let r_n2 = [
+                self.ramp[(n - 2) * 4] as f64,
+                self.ramp[(n - 2) * 4 + 1] as f64,
+                self.ramp[(n - 2) * 4 + 2] as f64,
+            ];
+            let r_0 = [self.ramp[0], self.ramp[1], self.ramp[2], self.ramp[3]];
+            let rm = mix3(r_n2, [190.0, 160.0, 118.0], 0.35);
+            let rc = [
+                u8_clamp(js_round(rm[0])),
+                u8_clamp(js_round(rm[1])),
+                u8_clamp(js_round(rm[2])),
+                255,
+            ];
+            for _ in 0..len {
+                pxw_write_u8(&mut self.img, x, y, rc);
+                pxw_write_u8(&mut self.img, x, y + 1, r_0);
+                x += dx;
+                if mulberry_next(&mut r) < 0.5 {
+                    y += if mulberry_next(&mut r) < 0.5 { 1 } else { -1 };
+                }
+            }
+        }
+        if pebbles != 0 {
+            let mp = 1 + (mulberry_next(&mut r) * 2.0) as i32;
+            for _ in 0..mp {
+                let x = (mulberry_next(&mut r) * 16.0) as i32;
+                let y = (mulberry_next(&mut r) * 16.0) as i32;
+                pxw_write_u8(&mut self.img, x, y, [0xb0, 0xa0, 0x8c, 255]);
+                pxw_write_u8(&mut self.img, x + 1, y, [0x8a, 0x7a, 0x68, 255]);
+                pxw_write_u8(&mut self.img, x, y + 1, [0x7a, 0x6a, 0x58, 255]);
+                pxw_write_u8(&mut self.img, x + 1, y + 1, [0x3e, 0x30, 0x24, 255]);
+            }
+        }
+        let grit = [
+            self.ramp[(n - 1) * 4],
+            self.ramp[(n - 1) * 4 + 1],
+            self.ramp[(n - 1) * 4 + 2],
+            self.ramp[(n - 1) * 4 + 3],
+        ];
+        for _ in 0..5 {
+            let x = (mulberry_next(&mut r) * 16.0) as i32;
+            let y = (mulberry_next(&mut r) * 16.0) as i32;
+            pxw_write_u8(&mut self.img, x, y, grit);
+        }
+        self.rng = r;
+        r
+    }
+
+    /// 1:1 port of src/textures.js ashlar
+    pub fn ashlar(&mut self, rng_in: u32, n_ramp: u32) -> u32 {
+        let mut r = rng_in;
+        let n = n_ramp as usize;
+        fbm_fill(&mut r, &[(4, 4, 0.6), (8, 8, 0.4)], &mut self.field);
+        let r0 = [self.ramp[0], self.ramp[1], self.ramp[2], self.ramp[3]];
+        let r1 = [self.ramp[4], self.ramp[5], self.ramp[6], self.ramp[7]];
+        for y in 0..16i32 {
+            for x in 0..16i32 {
+                let m = x == 0 || y == 0 || x == 15 || y == 15;
+                let d = x == 1 || y == 1;
+                let tool = if (x * 3 + y * 5) % 11 == 0 { -0.12 } else { 0.0 };
+                let c = if m {
+                    if x == 15 || y == 15 { r0 } else { r1 }
+                } else {
+                    let t = if d { 0.72 } else { 0.4 + (self.field[at(x, y)] as f64) * 0.3 } + tool;
+                    pick_ramp(&self.ramp, n, t)
+                };
+                let o = ((y as usize) * 16 + (x as usize)) * 4;
+                self.img[o] = c[0];
+                self.img[o + 1] = c[1];
+                self.img[o + 2] = c[2];
+                self.img[o + 3] = c[3];
+            }
+        }
+        let r2 = [self.ramp[8], self.ramp[9], self.ramp[10], self.ramp[11]];
+        for _ in 0..3 {
+            let x = 1 + (mulberry_next(&mut r) * 14.0) as i32;
+            px_write_u8(&mut self.img, x, 0, r2);
+            px_write_u8(&mut self.img, 0, x, r2);
+        }
+        self.rng = r;
+        r
+    }
+
+    /// 1:1 port of src/textures.js crack (operates in-place on self.img)
+    pub fn crack(
+        &mut self,
+        rng_in: u32,
+        n: u32,
+        len: u32,
+        dark_rgba: u32,
+        has_lip: u32,
+        lip_rgba: u32,
+    ) -> u32 {
+        let mut r = rng_in;
+        let dr = (dark_rgba & 255) as u8;
+        let dg = ((dark_rgba >> 8) & 255) as u8;
+        let db = ((dark_rgba >> 16) & 255) as u8;
+        let da = ((dark_rgba >> 24) & 255) as u8;
+        let dark = [dr, dg, db, da];
+        let lip = [
+            (lip_rgba & 255) as u8,
+            ((lip_rgba >> 8) & 255) as u8,
+            ((lip_rgba >> 16) & 255) as u8,
+            ((lip_rgba >> 24) & 255) as u8,
+        ];
+        let dsum = (dr as u32) + (dg as u32) + (db as u32) + 30;
+        for _ in 0..n {
+            let mut x = (mulberry_next(&mut r) * 16.0) as i32;
+            let mut y = (mulberry_next(&mut r) * 16.0) as i32;
+            let l = (len as i32) + (mulberry_next(&mut r) * 3.0) as i32;
+            let dir_x = if mulberry_next(&mut r) < 0.5 { 1 } else { -1 };
+            for _ in 0..l {
+                let wx = x & 15;
+                let wy = y & 15;
+                pxw_write_u8(&mut self.img, wx, wy, dark);
+                if has_lip != 0 {
+                    let o = at(wx + 1, wy + 1) * 4;
+                    let csum = (self.img[o] as u32) + (self.img[o + 1] as u32) + (self.img[o + 2] as u32);
+                    if csum > dsum {
+                        pxw_write_u8(&mut self.img, wx + 1, wy + 1, lip);
+                    }
+                }
+                if mulberry_next(&mut r) < 0.55 {
+                    x += dir_x;
+                } else {
+                    y += if mulberry_next(&mut r) < 0.7 { 1 } else { -1 };
+                }
+            }
+        }
+        self.rng = r;
+        r
+    }
+
+    /// 1:1 port of src/textures.js leafUnder post-process (in-place on self.img)
+    pub fn leaf_under(&mut self) {
+        for q in 0..256 {
+            let i = q * 4;
+            if self.img[i + 3] < 8 {
+                continue;
+            }
+            let c = mix3(
+                shade3([self.img[i] as f64, self.img[i + 1] as f64, self.img[i + 2] as f64], 0.86),
+                COOL_TEX,
+                0.06,
+            );
+            self.img[i] = u8_clamp(clamp_f(c[0]));
+            self.img[i + 1] = u8_clamp(clamp_f(c[1]));
+            self.img[i + 2] = u8_clamp(clamp_f(c[2]));
+        }
+    }
+
+    /// 1:1 port of src/textures.js oreClusters (operates in-place on self.img, reads 4 ramp colors from self.ramp[0..16])
+    /// Stores placed (cx, cy) pairs into cells_pts[0..cnt*2] and returns cnt (rng stored in self.rng).
+    pub fn ore_clusters(&mut self, rng_in: u32, n: u32, sz: u32, glint: u32, glossy: u32) -> u32 {
+        const VEINS: [&[&str]; 10] = [
+            &[".##", "###", "##."],
+            &["##.", "###", ".##"],
+            &["###", "##."],
+            &[".#.", "###", "##."],
+            &["##", "###", ".#"],
+            &["#..", "###", ".##"],
+            &[".##", "##."],
+            &["##", "##"],
+            &[".###", "###."],
+            &["##.", ".##", ".#."],
+        ];
+        let mut r = rng_in;
+        let rp = [
+            [self.ramp[0], self.ramp[1], self.ramp[2], self.ramp[3]],
+            [self.ramp[4], self.ramp[5], self.ramp[6], self.ramp[7]],
+            [self.ramp[8], self.ramp[9], self.ramp[10], self.ramp[11]],
+            [self.ramp[12], self.ramp[13], self.ramp[14], self.ramp[15]],
+        ];
+        let mut pts = [(0i32, 0i32); 32];
+        let mut pn = 0usize;
+        let want = (n as usize).min(32);
+        for _ in 0..120 {
+            if pn >= want {
+                break;
+            }
+            let cx = (mulberry_next(&mut r) * 16.0) as i32;
+            let cy = (mulberry_next(&mut r) * 16.0) as i32;
+            let mut ok = true;
+            for j in 0..pn {
+                let dx = (pts[j].0 - cx).abs();
+                let dy = (pts[j].1 - cy).abs();
+                if dx.min(16 - dx) + dy.min(16 - dy) < 6 {
+                    ok = false;
+                    break;
+                }
+            }
+            if ok {
+                pts[pn] = (cx, cy);
+                self.cells_pts[pn * 2] = cx as f32;
+                self.cells_pts[pn * 2 + 1] = cy as f32;
+                pn += 1;
+            }
+        }
+        for p_idx in 0..pn {
+            let (cx, cy) = pts[p_idx];
+            let small = sz < 5;
+            let si = if small {
+                6 + (mulberry_next(&mut r) * 2.0) as usize
+            } else {
+                (mulberry_next(&mut r) * (VEINS.len() as f64)) as usize
+            };
+            let shape = VEINS[si];
+            let fx = mulberry_next(&mut r) < 0.5;
+            let fy = mulberry_next(&mut r) < 0.3;
+            let mut mask = [false; 256];
+            let mut list = [0usize; 16];
+            let mut ln = 0usize;
+            let sh_h = shape.len();
+            let sh_w = shape[0].len();
+            for (y, row) in shape.iter().enumerate() {
+                for (x, ch) in row.bytes().enumerate() {
+                    if ch == b'#' {
+                        let rx = if fx { sh_w - 1 - x } else { x } as i32;
+                        let ry = if fy { sh_h - 1 - y } else { y } as i32;
+                        let idx = at(cx + rx, cy + ry);
+                        if !mask[idx] {
+                            mask[idx] = true;
+                            list[ln] = idx;
+                            ln += 1;
+                        }
+                    }
+                }
+            }
+            // rim
+            const RIM: [(i32, i32, f64); 5] = [
+                (1, 0, 0.6), (0, 1, 0.6), (1, 1, 0.66), (-1, 0, 0.8), (0, -1, 0.8),
+            ];
+            for j in 0..ln {
+                let k = list[j];
+                let x = (k & 15) as i32;
+                let y = (k >> 4) as i32;
+                for &(dx, dy, f) in &RIM {
+                    let ni = at(x + dx, y + dy);
+                    if !mask[ni] {
+                        let o = ni * 4;
+                        let c = shade3([self.img[o] as f64, self.img[o + 1] as f64, self.img[o + 2] as f64], f);
+                        self.img[o] = u8_clamp(c[0]);
+                        self.img[o + 1] = u8_clamp(c[1]);
+                        self.img[o + 2] = u8_clamp(c[2]);
+                    }
+                }
+            }
+            let mut has_first = false;
+            let mut fx0 = 0i32;
+            let mut fy0 = 0i32;
+            for j in 0..ln {
+                let k = list[j];
+                let x = (k & 15) as i32;
+                let y = (k >> 4) as i32;
+                let lit = !mask[at(x - 1, y)] || !mask[at(x, y - 1)];
+                let dk = !mask[at(x + 1, y)] || !mask[at(x, y + 1)];
+                let col = if glossy != 0 {
+                    if lit { rp[2] } else if dk { rp[0] } else { rp[1] }
+                } else if lit && !dk {
+                    rp[2]
+                } else if dk && !lit {
+                    rp[0]
+                } else {
+                    rp[1]
+                };
+                pxw_write_u8(&mut self.img, x, y, col);
+                if lit && !dk && (!has_first || x + y < fx0 + fy0) {
+                    has_first = true;
+                    fx0 = x;
+                    fy0 = y;
+                }
+            }
+            if glint != 0 && has_first {
+                pxw_write_u8(&mut self.img, fx0, fy0, rp[3]);
+            }
+        }
+        self.rng = r;
+        pn as u32
+    }
 }
 
 // ---------- C ABI exports (zero-allocation global TexGen instance per wasm module) ----------
@@ -2569,3 +3223,20 @@ pub extern "C" fn tex_wood_planks(
 #[no_mangle] pub extern "C" fn tex_rugged_age(rng: u32, k: u32) -> u32 { tg().rugged_age(rng, k) }
 #[no_mangle] pub extern "C" fn tex_rugged_masonry(rng: u32, mr_seed: u32, k: u32) -> u32 { tg().rugged_masonry(rng, mr_seed, k) }
 #[no_mangle] pub extern "C" fn tex_leaf_kit(rng: u32, style: u32) -> u32 { tg().leaf_kit(rng, style) }
+#[no_mangle]
+pub extern "C" fn tex_bark_plates(rng: u32, br: f32, bg: f32, bb: f32, has_moss: u32, mr: f32, mg: f32, mb: f32) -> u32 {
+    tg().bark_plates(rng, br, bg, bb, has_moss, mr, mg, mb)
+}
+#[no_mangle]
+pub extern "C" fn tex_wood_rings(rng: u32, rr: f32, rg: f32, rb: f32, br: f32, bg: f32, bb: f32, cap: f32) -> u32 {
+    tg().wood_rings(rng, rr, rg, rb, br, bg, bb, cap)
+}
+#[no_mangle] pub extern "C" fn tex_vine_strands(rng: u32, has_glow: u32) -> u32 { tg().vine_strands(rng, has_glow) }
+#[no_mangle] pub extern "C" fn tex_dirt(rng: u32, n_ramp: u32, pebbles: u32) -> u32 { tg().dirt(rng, n_ramp, pebbles) }
+#[no_mangle] pub extern "C" fn tex_ashlar(rng: u32, n_ramp: u32) -> u32 { tg().ashlar(rng, n_ramp) }
+#[no_mangle]
+pub extern "C" fn tex_crack(rng: u32, n: u32, len: u32, dark_rgba: u32, has_lip: u32, lip_rgba: u32) -> u32 {
+    tg().crack(rng, n, len, dark_rgba, has_lip, lip_rgba)
+}
+#[no_mangle] pub extern "C" fn tex_leaf_under() { tg().leaf_under(); }
+#[no_mangle] pub extern "C" fn tex_ore_clusters(rng: u32, n: u32, sz: u32, glint: u32, glossy: u32) -> u32 { tg().ore_clusters(rng, n, sz, glint, glossy) }

@@ -154,10 +154,21 @@ export function audit(R) {
   return res;
 }
 // fuel tags our registry knows by name (classic: every wooden thing of a kind)
+let _fuelWoodCache = null, _fuelWoodN = -1;
+function fuelWoodItems() {
+  const n = Object.keys(ITEMS).length;
+  if (_fuelWoodCache && _fuelWoodN === n) return _fuelWoodCache;
+  _fuelWoodN = n;
+  const out = [];
+  for (const k in ITEMS) {
+    const d = ITEMS[k];
+    if (d && !d.hidden && (d.sound === 'wood' || !d.isBlock) && woodFamily(d)) out.push(d);
+  }
+  return (_fuelWoodCache = out);
+}
 function fuelTag(k) {
-  const n = k.slice(1), all = () => Object.values(ITEMS).filter(d => d && !d.hidden);
-  const wood = d => woodFamily(d) && (d.sound === 'wood' || !d.isBlock);
-  const by = re => all().filter(d => wood(d) && re.test(d.name)).map(d => d.id);
+  const n = k.slice(1);
+  const by = re => { const out = []; for (const d of fuelWoodItems()) if (re.test(d.name)) out.push(d.id); return out; };
   switch (n) {
     case 'logs': return tag('log').filter(id => !ITEMS[id].hidden && !/^emberheart|^glimmerwood|charred/.test(ITEMS[id].name));
     case 'planks': return tag('planks').filter(id => !/^emberheart|^glimmerwood/.test(ITEMS[id].name));
@@ -179,6 +190,8 @@ export function apply(R, opts = {}) {
   let fresh = null;
   if (opts.since !== undefined) { fresh = R.RECIPES.slice(opts.since).filter(x => x.src !== CLASSIC_SRC); if (!fresh.length) return st; }
   else { resetNames(); GRIDS.clear(); }   // the registry may have grown since the last run
+  const classicRefs = new Set();
+  for (let i = 0; i < R.RECIPES.length; i++) { const x = R.RECIPES[i]; if (x.src === CLASSIC_SRC && x._ref) classicRefs.add(x._ref); }
   for (const r of REF) {
     if (r.t !== 'shaped' && r.t !== 'shapeless') continue;
     if (fresh) { const gs = gridsOf(r); if (!gs.some(g => fresh.some(x => R.recipeFits(x, g, 3)))) continue; }
@@ -190,18 +203,22 @@ export function apply(R, opts = {}) {
       const exact = (base.shapeless || Object.values(base.key)).every(v => !Array.isArray(v));
       if (!exact || base.src === CLASSIC_SRC) break;
       const i = R.RECIPES.indexOf(base); if (i < 0) break;
-      R.RECIPES.splice(i, 1); R.invalidateRecipes?.(); st.replaced.push(`${base.src}: ${ITEMS[base.out]?.name} x${base.n}`);
+      if (R.removeRecipeAt) R.removeRecipeAt(i); else { R.RECIPES.splice(i, 1); R.invalidateRecipes?.(); }
+      st.replaced.push(`${base.src}: ${ITEMS[base.out]?.name} x${base.n}`);
       c = checkCraft(R, r);
     }
     if (c.st === 'ok') continue;
-    if (R.RECIPES.some(x => x.src === CLASSIC_SRC && x._ref === r)) continue;   // added before and still outranked: reported by audit()
+    if (classicRefs.has(r)) continue;   // added before and still outranked: reported by audit()
     const out = idOf(r.o, 'out'), generic = r.t === 'shaped' ? Object.values(r.k).some(v => v[0] === '#') : r.i.some(v => v[0] === '#');
     const val = v => { const s = slot(v); return Array.isArray(s.ours) ? s.ours : s.ours; };
     const before = R.RECIPES.length;
     if (r.t === 'shaped') R.shaped(r.p, Object.fromEntries(Object.entries(r.k).map(([ch, v]) => [ch, val(v)])), out, r.n, CLASSIC_SRC, { _ref: r });
     else R.shapeless(r.i.map(val), out, r.n, CLASSIC_SRC, { _ref: r });
+    classicRefs.add(r);
     // a generic classic recipe must outrank generic package recipes for the same grid: it goes first
-    if (generic && R.RECIPES.length > before) { R.RECIPES.unshift(R.RECIPES.pop()); R.invalidateRecipes?.(); }
+    if (generic && R.RECIPES.length > before) {
+      if (R.promoteLast) R.promoteLast(); else { R.RECIPES.unshift(R.RECIPES.pop()); R.invalidateRecipes?.(); }
+    }
     st.added++;
   }
   if (fresh) return st;

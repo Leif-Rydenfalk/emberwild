@@ -10,7 +10,8 @@ import { RenderPass } from '../vendor/jsm/postprocessing/RenderPass.js';
 import { BLOCKS, ITEMS, BY_NAME as B, TEX, BED, BED_DIRS } from './blocks.js';
 import { flicker, dreadFlicker, dreadColorShift, flickerKind, FK } from './flicker.js';   // light flicker noise (the held torch, dread gutters)
 import { lightColor } from './light.js';
-import { buildAtlas, TILE, COLS, ATLAS_ROWS, registerTextureVariants, loadTexturePack, repaintPack } from './textures.js';
+import { buildAtlas, TILE, COLS, ATLAS_ROWS, registerTextureVariants, loadTexturePack, repaintPack, atlasFingerprint } from './textures.js';
+import { readBestAtlasCache, writeAtlasCache } from './atlas_cache.js';
 import { SITE_RULES, SITE_RULES_NOW } from './siterules.js';
 import { WorldGen } from './worldgen.js';
 import { importSource } from './mcimport/blend.js';
@@ -79,7 +80,9 @@ import './systems/parity/index.js';   // parity package: classic mechanics (comb
 import './magic/forgesys.js';       // great furnaces: every kiln's tick, forge structures, empowered metal (src/magic/forge.js)
 import './works/index.js';          // powered builds and machinery: one surroundings model for every station, the brewing hall, the mill, the Book of Works (src/works)
 import './magic/aura.js';            // home aura: area fields from what is built and grown (enchanting, whispers, spawns, life, the Athanor)
-import { playerArm } from './mobs/art/index.js';         // mob art: painted atlas skins, variants, animation for every mob model (after all mob packages); the player's first-person arm
+// mob art (~142 KB / 16 modules): lazy-loaded right after first paint and awaited in startWorld() before any mob or hand renders
+let _mobArt = null, _mobArtP = null;
+const ensureMobArt = () => (_mobArtP ||= import('./mobs/art/index.js').then(m => (_mobArt = m)).catch(e => { console.warn('EW-mobart', e); return null; }));
 import { wantsReset, resetAll } from './reset.js';
 import { GFX_ON, installGfx, gfxSeed, parseCam } from './gfx.js';   // graphics-only mode (?gfx): renderer + world, no gameplay
 import { FirstPersonHand, itemKind, fpDepth, heldFlame } from './fphand.js';   // the classic first-person arm and held item (the classic matrix stack)
@@ -104,7 +107,7 @@ import { stashAt, pileEmpty, tidyPile } from './pile.js';
 import { addSmelted, joinsOutput, tailCopy } from './magic/essence.js';
 import { furnishChestAt } from './magic/chestlore.js';   // no two chests alike
 import './magic/objectlore.js';   // altars, graves, bells, books, statues and wells answer a rite (HOOKS.click)
-import { warmShaders } from './warmup.js';   // compile every built-in material program behind the loading screen
+import { warmShaders, warmShadersAsync } from './warmup.js';   // compile every built-in material program behind the loading screen
 import * as Profile from './profile.js';   // who you are: shared profile on the server (inventory follows you into any world)
 import { PXG, setPxGrid } from './pxgrid.js';   // the internal pixel grid: the 3D frame at half the canvas on desktop, nearest upscale
 import { runTicks as runTicksClock, renderAlpha as renderAlphaClock } from './ticker.js';   // the 50 ms tick clock; dropped world ticks still move the player (round 6)
@@ -135,10 +138,11 @@ const DEFAULT_SETTINGS = { scale: 1, rd: 8, fov: 70, sens: 1, vol: 0.7, music: 0
 
 const RT_MS = 1.5;   // randomTicks' share of a tick (the columns go round robin, so every column still gets its turns)
 class Game {
-  constructor() {
+  constructor(cachedAtlas = null) {
     this.THREE = THREE;
     this.boot('Loading engine...', 0.3);   // one plain line until the title (Leif 2026-11-30)
-    const pack = loadTexturePack();   // the licensed pack tiles are fetched while the first atlas paints (not in the boot download)
+    // skip fetching texture_pack_data.js on repeat visits when the IndexedDB atlas cache already holds the pack-baked atlas
+    const pack = cachedAtlas?.packBaked ? null : loadTexturePack();   // the licensed pack tiles are fetched while the first atlas paints (not in the boot download)
     try { document.getElementById('ver').textContent = this.version; } catch {}
     applyNames();
     registerLogSmelting();   // after every package/flora block exists
@@ -204,11 +208,35 @@ class Game {
     registerTextureVariants();   // texture variants + tint tables (same call in the worker), before the atlas
     registerOrientations();      // facing variants of orientable blocks, ids 4000+ (same call in the worker)
     finalizeRecipes(true);       // after every block exists (orientations too): material tags, building and stone sets, the classic recipe list (src/classic)
-    this.atlasCanvas = buildAtlas();
+    this.atlasCanvas = buildAtlas(null, cachedAtlas);
     this.atlas = new THREE.CanvasTexture(this.atlasCanvas); this.atlas.colorSpace = THREE.SRGBColorSpace;   // decoded to linear in hardware (HDR lighting)
     this.atlas.magFilter = THREE.NearestFilter; this.atlas.minFilter = THREE.NearestMipmapNearestFilter; this.atlas.generateMipmaps = true; this.atlas.flipY = true;   // mipmaps: the prefiltered per-tile means the chunk shader's pixel-art averaging reads (world.js atlasPx; levels <= 4 stay inside a 16 px tile)
-    pack.then(() => { if (repaintPack(this.atlasCanvas)) { this.atlas.needsUpdate = true; this.ui?.clearIcons?.(); this.itemMeshCache = {}; try { if (this.player) this.ui?.refresh?.(); } catch {} } })
-      .catch(e => console.log('EW-pack', e));   // pack tiles redrawn in place: the atlas a build with the pack gives
+    if (this.atlasCanvas.ewFromCache) {
+      BOOT.atlasCached = this.atlasCanvas.ewPackBaked ? 'pack' : 'base';
+      if (this.atlasCanvas.ewPackBaked) this.atlasCanvas.ewAtlasData = null;   // free duplicate CPU RGBA buffer
+    } else if (this.atlasCanvas.ewAtlasData) {
+      // persist base procedural atlas asynchronously so even a reload before pack finishes hits cache
+      const baseKey = atlasFingerprint(false);
+      const { width, height, ewAtlasData, ewPackAsked } = this.atlasCanvas;
+      const saveBase = () => { if (!this.atlasCanvas.ewPackBaked) writeAtlasCache({ key: baseKey, width, height, data: ewAtlasData, packBaked: false, asked: ewPackAsked }).catch(() => {}); };
+      if (typeof requestIdleCallback === 'function') requestIdleCallback(saveBase, { timeout: 1500 }); else setTimeout(saveBase, 250);
+    }
+    if (pack) {
+      pack.then(() => {
+        if (repaintPack(this.atlasCanvas)) {
+          this.atlas.needsUpdate = true; this.ui?.clearIcons?.(); this.itemMeshCache = {};
+          try { if (this.player) this.ui?.refresh?.(); } catch {}
+        }
+        // persist the final pack-baked atlas so subsequent loads skip both buildAtlas and loadTexturePack/repaintPack
+        if (this.atlasCanvas.ewAtlasData) {
+          const packKey = atlasFingerprint(true);
+          const { width, height, ewAtlasData } = this.atlasCanvas;
+          this.atlasCanvas.ewAtlasData = null;   // release CPU copy once handed off to cache writer
+          const savePack = () => writeAtlasCache({ key: packKey, width, height, data: ewAtlasData, packBaked: true, asked: null }).catch(() => {});
+          if (typeof requestIdleCallback === 'function') requestIdleCallback(savePack, { timeout: 1500 }); else setTimeout(savePack, 250);
+        }
+      }).catch(e => console.log('EW-pack', e));   // pack tiles redrawn in place: the atlas a build with the pack gives
+    }
     bootMark('atlas');
     this.world = new World(this); this.world.setAtlas(this.atlas);
     bootMark('world');
@@ -280,7 +308,9 @@ class Game {
     this.perf.phases([[this.sky.dome, 'sky'], [this.world.mats?.opaque, 'chunks'], [this.world.mats?.opaqueFade, 'chunks'], [this.world.mats?.cutout, 'cutout'], [this.world.mats?.water, 'water'], [this.world.mats?.trans, 'trans']]); this.perf.markScene?.(); this.applyQuality();
     installMobile(this); this.mobileOptions = (sl, tg) => mobileOptions(this, sl, tg);   // mobile hook: touch layer, frame cap, compat
     requestAnimationFrame(t => this.frame(t));
-    // non-boot devkit (editor + devtools) and screenshot reporter load right after first paint
+    // non-boot devkit (editor + devtools), mob art species registry (~142 KB), and screenshot reporter load right after first paint
+    this.ensureMobArt = ensureMobArt;
+    ensureMobArt();
     import('./devkit.js').then(m => m.installDevkit(this)).catch(e => console.warn('EW-devkit', e));
     this.ensureShots();
     const q = new URLSearchParams(location.search);
@@ -501,13 +531,16 @@ class Game {
     // the title is plain text buttons on a plain background (Leif 2026-11-30): nothing loads or draws behind it; Start
     // begins loading the world (the loading line shows its progress), then play
     this.ui.title(worlds, w => { if (this.meta && this.meta.name === w.name && this.playing) { this.ui.close(); this.ui.hud.style.display = ''; this.lock(); } else this.startWorld(w); });
+    // warm GPU shader programs asynchronously on driver threads while the player is on the title screen
+    if (!this._warmed && !this._warmStarted) setTimeout(() => { if (!this._warmed && !this._warmStarted && !this.playing) warmShadersAsync(this); }, 80);
   }
   async startWorld(w, behindTitle) {
     bootMark('start');
     if (!behindTitle) this.boot('Loading world...');   // Start pressed: the plain loading line until the ground is in (tickFrozen)
     if (!this.gfx) this.audio.start();
     bootMark('audio');
-    const existing = (await Save.listWorlds()).find(x => x.name === w.name);
+    const [worldsList] = await Promise.all([Save.listWorlds(), ensureMobArt()]);
+    const existing = worldsList.find(x => x.name === w.name);
     bootMark('list');
     if (w.isNew && existing) { w.name += ' ' + ((Math.random() * 1000) | 0); }
     this.meta = w.isNew ? { name: w.name, seed: w.seed, mode: w.mode, created: Date.now(), cheats: !!w.cheats, siteRules: w.siteRules ?? SITE_RULES_NOW } : existing;
@@ -1113,7 +1146,7 @@ class Game {
       this.handKey = key;
       this.hand.clear();
       // the classic first-person hand (src/fphand.js): the player's blocky arm when empty, the item alone when held
-      const fp = (this.fpHand ||= new FirstPersonHand(playerArm(0)));
+      const fp = (this.fpHand ||= new FirstPersonHand(_mobArt?.playerArm?.(0) || null));
       let it = null, g = 'empty';
       if (s) { it = this.itemMesh(s.id, s); g = itemKind(ITEMS[s.id], it.geometry.type === 'BoxGeometry'); }
       fp.setItem(it, g, s && ITEMS[s.id], this);
@@ -2171,8 +2204,14 @@ class Game {
 }
 
 if (wantsReset(location.search)) resetAll();
-else coreBoot.catch(() => false).then(() => {
-  window.game = new Game();
-  import('./net/client.js').then(m => m.install(globalThis.game)).catch(e => console.log('EW-net', e));   // multiplayer: connect glyph on the title (src/net)
-  import('./mcimport.js').catch(e => console.log('EW-import', e));   // world import: glyph on the title (src/mcimport)
-});
+else {
+  // register tile variants + orientations once before boot so we can hash TEX.names and read IndexedDB atlas cache in parallel with core_bg.wasm streaming compile
+  registerTextureVariants();
+  registerOrientations();
+  const atlasCacheBoot = readBestAtlasCache(atlasFingerprint(true), atlasFingerprint(false)).catch(() => null);
+  Promise.all([coreBoot.catch(() => false), atlasCacheBoot]).then(([, cachedAtlas]) => {
+    window.game = new Game(cachedAtlas);
+    import('./net/client.js').then(m => m.install(globalThis.game)).catch(e => console.log('EW-net', e));   // multiplayer: connect glyph on the title (src/net)
+    import('./mcimport.js').catch(e => console.log('EW-import', e));   // world import: glyph on the title (src/mcimport)
+  });
+}

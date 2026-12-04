@@ -8,7 +8,7 @@ import { TEX, tex, BLOCKS, ITEMS } from './blocks.js';
 import { mulberry, seedFromString } from './noise.js';
 import { calm, barkPlates as barkPlatesRGB, barkKit, woodPlanks, woodRings, vineStrands } from './flora/paint.js';
 import { ruggedFor, RUGGED_VARIANT } from './rugged_set.js';   // rugged masonry (cobble, bricks, roof slates): darker, damaged, 8 variants   // shared low-contrast post-process (hoisted fn, cycle-safe)
-import { wasmVnoise, wasmFbm, wasmCells, wasmRelief, wasmRock, wasmFinish, wasmSealAlpha, wasmIconVibrance, wasmHarmonisePack, wasmLeafKit } from './core/texwasm.js';
+import { wasmVnoise, wasmFbm, wasmCells, wasmRelief, wasmRock, wasmFinish, wasmSealAlpha, wasmIconVibrance, wasmHarmonisePack, wasmLeafKit, wasmDirt, wasmAshlar, wasmCrack, wasmLeafUnder, wasmOreClusters } from './core/texwasm.js';
 // licensed pack tiles (assets/textures/LICENSES.md) load on demand: loadTexturePack() below (src/texture_pack_data.js)
 
 export const TILE = 16, COLS = 32;
@@ -98,6 +98,7 @@ function walk(r, x, y, len, f, dirX = 1) {
 }
 // engraved crack: dark line with a lit lower-right lip
 function crack(img, r, dark, lip, n = 2, len = 6) {
+  if (wasmCrack(img, r, dark, lip, n, len)) return;
   for (let k = 0; k < n; k++) walk(r, (r() * 16) | 0, (r() * 16) | 0, len + ((r() * 3) | 0), (x, y) => { pxw(img, x, y, dark); if (lip) { const c = get(img, x + 1, y + 1); if (c[0] + c[1] + c[2] > dark[0] + dark[1] + dark[2] + 30) pxw(img, x + 1, y + 1, lip); } }, r() < 0.5 ? 1 : -1);
 }
 
@@ -113,6 +114,7 @@ function carveRune(img, x0, y0, k, groove, lip, glow) {
 }
 // dressed stone with a chiselled (drafted) margin and tool marks: medieval ashlar, not a bevel panel
 function ashlar(img, r, rp) {
+  if (wasmAshlar(img, r, rp)) return;
   const H = fbm(r, [[4, 4, 0.6], [8, 8, 0.4]]);
   for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
     const m = x === 0 || y === 0 || x === 15 || y === 15, d = x === 1 || y === 1;
@@ -246,6 +248,8 @@ const VEIN_SHAPES = [
   ['#..', '###', '.##'], ['.##', '##.'], ['##', '##'], ['.###', '###.'], ['##.', '.##', '.#.'],
 ];
 function oreClusters(img, r, rp, n = 4, sz = 5, glint = true) {
+  const wp = wasmOreClusters(img, r, rp, n, sz, glint);
+  if (wp) return wp;
   const pts = [];
   for (let tries = 0; pts.length < n && tries < 120; tries++) {
     const cx = (r() * 16) | 0, cy = (r() * 16) | 0;
@@ -290,6 +294,7 @@ function dirtP(rp = PAL.dirt, pebbles = true) {
   // locks onto when a 16 px tile repeats) and the character in fine grain: a tight fbm, per-pixel jitter, small
   // dark clods with a lit lip, grit, roots and a few stones. Wrapping, so blocks tile without a seam.
   return (img, r) => {
+    if (wasmDirt(img, r, rp, pebbles)) return;
     const H = fbm(r, [[2, 2, 0.1], [4, 4, 0.3], [8, 8, 0.6]]), n = rp.length;
     const t = new Float32Array(256);
     for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
@@ -2452,7 +2457,13 @@ export function setBakedPack(on) { for (const n in PACK_TILES) if (n !== 'compos
 export const bakedTiles = () => Object.keys(PACK_TILES);
 export const PACK_SOURCES = {};
 export const TILE_SOURCE = { composter_top: 'proc' };   // the pack's composter top has a see-through hole; on a solid block that showed the world through it
-let packLoad = null, ASKED = null;
+let packLoad = null, ASKED_ARR = null, ASKED_K = -1;
+function recordAsked(base) {
+  const cur = ASKED_ARR[ASKED_K];
+  if (cur === undefined) { ASKED_ARR[ASKED_K] = base; return; }
+  if (typeof cur === 'string') { if (cur !== base) ASKED_ARR[ASKED_K] = [cur, base]; return; }
+  if (!cur.includes(base)) cur.push(base);
+}
 export const texturePackLoaded = () => packLoad?.done === true;
 export function loadTexturePack() {
   if (packLoad) return packLoad.p;
@@ -2506,7 +2517,7 @@ for (const f of ['pine', 'birch', 'kapok', 'acacia', 'duskwood', 'emberheart', '
 // the painter actually used for a tile name (variants share their base's source)
 export function painterFor(n) {
   const hashAt = n.indexOf('#'), base = hashAt > 0 ? n.slice(0, hashAt) : n;
-  if (ASKED) ASKED.add(base);
+  if (ASKED_ARR) recordAsked(base);
   const ov = TILE_OVERRIDE[base]; if (ov) return overridePainter(ov);   // content packs (src/packs): a 16x16 RGBA tile
   if (TILE_SOURCE[base] === 'pack' && PACK_TILES[base] && !(OURS.has(base) && painters[base])) return packPainter(base);
   const vp = valuableFor(base); if (vp) return vp;
@@ -2526,6 +2537,7 @@ function leafUnder(leafName) {
   return (img, r, k) => {
     const p = painterFor(leafName) || painters.oak_leaves;
     p(img, r, k);
+    if (wasmLeafUnder(img)) return;
     for (let q = 0; q < 256; q++) {
       const i = q * 4; if (img[i + 3] < 8) continue;
       const c = mix(shade([img[i], img[i + 1], img[i + 2]], 0.86), COOL, 0.06);
@@ -2915,27 +2927,78 @@ const valuableFor = base => USE_VALUABLES[base] !== false && VALUABLE[base];
 
 export function addPainter(name, fn) { painters[name] = fn; LEAF_COL_CACHE.delete(name); }
 
+export const ATLAS_CACHE_VER = 2;
+// Deterministic 64-bit FNV-1a fingerprint covering all inputs that affect synthesized atlas pixels.
+export function atlasFingerprint(packBaked = false) {
+  let h1 = 0x811c9dc5, h2 = 0x9e3779b9;
+  const mixInt = (v) => {
+    h1 = Math.imul(h1 ^ (v & 0xffff), 0x01000193);
+    h2 = Math.imul(h2 ^ ((v >>> 16) ^ (v & 0xff)), 0x85ebca6b);
+  };
+  const mixStr = (s) => {
+    for (let i = 0; i < s.length; i++) {
+      const c = s.charCodeAt(i);
+      h1 = Math.imul(h1 ^ c, 0x01000193);
+      h2 = Math.imul(h2 ^ (c + i), 0x85ebca6b);
+    }
+    mixInt(0xff);
+  };
+  mixInt(ATLAS_CACHE_VER); mixInt(TILE); mixInt(COLS); mixInt(atlasRows());
+  mixInt(TEX.names.length);
+  mixInt(ICON_VIBRANCE.on ? 1 : 0);
+  mixInt(Math.round(ICON_VIBRANCE.sat * 1000));
+  mixInt(Math.round(ICON_VIBRANCE.con * 1000));
+  mixInt(LEAF_KIT.on ? 1 : 0);
+  mixInt(packBaked ? 1 : 0);
+  for (let i = 0; i < TEX.names.length; i++) mixStr(TEX.names[i]);
+  for (const k in TILE_OVERRIDE) { mixStr('ov:' + k); }
+  for (const k in USE_VALUABLES) { if (USE_VALUABLES[k] === false) mixStr('nv:' + k); }
+  for (const k in TILE_SOURCE) { if (TILE_SOURCE[k] === 'proc') mixStr('pr:' + k); }
+  return ((h1 >>> 0).toString(16).padStart(8, '0')) + ((h2 >>> 0).toString(16).padStart(8, '0'));
+}
+
 // Paints every registered texture name into the atlas canvas; returns the canvas.
-export function buildAtlas(canvas) {
+// When `cached` ({ width, height, data, packBaked, asked }) is supplied from IndexedDB (ew-atlas-cache),
+// blits the cached RGBA buffer directly without re-running 3,437 procedural tile painters.
+export function buildAtlas(canvas, cached = null) {
   const rows = Math.ceil(TEX.names.length / COLS) || 1;
   canvas = canvas || document.createElement('canvas');
   canvas.width = COLS * TILE; canvas.height = Math.max(rows, atlasRows()) * TILE;
   const ctx = canvas.getContext('2d');
   const full = ctx.createImageData(canvas.width, canvas.height);
   const dst = full.data, stride = canvas.width * 4, tileBytes = TILE * 4;
-  const tileImg = new Uint8ClampedArray(1024);
-  const asked = packLoad?.done ? null : [];   // before the pack lands: which names each tile's painter consulted
   SOLID_ONLY = solidOnlyTiles(); ICON_ONLY = iconOnlyTiles(); ICON_STYLED.clear();
-  TEX.names.forEach((n, k) => {
-    if (asked) ASKED = asked[k] = new Set();
+  if (cached && cached.data && cached.width === canvas.width && cached.height === canvas.height && cached.data.byteLength === dst.byteLength) {
+    dst.set(cached.data);
+    if (ICON_VIBRANCE.on && ICON_ONLY.size) {
+      for (let k = 0; k < TEX.names.length; k++) {
+        const n = TEX.names[k], hashAt = n.indexOf('#'), base = hashAt > 0 ? n.slice(0, hashAt) : n;
+        if (!SOLID_ONLY.has(base) && ICON_ONLY.has(base)) ICON_STYLED.add(base);
+      }
+    }
+    ctx.putImageData(full, 0, 0);
+    canvas.ewAtlasData = dst;
+    canvas.ewPackBaked = !!cached.packBaked;
+    canvas.ewPackAsked = cached.packBaked ? null : (cached.asked || null);
+    canvas.ewFromCache = true;
+    return canvas;
+  }
+  const tileImg = new Uint8ClampedArray(1024);
+  const asked = packLoad?.done ? null : new Array(TEX.names.length);   // before the pack lands: which names each tile's painter consulted
+  for (let k = 0; k < TEX.names.length; k++) {
+    const n = TEX.names[k];
+    if (asked) { ASKED_ARR = asked; ASKED_K = k; }
     try {
       paintTileData(tileImg, n, k);
       const bx = (k % COLS) * tileBytes, by = Math.floor(k / COLS) * TILE;
       for (let y = 0; y < TILE; y++) dst.set(tileImg.subarray(y * tileBytes, (y + 1) * tileBytes), (by + y) * stride + bx);
-    } finally { ASKED = null; }
-  });
+    } finally { ASKED_ARR = null; ASKED_K = -1; }
+  }
   ctx.putImageData(full, 0, 0);
+  canvas.ewAtlasData = dst;
+  canvas.ewPackBaked = !!packLoad?.done;
   canvas.ewPackAsked = asked;
+  canvas.ewFromCache = false;
   return canvas;
 }
 // after loadTexturePack(): redraw the tiles of an atlas built before the pack landed that the pack changes.
@@ -2944,13 +3007,25 @@ export function repaintPack(canvas) {
   const asked = canvas?.ewPackAsked; if (!asked || !packLoad?.done) return 0;
   canvas.ewPackAsked = null;
   const ctx = canvas.getContext('2d'), id = ctx.createImageData(16, 16);
+  const dst = canvas.ewAtlasData, stride = canvas.width * 4, tileBytes = TILE * 4;
   SOLID_ONLY = solidOnlyTiles(); ICON_ONLY = iconOnlyTiles();
   let n = 0;
-  TEX.names.forEach((nm, k) => {
+  for (let k = 0; k < TEX.names.length; k++) {
     const a = asked[k];
-    if (!a) return;   // a tile registered after that atlas: the next full build paints it
-    for (const b of a) if (TILE_SOURCE[b] === 'pack' && PACK_TILES[b]) { paintTile(ctx, id, nm, k); n++; return; }
-  });
+    if (!a) continue;   // a tile registered after that atlas: the next full build paints it
+    let hit = false;
+    if (typeof a === 'string') { hit = TILE_SOURCE[a] === 'pack' && !!PACK_TILES[a]; }
+    else { for (let i = 0; i < a.length; i++) if (TILE_SOURCE[a[i]] === 'pack' && PACK_TILES[a[i]]) { hit = true; break; } }
+    if (hit) {
+      paintTile(ctx, id, TEX.names[k], k);
+      if (dst) {
+        const bx = (k % COLS) * tileBytes, by = Math.floor(k / COLS) * TILE;
+        for (let y = 0; y < TILE; y++) dst.set(id.data.subarray(y * tileBytes, (y + 1) * tileBytes), (by + y) * stride + bx);
+      }
+      n++;
+    }
+  }
+  canvas.ewPackBaked = true;
   return n;
 }
 // x-ray guard: a tile drawn only on opaque blocks must have no see-through pixels (an opaque block culls the
@@ -2958,8 +3033,16 @@ export function repaintPack(canvas) {
 let SOLID_ONLY = new Set();
 function solidOnlyTiles() {
   const op = new Set(), non = new Set();
-  for (const d of BLOCKS) { if (!d || !d.tiles) continue; for (const k of ['top', 'bottom', 'side', 'front']) { const t = d.tiles[k]; if (t != null) (d.opaque ? op : non).add(TEX.names[t]); } }
-  return new Set([...op].filter(n => !non.has(n)));
+  for (let i = 0; i < BLOCKS.length; i++) {
+    const d = BLOCKS[i]; if (!d || !d.tiles) continue;
+    const t = d.tiles, target = d.opaque ? op : non;
+    if (t.top != null) target.add(TEX.names[t.top]);
+    if (t.bottom != null) target.add(TEX.names[t.bottom]);
+    if (t.side != null) target.add(TEX.names[t.side]);
+    if (t.front != null) target.add(TEX.names[t.front]);
+  }
+  for (const n of non) op.delete(n);
+  return op;
 }
 function sealAlpha(img) {
   if (wasmSealAlpha(img)) return;
@@ -2980,9 +3063,16 @@ export const ICON_STYLED = new Set();
 let ICON_ONLY = new Set();
 function iconOnlyTiles() {
   const face = new Set();
-  for (const d of BLOCKS) if (d && d.tiles) for (const k of ['top', 'bottom', 'side', 'front']) if (d.tiles[k] != null) face.add(TEX.names[d.tiles[k]]);
+  for (let i = 0; i < BLOCKS.length; i++) {
+    const d = BLOCKS[i]; if (!d || !d.tiles) continue;
+    const t = d.tiles;
+    if (t.top != null) face.add(TEX.names[t.top]);
+    if (t.bottom != null) face.add(TEX.names[t.bottom]);
+    if (t.side != null) face.add(TEX.names[t.side]);
+    if (t.front != null) face.add(TEX.names[t.front]);
+  }
   const out = new Set();
-  for (const d of Object.values(ITEMS)) if (d && d.icon != null) { const n = TEX.names[d.icon]; if (n && !face.has(n)) out.add(n); }
+  for (const k in ITEMS) { const d = ITEMS[k]; if (d && d.icon != null) { const n = TEX.names[d.icon]; if (n && !face.has(n)) out.add(n); } }
   return out;
 }
 const lum = (r, g, b) => 0.3 * r + 0.59 * g + 0.11 * b;
