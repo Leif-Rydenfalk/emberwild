@@ -131,7 +131,7 @@ export function boxFree(world, x0, y0, z0, x1, y1, z1) {
 }
 
 // DDA voxel raycast; filter(def, id) says what counts as a hit.
-export function raycast(world, o, d, maxDist, filter) {
+export function raycastJS(world, o, d, maxDist, filter) {
   let x = Math.floor(o.x), y = Math.floor(o.y), z = Math.floor(o.z);
   const sx = Math.sign(d.x), sy = Math.sign(d.y), sz = Math.sign(d.z);
   const tdx = Math.abs(1 / d.x), tdy = Math.abs(1 / d.y), tdz = Math.abs(1 / d.z);
@@ -157,6 +157,16 @@ export function raycast(world, o, d, maxDist, filter) {
     if (t > maxDist) return null;
   }
   return null;
+}
+export const RAY_NON_LIQUID = Object.assign((d) => !d.liquid, { _rayMode: 1 });
+export const RAY_LIQUID_OR_SOLID = Object.assign((d) => !!(d.liquid || d.solid), { _rayMode: 2 });
+
+export function raycast(world, o, d, maxDist, filter) {
+  if (core.useWasm() && core.hasPhysRay()) {
+    const r = core.physRaycast(world, o, d, maxDist, filter, BLOCKS, OR, connectKind);
+    if (r !== undefined) return r;
+  }
+  return raycastJS(world, o, d, maxDist, filter);
 }
 function rayBoxes(o, d, bx, by, bz, boxes) {
   let best = null;

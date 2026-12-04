@@ -7,10 +7,10 @@ import { BY_NAME as B } from '../src/blocks.js';
 import '../src/gameplay_blocks.js';
 import '../src/content/index.js';
 import * as core from '../src/core/core.js';
-import { move, moveJS, boxFree, boxFreeJS } from '../src/physics.js';
+import { move, moveJS, boxFree, boxFreeJS, raycast, raycastJS, RAY_NON_LIQUID, RAY_LIQUID_OR_SOLID } from '../src/physics.js';
 
 const ok = await core.ready();
-assert.ok(ok && core.hasPhys(), 'core_bg.wasm with phys kernels must load');
+assert.ok(ok && core.hasPhys() && core.hasPhysRay(), 'core_bg.wasm with phys + raycast kernels must load');
 
 const Y = 64, Y1 = Y + 1;
 function mkWorld(fill) {
@@ -138,4 +138,101 @@ test('speed benchmark: Rust/WASM move + boxFree vs JS (10000 moves + 10000 boxFr
   const speedup = jsMs / Math.max(0.01, wasmMs);
   console.log(`# physics move+boxFree (${N}x each): JS ${jsMs.toFixed(2)} ms vs WASM ${wasmMs.toFixed(2)} ms (${speedup.toFixed(1)}x faster)`);
   assert.ok(wasmMs < jsMs, `WASM physics (${wasmMs.toFixed(2)} ms) must beat JS (${jsMs.toFixed(2)} ms)`);
+});
+
+test('1:1 parity: 2000 chaotic DDA raycasts (full, cross, water, fences, walls, panes, balustrades, stair corners, doors, axis-aligned)', () => {
+  const w = makeRichWorld();
+  // Add non-solid pickable blocks: water pool, flowers (cross), torches, glimmer trace
+  if (B.water) { w.set(0, Y1, 2, B.water); w.set(1, Y1, 2, B.water); w.set(2, Y1, 2, B.water); }
+  if (B.red_flower) { w.set(0, Y1, -2, B.red_flower); w.set(1, Y1, -2, B.red_flower); }
+  if (B.torch) w.set(2, Y1, -2, B.torch);
+  const traceId = Object.entries(B).find(([n]) => /glimmer_dust|redstone_wire|glimmer_trace/.test(n))?.[1];
+  if (traceId) { w.set(3, Y1, -2, traceId); w.set(4, Y1, -2, traceId); }
+
+  const filters = [
+    RAY_NON_LIQUID,
+    RAY_LIQUID_OR_SOLID,
+    d => !d.liquid,
+    (d, id) => id !== B.stone && !d.liquid,
+  ];
+  const rnd = lcg(777888);
+  const eps = 1e-12;
+  let hits = 0;
+
+  for (let i = 0; i < 2000; i++) {
+    const o = { x: -5 + rnd() * 14, y: Y1 + rnd() * 3.5, z: -5 + rnd() * 12 };
+    let dx = rnd() - 0.5, dy = rnd() - 0.5, dz = rnd() - 0.5;
+    // Include pure axis-aligned rays (zero components) and integer-aligned origins
+    if (i % 25 === 0) { dx = 0; dy = 0; dz = rnd() < 0.5 ? 1 : -1; o.x = Math.floor(o.x); }
+    else if (i % 25 === 1) { dy = 0; o.y = Math.floor(o.y); }
+    const l = Math.hypot(dx, dy, dz) || 1;
+    const d = { x: dx / l, y: dy / l, z: dz / l };
+    const maxDist = 4 + rnd() * 24;
+    const filter = filters[i % filters.length];
+
+    core.setMode('js');
+    const rJS = raycastJS(w, o, d, maxDist, filter);
+    core.setMode('wasm');
+    const rW = raycast(w, o, d, maxDist, filter);
+
+    if (rJS === null) {
+      assert.equal(rW, null, `ray ${i}: expected null, got ${JSON.stringify(rW)}`);
+    } else {
+      assert.ok(rW !== null, `ray ${i}: expected hit at ${rJS.x},${rJS.y},${rJS.z}, got null`);
+      assert.equal(rW.x, rJS.x, `ray ${i} x`);
+      assert.equal(rW.y, rJS.y, `ray ${i} y`);
+      assert.equal(rW.z, rJS.z, `ray ${i} z`);
+      assert.equal(rW.id, rJS.id, `ray ${i} id`);
+      assert.equal(rW.rawId, rJS.rawId, `ray ${i} rawId`);
+      assert.equal(rW.def, rJS.def, `ray ${i} def`);
+      assert.deepEqual(rW.n, rJS.n, `ray ${i} normal`);
+      assert.ok(Math.abs(rW.t - rJS.t) <= eps, `ray ${i} t: ${rW.t} vs ${rJS.t}`);
+      for (let a = 0; a < 3; a++) assert.ok(Math.abs(rW.p[a] - rJS.p[a]) <= eps, `ray ${i} p[${a}]`);
+      hits++;
+    }
+  }
+  assert.ok(hits > 500, `expected many ray hits (${hits})`);
+});
+
+test('speed benchmark: Rust/WASM DDA raycast vs JS (10000 long rays up to 32 blocks)', () => {
+  const w = makeRichWorld();
+  if (B.water) for (let x = -2; x <= 6; x++) w.set(x, Y1, 2, B.water);
+  const rnd = lcg(999111);
+  const N = 10000;
+  const rays = Array.from({ length: N }, () => {
+    const o = { x: -8 + rnd() * 20, y: Y1 + 0.5 + rnd() * 4, z: -8 + rnd() * 18 };
+    const dx = rnd() - 0.5, dy = -0.35 + rnd() * 0.5, dz = rnd() - 0.5;
+    const l = Math.hypot(dx, dy, dz) || 1;
+    return { o, d: { x: dx / l, y: dy / l, z: dz / l } };
+  });
+  const filter = RAY_NON_LIQUID;
+
+  // Warm section cache (matches steady-state gameplay where sections around player are warm)
+  core.setMode('wasm');
+  for (let i = 0; i < N; i++) raycast(w, rays[i].o, rays[i].d, 32, filter);
+  core.setMode('js');
+  for (let i = 0; i < 1000; i++) raycastJS(w, rays[i].o, rays[i].d, 32, filter);
+
+  core.setMode('js');
+  const t0 = performance.now();
+  let sumJS = 0;
+  for (let i = 0; i < N; i++) {
+    const h = raycastJS(w, rays[i].o, rays[i].d, 32, filter);
+    if (h) sumJS += h.id + h.x + h.z;
+  }
+  const jsMs = performance.now() - t0;
+
+  core.setMode('wasm');
+  const t1 = performance.now();
+  let sumW = 0;
+  for (let i = 0; i < N; i++) {
+    const h = raycast(w, rays[i].o, rays[i].d, 32, filter);
+    if (h) sumW += h.id + h.x + h.z;
+  }
+  const wasmMs = performance.now() - t1;
+
+  assert.equal(sumW, sumJS, 'identical raycast checksum');
+  const speedup = jsMs / Math.max(0.01, wasmMs);
+  console.log(`# physics DDA raycast (${N}x rays): JS ${jsMs.toFixed(2)} ms vs WASM ${wasmMs.toFixed(2)} ms (${speedup.toFixed(1)}x faster)`);
+  assert.ok(wasmMs < jsMs, `WASM raycast (${wasmMs.toFixed(2)} ms) must beat JS (${jsMs.toFixed(2)} ms)`);
 });

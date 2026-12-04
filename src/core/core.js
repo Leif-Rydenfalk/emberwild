@@ -686,33 +686,65 @@ export function navSmooth(get, from, path, prof, BLOCKS, orient) {
   return out;
 }
 
-// ---------- Swept AABB Entity Collision (core/src/phys.rs) ----------
+// ---------- Swept AABB Entity Collision & DDA Raycast (core/src/phys.rs) ----------
 export const hasPhys = () => !!(X && X.phys_move && X.phys_box_free);
+export const hasPhysRay = () => !!(X && X.phys_ray_start && X.phys_ray_step);
 
 let physTablesN = -1;
 const PHYS_CK = { fence: 3, wall: 4, pane: 5, balustrade: 6, stairs: 7, door: 8 };
+const PHYS_PICK_CK = { fence: 3, wall: 4, pane: 5, balustrade: 6, stairs: 7, door: 8, trace: 9 };
+const TRACE_TAKES_RE = /_pressure_plate$|^glimmer_block$|^target_block$|^sun_gauge$|glimmer_(side_)?torch|hush_sensor/;
 
 export function physSyncTables(BLOCKS, orient, connectKind) {
   if (!hasPhys()) return false;
   if (physTablesN === BLOCKS.length) return true;
   const N = 65536;
-  const boxes = [];
+  const boxes = [], pickBoxes = [];
   const start = new Uint32Array(N + 1);
+  const pickStart = new Uint32Array(N + 1);
   const kind = new Uint8Array(N);
+  const pickKind = new Uint8Array(N);
+  const pickFl = new Uint8Array(N);
   const nb = new Uint8Array(N);
   const extra = new Uint8Array(N);
   const of0 = orient?.ORIENT_FIRST ?? 1e9, of1 = orient?.ORIENT_LAST ?? -1, oBase = orient?.BASE;
 
   for (let id = 1; id < BLOCKS.length && id < N; id++) {
     start[id] = boxes.length / 6;
+    pickStart[id] = pickBoxes.length / 6;
     const d = BLOCKS[id]; if (!d) continue;
+    const ck = connectKind(d);
     let nf = 0;
     if (d.opaque && d.solid && d.shape === 'cube') nf |= 1;
     if (d.gate) nf |= d.gate.axis === 0 ? 2 : 4;
     if (d.balPost) nf |= 8;
+    if (d.lever || d.button || TRACE_TAKES_RE.test(d.name || '') || (d.circuit && /relay|gauge|watcher/.test(d.circuit))) nf |= 16;
+    if (ck === 'trace') nf |= 32;
     nb[id] = nf;
-    if (!d.solid) continue;
-    const ck = connectKind(d);
+
+    let pf = 0;
+    if (d.liquid) pf |= 1;
+    if (d.solid) pf |= 2;
+    pickFl[id] = pf;
+
+    // Pick boxes (for DDA raycast: applies to solid AND non-solid blocks)
+    const pk = ck && d.shape === 'boxes' && PHYS_PICK_CK[ck] ? PHYS_PICK_CK[ck] : 0;
+    if (pk) {
+      pickKind[id] = pk;
+      if (pk === 8 && d.boxes) for (const q of d.boxes) pickBoxes.push(q[0] / 16, q[1] / 16, q[2] / 16, q[3] / 16, q[4] / 16, q[5] / 16);
+    } else if (d.shape === 'cross') {
+      pickKind[id] = 1;
+    } else if (d.shape === 'boxes' && d.boxes) {
+      pickKind[id] = 2;
+      for (const q of d.boxes) pickBoxes.push(q[0] / 16, q[1] / 16, q[2] / 16, q[3] / 16, q[4] / 16, q[5] / 16);
+    } else {
+      pickKind[id] = 0;
+    }
+
+    if (!d.solid) {
+      // Non-solid doors/stairs don't exist in practice, but fill extra if needed
+      continue;
+    }
     const k = ck && PHYS_CK[ck] ? PHYS_CK[ck] : 0;
     if (k) {
       kind[id] = k;
@@ -735,10 +767,11 @@ export function physSyncTables(BLOCKS, orient, connectKind) {
       kind[id] = 1;
     }
   }
-  const endBox = boxes.length / 6;
-  for (let id = BLOCKS.length; id <= N; id++) start[id] = endBox;
+  const endBox = boxes.length / 6, endPickBox = pickBoxes.length / 6;
+  for (let id = BLOCKS.length; id <= N; id++) { start[id] = endBox; pickStart[id] = endPickBox; }
 
   const boxPtr = X.phys_boxes_alloc(endBox);
+  const pickBoxPtr = X.phys_pick_boxes_alloc ? X.phys_pick_boxes_alloc(endPickBox) : 0;
   const basePtr = X.phys_base_ptr(), kindPtr = X.phys_kind_ptr(), nbPtr = X.phys_nb_ptr(), exPtr = X.phys_extra_ptr(), stPtr = X.phys_box_start_ptr();
   const base = new Uint16Array(mem.buffer, basePtr, N);
   for (let id = 0; id < N; id++) base[id] = (id >= of0 && id <= of1 && oBase?.[id] !== undefined) ? oBase[id] : id;
@@ -747,6 +780,13 @@ export function physSyncTables(BLOCKS, orient, connectKind) {
   new Uint8Array(mem.buffer, exPtr, N).set(extra);
   new Uint32Array(mem.buffer, stPtr, N + 1).set(start);
   if (boxes.length) new Float64Array(mem.buffer, boxPtr, boxes.length).set(boxes);
+  if (X.phys_pick_kind_ptr) {
+    const pkPtr = X.phys_pick_kind_ptr(), pfPtr = X.phys_pick_fl_ptr(), psPtr = X.phys_pick_box_start_ptr();
+    new Uint8Array(mem.buffer, pkPtr, N).set(pickKind);
+    new Uint8Array(mem.buffer, pfPtr, N).set(pickFl);
+    new Uint32Array(mem.buffer, psPtr, N + 1).set(pickStart);
+    if (pickBoxes.length) new Float64Array(mem.buffer, pickBoxPtr, pickBoxes.length).set(pickBoxes);
+  }
   physTablesN = BLOCKS.length;
   return true;
 }
@@ -810,22 +850,32 @@ function physFillSection(world, cx, cy, cz) {
   }
 }
 
+let physViewBuf = null, physOutView = null, physRayView = null, physMetaView = null;
+function physViews() {
+  const b = mem.buffer;
+  if (b !== physViewBuf) {
+    const op = X.phys_out_f64_ptr(), rp = X.phys_ray_out_ptr(), mp = X.phys_meta_ptr();
+    physViewBuf = mem.buffer;
+    physOutView = new Float64Array(physViewBuf, op, 4);
+    physRayView = new Float64Array(physViewBuf, rp, 13);
+    physMetaView = new Int32Array(physViewBuf, mp, 4);
+  }
+}
+
 export function physMove(world, e, dx, dy, dz, stepHeight, BLOCKS, orient, connectKind) {
   physSyncTables(BLOCKS, orient, connectKind);
   if (!physBindWorld(world)) return null;
   for (let guard = 0; guard < 64; guard++) {
     const status = X.phys_move(e.pos.x, e.pos.y, e.pos.z, e.w, e.h, dx, dy, dz, stepHeight, e.onGround ? 1 : 0);
     if (status === 0) {
-      const op = X.phys_out_f64_ptr();
-      const out = new Float64Array(mem.buffer, op, 4);
-      e.pos.x = out[0]; e.pos.y = out[1]; e.pos.z = out[2];
-      const fl = out[3] | 0;
+      physViews();
+      e.pos.x = physOutView[0]; e.pos.y = physOutView[1]; e.pos.z = physOutView[2];
+      const fl = physOutView[3] | 0;
       return { hitX: !!(fl & 1), hitY: !!(fl & 2), hitZ: !!(fl & 4), onGround: !!(fl & 8) };
     }
     if (status === 2) return null; // unloaded cell: delegate to JS unloadedAir / PHYS.lodLeft
-    const mp = X.phys_meta_ptr();
-    const meta = new Int32Array(mem.buffer, mp, 4);
-    physFillSection(world, meta[1], meta[2], meta[3]);
+    physViews();
+    physFillSection(world, physMetaView[1], physMetaView[2], physMetaView[3]);
   }
   return null;
 }
@@ -836,15 +886,46 @@ export function physBoxFree(world, x0, y0, z0, x1, y1, z1, BLOCKS, orient, conne
   for (let guard = 0; guard < 64; guard++) {
     const status = X.phys_box_free(x0, y0, z0, x1, y1, z1);
     if (status === 0) {
-      const op = X.phys_out_f64_ptr();
-      return new Float64Array(mem.buffer, op, 1)[0] > 0.5;
+      physViews();
+      return physOutView[0] > 0.5;
     }
     if (status === 2) return null;
-    const mp = X.phys_meta_ptr();
-    const meta = new Int32Array(mem.buffer, mp, 4);
-    physFillSection(world, meta[1], meta[2], meta[3]);
+    physViews();
+    physFillSection(world, physMetaView[1], physMetaView[2], physMetaView[3]);
   }
   return null;
+}
+
+export function physRaycast(world, o, d, maxDist, filter, BLOCKS, orient, connectKind) {
+  physSyncTables(BLOCKS, orient, connectKind);
+  if (!physBindWorld(world)) return undefined;
+  const fmode = filter?._rayMode | 0;
+  let status = X.phys_ray_cast(o.x, o.y, o.z, d.x, d.y, d.z, maxDist, fmode);
+  for (let guard = 0; guard < 512; guard++) {
+    if (status === 0) {
+      physViews();
+      if (physRayView[0] < 0.5) return null;
+      const rawId = physRayView[4] | 0, id = physRayView[5] | 0;
+      return {
+        x: physRayView[1] | 0, y: physRayView[2] | 0, z: physRayView[3] | 0,
+        id, rawId, def: BLOCKS[rawId],
+        n: [physRayView[7], physRayView[8], physRayView[9]],
+        t: physRayView[6],
+        p: [physRayView[10], physRayView[11], physRayView[12]],
+      };
+    }
+    physViews();
+    if (status === 1) {
+      physFillSection(world, physMetaView[1], physMetaView[2], physMetaView[3]);
+      status = X.phys_ray_step(0);
+    } else if (status === 3) {
+      const raw = physMetaView[1], base = physMetaView[2];
+      status = X.phys_ray_step(filter(BLOCKS[raw], base) ? 1 : 0);
+    } else {
+      return undefined;
+    }
+  }
+  return undefined;
 }
 
 // ---------- Home Aura Field (core/src/aura.rs) ----------

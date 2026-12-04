@@ -5,7 +5,7 @@
 import { BLOCKS, ITEMS, BY_NAME as B } from './blocks.js';
 import * as OR from './orient.js';
 import * as core from './core/core.js';
-import { raycast } from './physics.js';
+import { raycast, RAY_LIQUID_OR_SOLID } from './physics.js';
 import { system } from './registry.js';
 
 const H4 = [[1, 0], [-1, 0], [0, 1], [0, -1]];
@@ -249,7 +249,7 @@ const bucket = ITEMS[B.bucket];
 if (bucket && !bucket.onUse) bucket.onUse = ({ game }) => {
   const p = game.player, dir = game.target?.().dir;
   if (!dir || !game.camera) return;
-  const lh = raycast(game.world, game.camera.position, dir, 5, (d) => d.liquid || d.solid);
+  const lh = raycast(game.world, game.camera.position, dir, 5, RAY_LIQUID_OR_SOLID);
   if (!lh) return;
   let fluid = lh.def.fluid;
   if (!fluid && isWaterlogged(game, lh.x, lh.y, lh.z)) { setWaterlogged(game, lh.x, lh.y, lh.z, false); fluid = 'water'; }
