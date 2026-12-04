@@ -1,0 +1,236 @@
+diff --git a/src/main.js b/src/main.js
+index 2988f38..0e40fba 100644
+--- a/src/main.js
++++ b/src/main.js
+@@ -18,6 +18,7 @@ import { Audio } from './audio.js';
+ import { UI } from './ui.js';
+ import { Advancements } from './advancements.js';
+ import { Post } from './post.js';
++import { Perf } from './perf.js';
+ import { applyNames } from './names.js';
+ import * as WGNS from './worldgen.js';
+ import { LORE } from './story.js';
+@@ -31,7 +32,7 @@ class Events {
+   emit(e, ...a) { for (const f of this.h[e] || []) try { f(...a); } catch (err) { console.error(err); } }
+ }
+ 
+-const DEFAULT_SETTINGS = { rd: 8, fov: 70, sens: 1, vol: 0.7, music: 0.35, vibrance: 1.15, bloom: 0.5, gui: 2, bob: true, clouds: true };
++const DEFAULT_SETTINGS = { scale: 1, rd: 8, fov: 70, sens: 1, vol: 0.7, music: 0.35, vibrance: 1.15, bloom: 0.5, gui: 2, bob: true, clouds: true };
+ 
+ class Game {
+   constructor() {
+@@ -45,7 +46,7 @@ class Game {
+     try { Object.assign(this.settings, JSON.parse(localStorage.getItem('ew-settings') || '{}')); } catch {}
+     const canvas = document.getElementById('c');
+     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
+-    this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
++    this.renderer.setPixelRatio(1);   // set from settings.scale in applySettings
+     this.renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
+     this.scene = new THREE.Scene();
+     this.camera = new THREE.PerspectiveCamera(70, 1, 0.05, 1000);
+@@ -55,6 +56,9 @@ class Game {
+     this.composer = new EffectComposer(this.renderer);
+     this.composer.addPass(new RenderPass(this.scene, this.camera));
+     this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.5, 0.35, 0.97);
++    // bloom was ~75% of the GPU frame on an M1 (metrics, 2026-11-26): run it at a quarter of the resolution
++    // per axis-pair (glow is soft anyway) - 4x fewer pixels in every mip
++    { const bs = this.bloom.setSize.bind(this.bloom); this.bloom.setSize = (w, h) => bs(Math.max(1, w >> 1), Math.max(1, h >> 1)); }
+     this.composer.addPass(this.bloom);
+     this.post = new Post(this.composer);
+     // hand / held item overlay
+@@ -90,6 +94,7 @@ class Game {
+     this.mods.start();
+     if (new URLSearchParams(location.search).has('debug')) this.ui.setDebug(true);
+     this.last = performance.now(); this.acc = 0;
++    this.perf = new Perf(this); this.perf.instrument(this.renderer, this.composer);
+     requestAnimationFrame(t => this.frame(t));
+     const q = new URLSearchParams(location.search);
+     const last = (() => { try { return sessionStorage.getItem('ew-last-world'); } catch { return null; } })();
+@@ -109,7 +114,14 @@ class Game {
+     setInterval(async () => {
+       try {
+         const v = (await (await fetch('version.txt', { cache: 'no-store' })).text()).trim();
+-        if (v && v !== this.version && !this.ui.open) { await this.saveWorld(); location.reload(); }
++        // never interrupt play: a small glyph appears; the player chooses when to step into the new version
++        if (v && v !== this.version && !this.updateEl) {
++          const b = this.updateEl = document.createElement('div');
++          b.textContent = '⟳'; b.title = v;
++          b.style.cssText = 'position:fixed;right:8px;bottom:18px;z-index:99;font:20px ui-monospace,monospace;color:#ffb347;cursor:pointer;text-shadow:0 0 8px #ff7a20;pointer-events:auto';
++          b.onclick = async () => { await this.saveWorld(); location.reload(); };
++          document.body.appendChild(b);
++        }
+       } catch {}
+     }, 20000);
+   }
+@@ -144,6 +156,7 @@ class Game {
+   applySettings() {
+     const s = this.settings;
+     this.world.rd = s.rd; this.camera.fov = s.fov;
++    if (this.renderer.getPixelRatio() !== s.scale) { this.renderer.setPixelRatio(s.scale); this.resize?.(); }
+     this.world.uniforms.fogFar.value = s.rd * 16 - 4; this.world.uniforms.fogNear.value = s.rd * 16 * 0.55;
+     this.world.uniforms.vibrance.value = s.vibrance;
+     this.bloom.strength = s.bloom; this.bloom.enabled = s.bloom > 0.01;
+@@ -290,12 +303,17 @@ class Game {
+     let dt = (t - this.last) / 1000; this.last = t;
+     if (dt > 0.25) dt = 0.25;
+     this.fps = this.fps * 0.95 + (1 / Math.max(dt, 1e-3)) * 0.05;
++    this.perf.begin();
+     this.world.pump(this.player.frozen ? 14 : 4);
++    this.perf.lap('pump');
+     if (this.playing) {
+       this.acc += dt;
+       while (this.acc >= 0.05) { this.acc -= 0.05; this.tick(); }
+     }
++    this.perf.lap('tick');
+     this.render(dt, this.acc / 0.05);
++    this.perf.lap('render');
++    this.perf.end(dt * 1000);
+   }
+   tick() {
+     const p = this.player, w = this.world;
+diff --git a/src/post.js b/src/post.js
+index 4f251c6..72481c8 100644
+--- a/src/post.js
++++ b/src/post.js
+@@ -19,15 +19,15 @@ void main(){
+   vec3 c = texture2D(tDiffuse, vUv).rgb;
+   // god rays: march toward the sun and gather the bright sky that leaks between leaves, peaks and clouds
+   if (sunOn > 0.01) {
+-    vec2 dir = (sunUV - vUv) / 28.0;
++    vec2 dir = (sunUV - vUv) / 12.0;
+     vec2 p = vUv; float acc = 0.0, w = 1.0;
+-    for (int i = 0; i < 28; i++) {
++    for (int i = 0; i < 12; i++) {
+       p += dir;
+       vec3 s = texture2D(tDiffuse, clamp(p, 0.0, 1.0)).rgb;
+-      acc += smoothstep(0.75, 1.1, luma(s)) * w; w *= 0.95;
++      acc += smoothstep(0.75, 1.1, luma(s)) * w; w *= 0.9;
+     }
+     float fall = 1.0 - smoothstep(0.0, 0.9, length((vUv - sunUV) * vec2(aspect, 1.0)));
+-    c += sunTint * acc / 28.0 * shafts * sunOn * fall * 2.0;
++    c += sunTint * acc / 12.0 * shafts * sunOn * fall * 2.0;
+   }
+   // split tone: warm light, cool shade
+   float l = luma(c);
+diff --git a/src/sky.js b/src/sky.js
+index 7ff36f9..d0d12df 100644
+--- a/src/sky.js
++++ b/src/sky.js
+@@ -13,16 +13,17 @@ float vnoise(vec3 x){
+   return mix(mix(mix(h3(i), h3(i + vec3(1,0,0)), f.x), mix(h3(i + vec3(0,1,0)), h3(i + vec3(1,1,0)), f.x), f.y),
+              mix(mix(h3(i + vec3(0,0,1)), h3(i + vec3(1,0,1)), f.x), mix(h3(i + vec3(0,1,1)), h3(i + vec3(1,1,1)), f.x), f.y), f.z);
+ }
+-float fbm(vec3 p){ float a = 0.5, s = 0.0; for (int i = 0; i < 5; i++) { s += a * vnoise(p); p = p * 2.03 + vec3(1.7, 9.2, 3.1); a *= 0.5; } return s; }
++float fbm(vec3 p){ float a = 0.5, s = 0.0; for (int i = 0; i < 3; i++) { s += a * vnoise(p); p = p * 2.03 + vec3(1.7, 9.2, 3.1); a *= 0.5; } return s; }
+ const float C0 = 420.0, C1 = 560.0;
+ float density(vec3 p){
++  p = floor(p / 8.0) * 8.0 + 4.0;                                              // pixel-art clouds: 8-block cells
+   vec3 q = p * 0.0022 + vec3(time * 0.004, 0.0, time * 0.0015);
+   float cover = 0.52 + 0.12 * sin(p.x * 0.00025 + 1.3) * cos(p.z * 0.0002);   // weather fronts: clear and overcast regions
+   float base = fbm(q);
+   float hgt = (p.y - C0) / (C1 - C0);
+   float profile = smoothstep(0.0, 0.18, hgt) * smoothstep(1.0, 0.45, hgt);   // flat bottoms, billowing tops
+   float d = (base - (1.0 - cover)) * 2.4 * profile;
+-  d -= (1.0 - fbm(q * 3.1 + 4.0)) * 0.22;                                      // eroded wisps
++  d -= (1.0 - vnoise(q * 3.1 + 4.0)) * 0.22;                                    // eroded wisps (one octave)
+   return clamp(d, 0.0, 1.0);
+ }
+ void main(){
+@@ -31,12 +32,8 @@ void main(){
+   vec3 c = mix(horizon, top, pow(t, 0.8));
+   float s = max(dot(d, sunDir), 0.0);
+   c += sunCol * (pow(s, 6.0) * 0.35 + pow(s, 64.0) * 0.6 + pow(s, 900.0) * 3.0);
+-  if (stars > 0.0 && d.y > 0.0) {
+-    vec3 q = floor(d * 220.0);
+-    float r = h(q);
+-    if (r > 0.9965) c += vec3(0.9, 0.95, 1.0) * stars * (0.6 + 0.4 * sin(time * 2.0 + r * 80.0));
+-  }
+-  if (cloudOn > 0.5 && abs(d.y) > 0.001) {
++
++  if (cloudOn > 0.5 && d.y > 0.015) {
+     float ta = (C0 - camPos.y) / d.y, tb = (C1 - camPos.y) / d.y;
+     float t0 = max(min(ta, tb), 0.0), t1 = max(ta, tb);
+     if (t1 > 0.0) {
+@@ -50,11 +47,12 @@ void main(){
+         vec3 p = camPos + d * (t0 + (float(i) + jitter) * dt);
+         float den = density(p);
+         if (den > 0.002) {
+-          float toward = density(p + sunDir * 40.0) + density(p + sunDir * 110.0) * 0.6;
++          float toward = density(p + sunDir * 60.0) * 1.4;
+           float light = exp(-toward * 2.2);
+           float powder = 1.0 - exp(-den * 4.0);                                  // dark edges, bright cores toward the sun
+           float phase = 0.6 + 0.9 * pow(max(dot(d, sunDir), 0.0), 8.0);          // silver lining
+-          vec3 col = mix(cloudShade, cloudLit * phase, light * mix(0.6, 1.0, powder));
++          float band = floor(light * mix(0.6, 1.0, powder) * 4.0 + 0.5) / 4.0;   // four flat light bands
++          vec3 col = mix(cloudShade, cloudLit * phase, band);
+           float a = den * dt * 0.018;
+           acc += col * a * trans; trans *= exp(-a * 1.6);
+         }
+@@ -77,7 +75,7 @@ export class Sky {
+     this.u = { top: { value: new THREE.Color() }, horizon: { value: new THREE.Color() }, sunDir: { value: new THREE.Vector3(0, 1, 0) },
+       sunCol: { value: new THREE.Color(1, 0.9, 0.7) }, stars: { value: 0 }, time: { value: 0 },
+       camPos: { value: new THREE.Vector3() }, cloudLit: { value: new THREE.Color(1, 1, 1) }, cloudShade: { value: new THREE.Color(0.5, 0.55, 0.65) },
+-      cloudOn: { value: 1 }, cloudSteps: { value: 28 } };
++      cloudOn: { value: 1 }, cloudSteps: { value: 8 } };
+     this.dome = new THREE.Mesh(new THREE.SphereGeometry(400, 24, 16), new THREE.ShaderMaterial({ uniforms: this.u, vertexShader: SKY_V, fragmentShader: SKY_F, side: THREE.BackSide, depthWrite: false }));
+     this.dome.renderOrder = -10; this.dome.frustumCulled = false;
+     scene.add(this.dome);
+@@ -103,6 +101,25 @@ export class Sky {
+     this.clouds.rotation.x = -Math.PI / 2; tex.repeat.set(1, 1);
+     this.clouds.visible = false; // the old flat layer; clouds are raymarched in the sky shader now
+     this.out = { fog: new THREE.Color(), skyLight: new THREE.Color(), ambient: new THREE.Color(), daylight: 1 };
++    // stars: fixed points on a sphere, square pixels, no twinkle; the field turns slowly with the time of night
++    const N = 1500, sp = new Float32Array(N * 3), sc = new Float32Array(N * 3), ss = new Float32Array(N);
++    let seed = 1234567; const rnd = () => ((seed = Math.imul(seed ^ (seed >>> 15), 2246822519) ^ Math.imul(seed + 0x6d2b79f5, 3266489917)) >>> 0) / 4294967296;
++    for (let i = 0; i < N; i++) {
++      const u = rnd() * 2 - 1, th = rnd() * Math.PI * 2, r = Math.sqrt(1 - u * u);
++      sp.set([r * Math.cos(th) * 350, u * 350, r * Math.sin(th) * 350], i * 3);
++      const b = 0.45 + rnd() ** 3 * 0.55, tint = rnd();
++      sc.set(tint < 0.15 ? [b * 0.8, b * 0.88, b] : tint < 0.27 ? [b, b * 0.9, b * 0.72] : [b, b, b], i * 3);
++      ss[i] = rnd() < 0.08 ? 3 : rnd() < 0.35 ? 2 : 1;
++    }
++    const sg = new THREE.BufferGeometry();
++    sg.setAttribute('position', new THREE.BufferAttribute(sp, 3)); sg.setAttribute('color', new THREE.BufferAttribute(sc, 3)); sg.setAttribute('px', new THREE.BufferAttribute(ss, 1));
++    this.starU = { fade: { value: 0 }, ratio: { value: 1 } };
++    this.stars = new THREE.Points(sg, new THREE.ShaderMaterial({
++      uniforms: this.starU, vertexColors: true, transparent: true, depthWrite: false,
++      vertexShader: `attribute float px; uniform float ratio; varying vec3 vC; void main(){ vC = color; gl_PointSize = floor(px * ratio + 0.5); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); gl_Position.z = gl_Position.w * 0.9999; }`,
++      fragmentShader: `uniform float fade; varying vec3 vC; void main(){ gl_FragColor = vec4(vC, fade); }`,
++    }));
++    this.stars.renderOrder = -9; this.stars.frustumCulled = false; scene.add(this.stars);
+   }
+ 
+   // time: 0..24000 (0 = sunrise), returns lighting for the world shader
+@@ -120,6 +137,7 @@ export class Sky {
+       this.u.sunCol.value.setRGB(0, 0, 0); this.u.stars.value = M.stars || 0;
+       out.fog.setRGB(...M.fog); out.skyLight.setRGB(...M.skyLight); out.ambient.setRGB(...M.ambient);
+       out.daylight = dim === 2 ? 1 : 0;
++      if (this.starU) { this.starU.fade.value = dim === 2 ? 0.9 : 0; this.stars.position.copy(cam.position); }
+       return out;
+     }
+     const a = (time / 24000) * Math.PI * 2;
+@@ -133,7 +151,11 @@ export class Sky {
+     if (!dawnRestored) { top = lerp(top, [top[0] * 0.9 + 0.05, top[1] * 0.85, top[2] * 0.8], 0.25); }
+     this.u.top.value.setRGB(...top); this.u.horizon.value.setRGB(...hor);
+     this.u.sunCol.value.setRGB(1.0, 0.75 + day * 0.2, 0.45 + day * 0.4).multiplyScalar(Math.max(0, sunDir.y + 0.2));
+-    this.u.stars.value = Math.max(0, 1 - day * 1.6);
++    this.u.stars.value = 0;
++    this.starU.fade.value = Math.max(0, 1 - day * 1.6) * (dim === 0 ? 1 : 0);
++    this.starU.ratio.value = Math.max(1, Math.round(window.devicePixelRatio || 1) * 0.5 + 0.5);
++    this.stars.position.copy(cam.position);
++    this.stars.rotation.set(0.35, 0, a);                                          // turns with the night, tilted pole
+     out.fog.setRGB(...hor);
+     out.daylight = 0.12 + day * 0.88;
+     out.skyLight.setRGB(...lerp([0.55, 0.62, 0.95], [0.97, 0.95, 0.88], day)).lerp(new THREE.Color(1.1, 0.7, 0.45), dusk * 0.5);
+diff --git a/src/ui.js b/src/ui.js
+index f2deaa5..37811b8 100644
+--- a/src/ui.js
++++ b/src/ui.js
+@@ -593,6 +593,7 @@ export class UI {
+       inp.oninput = () => { s[key] = +inp.value; upd(); g.applySettings(); };
+       upd(); row.append(lab, inp); box.appendChild(row);
+     };
++    slider('Resolution', 'scale', 0.5, 2, 0.25, v => Math.round(v * 100) + '%');
+     slider('Render Distance', 'rd', 3, 16, 1, v => v + ' chunks');
+     slider('FOV', 'fov', 50, 110, 1);
+     slider('Mouse Sensitivity', 'sens', 0.2, 3, 0.05, v => Math.round(v * 100) + '%');
