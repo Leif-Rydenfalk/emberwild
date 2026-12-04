@@ -1,5 +1,7 @@
 // Swept AABB collision against block boxes, and voxel raycasting.
 import { BLOCKS } from './blocks.js';
+import * as OR from './orient.js';
+import * as core from './core/core.js';
 import { connectKind, collideFor, shapeBoxes } from './connect.js';   // fences and walls 1.5 high where they connect, stair corners, door hinges
 
 const FULL = [[0, 0, 0, 16, 16, 16]];
@@ -82,7 +84,8 @@ function clip(axis, n, bb, v) {
 function shift(bb, axis, v) { bb[axis] += v; bb[axis + 3] += v; }
 
 // Moves an entity { pos, w, h } by (dx,dy,dz) with collision. Returns flags.
-export function move(world, e, dx, dy, dz, stepHeight = 0) {
+// Uses 1:1 Rust/WASM (core/src/phys.rs) when loaded; falls back seamlessly to moveJS for unloaded chunks or ?core=js.
+export function moveJS(world, e, dx, dy, dz, stepHeight = 0) {
   const hw = e.w / 2;
   const bb = [e.pos.x - hw, e.pos.y, e.pos.z - hw, e.pos.x + hw, e.pos.y + e.h, e.pos.z + hw];
   const want = [dx, dy, dz];
@@ -106,11 +109,25 @@ export function move(world, e, dx, dy, dz, stepHeight = 0) {
   e.pos.x = (bb[0] + bb[3]) / 2; e.pos.y = bb[1]; e.pos.z = (bb[2] + bb[5]) / 2;
   return { hitX: dx !== want[0], hitY: dy !== want[1], hitZ: dz !== want[2], onGround: onGround || (want[1] < 0 && dy > want[1] + 1e-9 && dy !== want[1]) };
 }
+export function move(world, e, dx, dy, dz, stepHeight = 0) {
+  if (core.useWasm() && core.hasPhys()) {
+    const r = core.physMove(world, e, dx, dy, dz, stepHeight, BLOCKS, OR, connectKind);
+    if (r !== null) return r;
+  }
+  return moveJS(world, e, dx, dy, dz, stepHeight);
+}
 
-export function boxFree(world, x0, y0, z0, x1, y1, z1) {
+export function boxFreeJS(world, x0, y0, z0, x1, y1, z1) {
   const n = gather(world, [x0, y0, z0, x1, y1, z1]), Q = BOX;
   for (let i = 0, o = 0; i < n; i++, o += 6) if (Q[o + 3] > x0 && Q[o] < x1 && Q[o + 4] > y0 && Q[o + 1] < y1 && Q[o + 5] > z0 && Q[o + 2] < z1) return false;
   return true;
+}
+export function boxFree(world, x0, y0, z0, x1, y1, z1) {
+  if (core.useWasm() && core.hasPhys()) {
+    const r = core.physBoxFree(world, x0, y0, z0, x1, y1, z1, BLOCKS, OR, connectKind);
+    if (r !== null) return r;
+  }
+  return boxFreeJS(world, x0, y0, z0, x1, y1, z1);
 }
 
 // DDA voxel raycast; filter(def, id) says what counts as a hit.

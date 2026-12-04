@@ -10,6 +10,7 @@ pub mod mesh;
 pub mod mixer;
 pub mod nav;
 pub mod noise;
+pub mod phys;
 pub mod synth;
 pub mod tables;
 pub mod villagers;

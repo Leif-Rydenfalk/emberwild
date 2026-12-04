@@ -534,3 +534,164 @@ export function navSmooth(get, from, path, prof, BLOCKS, orient) {
   }
   return out;
 }
+
+// ---------- Swept AABB Entity Collision (core/src/phys.rs) ----------
+export const hasPhys = () => !!(X && X.phys_move && X.phys_box_free);
+
+let physTablesN = -1;
+const PHYS_CK = { fence: 3, wall: 4, pane: 5, balustrade: 6, stairs: 7, door: 8 };
+
+export function physSyncTables(BLOCKS, orient, connectKind) {
+  if (!hasPhys()) return false;
+  if (physTablesN === BLOCKS.length) return true;
+  const N = 65536;
+  const boxes = [];
+  const start = new Uint32Array(N + 1);
+  const kind = new Uint8Array(N);
+  const nb = new Uint8Array(N);
+  const extra = new Uint8Array(N);
+  const of0 = orient?.ORIENT_FIRST ?? 1e9, of1 = orient?.ORIENT_LAST ?? -1, oBase = orient?.BASE;
+
+  for (let id = 1; id < BLOCKS.length && id < N; id++) {
+    start[id] = boxes.length / 6;
+    const d = BLOCKS[id]; if (!d) continue;
+    let nf = 0;
+    if (d.opaque && d.solid && d.shape === 'cube') nf |= 1;
+    if (d.gate) nf |= d.gate.axis === 0 ? 2 : 4;
+    if (d.balPost) nf |= 8;
+    nb[id] = nf;
+    if (!d.solid) continue;
+    const ck = connectKind(d);
+    const k = ck && PHYS_CK[ck] ? PHYS_CK[ck] : 0;
+    if (k) {
+      kind[id] = k;
+      if (k === 7) {
+        let dir = 0, top = 0;
+        if (d.stairs) { dir = d.stairs.dir & 3; top = 0; }
+        else { const m = /_stairs_(top_)?([0-3])$/.exec(d.name || ''); if (m) { dir = (+m[2]) & 3; top = m[1] ? 1 : 0; } }
+        extra[id] = dir | (top << 2);
+      } else if (k === 8) {
+        extra[id] = (d.door.axis ? 1 : 0) | (d.door.open ? 2 : 0);
+        if (d.boxes) for (const q of d.boxes) boxes.push(q[0] / 16, q[1] / 16, q[2] / 16, q[3] / 16, q[4] / 16, q[5] / 16);
+      }
+      continue;
+    }
+    const bx = d.collide || (d.shape === 'boxes' ? d.boxes : null);
+    if (bx) {
+      kind[id] = 2;
+      for (const q of bx) boxes.push(q[0] / 16, q[1] / 16, q[2] / 16, q[3] / 16, q[4] / 16, q[5] / 16);
+    } else {
+      kind[id] = 1;
+    }
+  }
+  const endBox = boxes.length / 6;
+  for (let id = BLOCKS.length; id <= N; id++) start[id] = endBox;
+
+  const boxPtr = X.phys_boxes_alloc(endBox);
+  const basePtr = X.phys_base_ptr(), kindPtr = X.phys_kind_ptr(), nbPtr = X.phys_nb_ptr(), exPtr = X.phys_extra_ptr(), stPtr = X.phys_box_start_ptr();
+  const base = new Uint16Array(mem.buffer, basePtr, N);
+  for (let id = 0; id < N; id++) base[id] = (id >= of0 && id <= of1 && oBase?.[id] !== undefined) ? oBase[id] : id;
+  new Uint8Array(mem.buffer, kindPtr, N).set(kind);
+  new Uint8Array(mem.buffer, nbPtr, N).set(nb);
+  new Uint8Array(mem.buffer, exPtr, N).set(extra);
+  new Uint32Array(mem.buffer, stPtr, N + 1).set(start);
+  if (boxes.length) new Float64Array(mem.buffer, boxPtr, boxes.length).set(boxes);
+  physTablesN = BLOCKS.length;
+  return true;
+}
+
+let physWorld = null, physDim = 0, physChunksVer = -1;
+const physHooked = new WeakSet();
+
+export function physBindWorld(world) {
+  if (!world || !Array.isArray(world.blockListeners)) {
+    X.phys_clear_world();
+    physWorld = null; physDim = 0; physChunksVer = -1;
+    return false;
+  }
+  const dim = world.dim | 0, ver = world.chunks?.ver ?? 0;
+  if (world !== physWorld || dim !== physDim || ver !== physChunksVer) {
+    X.phys_clear_world();
+    physWorld = world; physDim = dim; physChunksVer = ver;
+  }
+  if (!physHooked.has(world)) {
+    physHooked.add(world);
+    world.blockListeners.push((x, y, z, old, b) => {
+      if (world === physWorld && X?.phys_set_cell) X.phys_set_cell(Math.floor(x), Math.floor(y), Math.floor(z), b | 0);
+    });
+  }
+  return true;
+}
+
+function physFillSection(world, cx, cy, cz) {
+  if (world?.section) {
+    const sec = world.section(cx << 4, cy << 4, cz << 4);
+    if (!sec) { X.phys_put_unloaded(cx, cy, cz); return; }
+    if (sec.uniform) { X.phys_put_uniform(cx, cy, cz, sec.id); return; }
+    const sp = X.phys_stage_ptr();
+    const stage = new Uint16Array(mem.buffer, sp, 4096);
+    sec.decode(stage, 0);
+    X.phys_put_raw(cx, cy, cz);
+    return;
+  }
+  const sp = X.phys_stage_ptr();
+  const stage = new Uint16Array(mem.buffer, sp, 4096);
+  const bx = cx << 4, by = cy << 4, bz = cz << 4;
+  const getter = world.getRaw ? (x, y, z) => world.getRaw(x, y, z) : (x, y, z) => world.get(x, y, z);
+  let i = 0, first = -2, same = true;
+  for (let ly = 0; ly < 16; ly++) {
+    const wy = by + ly;
+    for (let lz = 0; lz < 16; lz++) {
+      const wz = bz + lz;
+      for (let lx = 0; lx < 16; lx++) {
+        const id = getter(bx + lx, wy, wz);
+        const v = id < 0 ? 0xffff : (id & 0xffff);
+        if (i === 0) first = v; else if (same && v !== first) same = false;
+        stage[i++] = v;
+      }
+    }
+  }
+  if (same) {
+    if (first === 0xffff) X.phys_put_unloaded(cx, cy, cz);
+    else X.phys_put_uniform(cx, cy, cz, first);
+  } else {
+    X.phys_put_raw(cx, cy, cz);
+  }
+}
+
+export function physMove(world, e, dx, dy, dz, stepHeight, BLOCKS, orient, connectKind) {
+  physSyncTables(BLOCKS, orient, connectKind);
+  if (!physBindWorld(world)) return null;
+  for (let guard = 0; guard < 64; guard++) {
+    const status = X.phys_move(e.pos.x, e.pos.y, e.pos.z, e.w, e.h, dx, dy, dz, stepHeight, e.onGround ? 1 : 0);
+    if (status === 0) {
+      const op = X.phys_out_f64_ptr();
+      const out = new Float64Array(mem.buffer, op, 4);
+      e.pos.x = out[0]; e.pos.y = out[1]; e.pos.z = out[2];
+      const fl = out[3] | 0;
+      return { hitX: !!(fl & 1), hitY: !!(fl & 2), hitZ: !!(fl & 4), onGround: !!(fl & 8) };
+    }
+    if (status === 2) return null; // unloaded cell: delegate to JS unloadedAir / PHYS.lodLeft
+    const mp = X.phys_meta_ptr();
+    const meta = new Int32Array(mem.buffer, mp, 4);
+    physFillSection(world, meta[1], meta[2], meta[3]);
+  }
+  return null;
+}
+
+export function physBoxFree(world, x0, y0, z0, x1, y1, z1, BLOCKS, orient, connectKind) {
+  physSyncTables(BLOCKS, orient, connectKind);
+  if (!physBindWorld(world)) return null;
+  for (let guard = 0; guard < 64; guard++) {
+    const status = X.phys_box_free(x0, y0, z0, x1, y1, z1);
+    if (status === 0) {
+      const op = X.phys_out_f64_ptr();
+      return new Float64Array(mem.buffer, op, 1)[0] > 0.5;
+    }
+    if (status === 2) return null;
+    const mp = X.phys_meta_ptr();
+    const meta = new Int32Array(mem.buffer, mp, 4);
+    physFillSection(world, meta[1], meta[2], meta[3]);
+  }
+  return null;
+}
