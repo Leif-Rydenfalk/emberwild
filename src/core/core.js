@@ -967,3 +967,191 @@ export function auraEnclosure(world, qx, qy, qz, BLOCKS, orient, emanationOf, nA
   }
   return null;
 }
+
+// ---------- Fluids Simulation (core/src/fluids.rs) ----------
+export const hasFluids = () => !!(X && X.fluids_tick && X.fluids_lava_contact && X.fluids_flow_vector);
+
+let fluidsTablesN = -1;
+const FLUID_OP_BUF = new Int32Array(48);
+
+export function fluidsSyncTables(BLOCKS, B, orient, idFor) {
+  if (!hasFluids()) return false;
+  if (fluidsTablesN === BLOCKS.length) return true;
+  const N = 65536;
+  const fl = new Uint8Array(N);
+  const flow = new Uint8Array(N);
+  const flags = new Uint8Array(N);
+  const of0 = orient?.ORIENT_FIRST ?? 1e9, of1 = orient?.ORIENT_LAST ?? -1, oBase = orient?.BASE;
+
+  for (let id = 1; id < BLOCKS.length && id < N; id++) {
+    const d = BLOCKS[id]; if (!d) continue;
+    const f = d.fluid === 'water' ? 1 : d.fluid === 'lava' ? 2 : 0;
+    fl[id] = f;
+    flow[id] = (d.flow ?? 0) & 0xff;
+    let m = 0;
+    // passable(id, water) / passable(id, lava)
+    if (f) {
+      if (d.flow !== 0) m |= (f === 1 ? 1 : 2);
+    } else {
+      const rep = !!(d.replaceable || d.fire || d.shape === 'cross' || d.name === 'torch');
+      if (rep) {
+        m |= 2; // passable by lava
+        if (!(d.aquatic || d.name === 'kelp')) m |= 1; // passable by water
+      }
+    }
+    if (d.solid && !d.liquid) m |= 4;
+    if (d.bubble === 1) m |= 8;
+    else if (d.bubble === -1) m |= 16;
+    flags[id] = m;
+  }
+
+  const sp = new Uint16Array(28).fill(0xffff);
+  for (let l = 0; l <= 8; l++) {
+    const wi = idFor('water', l); if (wi !== undefined) sp[l] = wi & 0xffff;
+    const li = idFor('lava', l); if (li !== undefined) sp[9 + l] = li & 0xffff;
+  }
+  const setSp = (i, v) => { if (v !== undefined) sp[i] = v & 0xffff; };
+  setSp(18, B.obsidian); setSp(19, B.cobblestone); setSp(20, B.stone); setSp(21, B.abyssal_basalt);
+  setSp(22, B.ashsoil); setSp(23, B.packed_ice); setSp(24, B.soul_silt); setSp(25, B.magma_rock);
+  setSp(26, B.bubble_rise); setSp(27, B.bubble_sink);
+
+  const bp = X.fluids_base_ptr(), flp = X.fluids_fluid_ptr(), fwp = X.fluids_flow_ptr();
+  const fgp = X.fluids_flags_ptr(), spp = X.fluids_special_ptr();
+  const base = new Uint16Array(mem.buffer, bp, N);
+  for (let id = 0; id < N; id++) base[id] = (id >= of0 && id <= of1 && oBase?.[id] !== undefined) ? oBase[id] : id;
+  new Uint8Array(mem.buffer, flp, N).set(fl);
+  new Uint8Array(mem.buffer, fwp, N).set(flow);
+  new Uint8Array(mem.buffer, fgp, N).set(flags);
+  new Uint16Array(mem.buffer, spp, 28).set(sp);
+  fluidsTablesN = BLOCKS.length;
+  return true;
+}
+
+let fluidsWorld = null, fluidsDim = 0, fluidsChunksVer = -1;
+const fluidsHooked = new WeakSet();
+
+export function fluidsBindWorld(world) {
+  if (!world) return false;
+  if (!Array.isArray(world.blockListeners)) {
+    X.fluids_clear_world();
+    fluidsWorld = null; fluidsDim = 0; fluidsChunksVer = -1;
+    return false;
+  }
+  const dim = world.dim | 0, ver = world.chunks?.ver ?? 0;
+  if (world !== fluidsWorld || dim !== fluidsDim || ver !== fluidsChunksVer) {
+    X.fluids_clear_world();
+    fluidsWorld = world; fluidsDim = dim; fluidsChunksVer = ver;
+  }
+  if (!fluidsHooked.has(world)) {
+    fluidsHooked.add(world);
+    world.blockListeners.push((x, y, z, old, b) => {
+      if (world === fluidsWorld && X?.fluids_set_cell) X.fluids_set_cell(Math.floor(x), Math.floor(y), Math.floor(z), b | 0);
+    });
+  }
+  return true;
+}
+
+function fluidsFillSection(world, cx, cy, cz) {
+  if (world?.section) {
+    const sec = world.section(cx << 4, cy << 4, cz << 4);
+    if (!sec) { X.fluids_put_unloaded(cx, cy, cz); return; }
+    if (sec.uniform) { X.fluids_put_uniform(cx, cy, cz, sec.id); return; }
+    const sp = X.fluids_stage_ptr();
+    const stage = new Uint16Array(mem.buffer, sp, 4096);
+    sec.decode(stage, 0);
+    X.fluids_put_raw(cx, cy, cz, 1);
+    return;
+  }
+  const sp = X.fluids_stage_ptr();
+  const stage = new Uint16Array(mem.buffer, sp, 4096);
+  const bx = cx << 4, by = cy << 4, bz = cz << 4;
+  let i = 0, first = -2, same = true;
+  for (let ly = 0; ly < 16; ly++) {
+    const wy = by + ly;
+    for (let lz = 0; lz < 16; lz++) {
+      const wz = bz + lz;
+      for (let lx = 0; lx < 16; lx++) {
+        const id = world.get(bx + lx, wy, wz);
+        const v = id < 0 ? 0xffff : (id & 0xffff);
+        if (i === 0) first = v; else if (same && v !== first) same = false;
+        stage[i++] = v;
+      }
+    }
+  }
+  if (same) {
+    if (first === 0xffff) X.fluids_put_unloaded(cx, cy, cz);
+    else X.fluids_put_uniform(cx, cy, cz, first);
+  } else {
+    X.fluids_put_raw(cx, cy, cz, 0);
+  }
+}
+
+export function fluidsTick(world, x, y, z, dim, BLOCKS, B, orient, idFor) {
+  fluidsSyncTables(BLOCKS, B, orient, idFor);
+  if (!fluidsBindWorld(world)) return null;
+  for (let guard = 0; guard < 32; guard++) {
+    const status = X.fluids_tick(x | 0, y | 0, z | 0, dim | 0);
+    if (status === 0) {
+      const mp = X.fluids_meta_ptr(), op = X.fluids_ops_ptr();
+      const nOps = new Int32Array(mem.buffer, mp, 4)[1];
+      if (nOps > 0) FLUID_OP_BUF.set(new Int32Array(mem.buffer, op, nOps * 6));
+      return { nOps, ops: FLUID_OP_BUF };
+    }
+    if (status === 2) {
+      if (!world.section) X.fluids_clear_world();
+      return null;
+    }
+    const mp = X.fluids_meta_ptr();
+    const meta = new Int32Array(mem.buffer, mp, 4);
+    fluidsFillSection(world, meta[1], meta[2], meta[3]);
+  }
+  return null;
+}
+
+export function fluidsLavaContact(world, x, y, z, BLOCKS, B, orient, idFor) {
+  fluidsSyncTables(BLOCKS, B, orient, idFor);
+  if (!fluidsBindWorld(world)) return null;
+  for (let guard = 0; guard < 32; guard++) {
+    const status = X.fluids_lava_contact(x | 0, y | 0, z | 0);
+    if (status === 0) {
+      const mp = X.fluids_meta_ptr(), op = X.fluids_ops_ptr();
+      const nOps = new Int32Array(mem.buffer, mp, 4)[1];
+      if (nOps > 0) {
+        const ops = new Int32Array(mem.buffer, op, 6);
+        return { hardened: true, mat: ops[4] };
+      }
+      return { hardened: false, mat: 0 };
+    }
+    if (status === 2) {
+      if (!world.section) X.fluids_clear_world();
+      return null;
+    }
+    const mp = X.fluids_meta_ptr();
+    const meta = new Int32Array(mem.buffer, mp, 4);
+    fluidsFillSection(world, meta[1], meta[2], meta[3]);
+  }
+  return null;
+}
+
+export function fluidsFlowVector(world, x, y, z, BLOCKS, B, orient, idFor) {
+  fluidsSyncTables(BLOCKS, B, orient, idFor);
+  if (!fluidsBindWorld(world)) return undefined;
+  for (let guard = 0; guard < 32; guard++) {
+    const status = X.fluids_flow_vector(x | 0, y | 0, z | 0);
+    if (status === 0) {
+      const fp = X.fluids_flow_out_ptr();
+      const out = new Float64Array(mem.buffer, fp, 6);
+      if (out[0] < 0.5) return null;
+      const packed = out[5] | 0;
+      return { x: out[1], z: out[2], down: out[3] > 0.5, fluid: out[4] === 1 ? 'water' : 'lava', level: packed & 0xff, id: packed >> 8 };
+    }
+    if (status === 2) {
+      if (!world.section) X.fluids_clear_world();
+      return undefined;
+    }
+    const mp = X.fluids_meta_ptr();
+    const meta = new Int32Array(mem.buffer, mp, 4);
+    fluidsFillSection(world, meta[1], meta[2], meta[3]);
+  }
+  return undefined;
+}

@@ -8,6 +8,7 @@ pub mod acoustics;
 pub mod aura;
 pub mod cull;
 pub mod fields;
+pub mod fluids;
 pub mod light;
 pub mod mesh;
 pub mod mixer;

@@ -3,6 +3,8 @@
 // in node tests. Block ids come from content/fluids.js through def fields: def.fluid ('water'|'lava'),
 // def.flow (0 source, 1..7 flowing, 8 falling), def.bubble (1 rise, -1 sink).
 import { BLOCKS, ITEMS, BY_NAME as B } from './blocks.js';
+import * as OR from './orient.js';
+import * as core from './core/core.js';
 import { raycast } from './physics.js';
 import { system } from './registry.js';
 
@@ -80,6 +82,13 @@ function queue(game, x, y, z, delay) {
 
 // lava next to water hardens: source -> obsidian, flowing -> cobblestone; over ashsoil beside packed ice -> basalt
 export function lavaContact(game, x, y, z) {
+  if (!waterlogged.size && core.useWasm() && core.hasFluids()) {
+    const r = core.fluidsLavaContact(game.world, x, y, z, BLOCKS, B, OR, idFor);
+    if (r !== null) {
+      if (r.hardened) { harden(game, x, y, z, r.mat); return true; }
+      return false;
+    }
+  }
   const w = game.world, id = w.get(x, y, z);
   if (fluidOf(id) !== 'lava') return false;
   if (w.get(x, y - 1, z) === B.ashsoil) for (const [dx, dz] of H4) if (w.get(x + dx, y, z + dz) === B.packed_ice) { harden(game, x, y, z, B.abyssal_basalt); return true; }
@@ -110,6 +119,19 @@ function slopeDist(game, x, y, z, depth, from, max, fluid) {
 
 // one scheduled update of a fluid cell
 export function tickFluid(game, x, y, z) {
+  if (!waterlogged.size && core.useWasm() && core.hasFluids()) {
+    const res = core.fluidsTick(game.world, x, y, z, dimOf(game), BLOCKS, B, OR, idFor);
+    if (res !== null) {
+      const { nOps, ops } = res, w = game.world;
+      for (let i = 0; i < nOps; i++) {
+        const o = i * 6, kind = ops[o], ox = ops[o + 1], oy = ops[o + 2], oz = ops[o + 3], nid = ops[o + 4], oid = ops[o + 5];
+        if (kind === 1) w.set(ox, oy, oz, nid);
+        else if (kind === 2) { washAway(game, ox, oy, oz, oid); w.set(ox, oy, oz, nid); }
+        else if (kind === 3) harden(game, ox, oy, oz, nid);
+      }
+      return;
+    }
+  }
   const w = game.world, dim = dimOf(game);
   const id = w.get(x, y, z);
   if (id < 0) return;
@@ -180,6 +202,10 @@ export function tickFluid(game, x, y, z) {
 
 // flow direction at a cell (for currents): sum of level gradients toward weaker or empty neighbours
 export function flowVector(game, x, y, z) {
+  if (!waterlogged.size && core.useWasm() && core.hasFluids()) {
+    const r = core.fluidsFlowVector(game.world, x, y, z, BLOCKS, B, OR, idFor);
+    if (r !== undefined) return r;
+  }
   const f = fluidAt(game, x, y, z);
   if (!f) return null;
   const me = f.level === 8 ? 0 : f.level;
