@@ -1,6 +1,8 @@
 // Emberwild: game loop, input, interaction (mine/place/use/attack), block entities, portals,
 // random ticks, commands, saving.
 import { topProps, foodMulOf } from './itemprops.js';
+import * as MW from './magic/wire.js';   // magic/lore generator wiring; its generators lazy-load after the wasm core is up
+import { FOLK_HOOKS as _FH } from './mobs/folk.js';
 import { ready as coreReady } from './core/core.js';
 const coreBoot = coreReady();   // stream-compile core_bg.wasm in parallel with module init so buildAtlas + workers use WASM immediately
 import { endGatewayTick } from './systems/end_gateway.js';
@@ -1228,7 +1230,7 @@ class Game {
         const charge = BAL.attackCharge(this.atkT ?? 100, BAL.attackSpeedOf(d));
         this.atkT = 0;
         const bonus = damageBonus(s, ent.def);
-        let dmg = BAL.chargedDamage(BAL.attackDamageOf(d) + p.fx.damageAdd(BAL.attackDamageOf(d)), charge, bonus);
+        let dmg = BAL.chargedDamage(BAL.attackDamageOf(d) + p.fx.damageAdd(BAL.attackDamageOf(d)), charge, bonus) * MW.combatMul(s);   // deep props + rune-woven enchant (src/magic/wire.js)
         const crit = BAL.canCrit({ charge, onGround: p.onGround, falling: p.vel.y < 0, inWater: p.inWater, climbing: !!p.climbing, sprinting: p.sprint, flying: p.flying });
         if (crit) { dmg *= BAL.CRIT_MUL; this.audio.play('crit'); this.particles.crit(ent.pos.x, ent.pos.y + ent.h * 0.8, ent.pos.z); }
         this.lootBonus = s?.ench?.spoils || 0;
@@ -1583,7 +1585,7 @@ class Game {
       if (placed) be.mine = true;   // the player's own container (reseed carries it over; backups treat it as precious)
       if (!placed && be.slots) { const st = this.gen.stateAt?.(x, y, z, this.world.dim)?.slots; if (st) st.forEach((it, i) => { if (it && i < be.slots.length) be.slots[i] = { ...it }; }); }
       const loot = type === 'chest' && !placed ? this.gen.lootAt?.(x, y, z, this.world.dim) : null;
-      if (loot?.length) for (const it of loot) { let at = (it.slot ?? be.items.indexOf(null)) % 27; if (at < 0) continue; be.items[at] = { id: it.id, n: it.n, ...(it.dmg ? { dmg: it.dmg } : {}), ...(it.fr ? { fr: it.fr } : {}), ...(it.text ? { text: it.text } : {}), ...(it.title ? { title: it.title } : {}), ...(it.target ? { target: it.target } : {}), ...(it.ess ? { ess: it.ess } : {}), ...(Array.isArray(it.items) ? { items: it.items } : {}), ...(it.book ? { book: it.book } : {}), ...(it.ench ? { ench: it.ench } : {}) }; }   // worn loot keeps its wear; letters and charts keep their words; essence, baskets' contents and books come along
+      if (loot?.length) for (const it of loot) { let at = (it.slot ?? be.items.indexOf(null)) % 27; if (at < 0) continue; be.items[at] = { id: it.id, n: it.n, ...(it.dmg ? { dmg: it.dmg } : {}), ...(it.fr ? { fr: it.fr } : {}), ...(it.text ? { text: it.text } : {}), ...(it.title ? { title: it.title } : {}), ...(it.target ? { target: it.target } : {}), ...(it.ess ? { ess: it.ess } : {}), ...(Array.isArray(it.items) ? { items: it.items } : {}), ...(it.book ? { book: it.book } : {}), ...(it.ench ? { ench: it.ench } : {}), ...(it.dp ? { dp: it.dp } : {}), ...(it.pe ? { pe: it.pe } : {}), ...(it.name ? { name: it.name } : {}) }; }   // worn loot keeps its wear; letters and charts keep their words; essence, baskets' contents and books come along
       else if (type === 'chest' && !placed && this.isShrineChest(x, y, z)) this.fillLoot(be, x, y, z);
       if (type === 'chest' && !placed) for (const f of HOOKS.loot) f(this, be, x, y, z);   // books by place (src/magic/aura.js)
       if (type === 'chest' && !placed) furnishChestAt(this, be, x, y, z);   // its owner, keepsakes, a note, and every thing one of a kind (src/magic/chestlore.js)
@@ -2211,6 +2213,8 @@ else {
   const atlasCacheBoot = readBestAtlasCache(atlasFingerprint(true), atlasFingerprint(false)).catch(() => null);
   Promise.all([coreBoot.catch(() => false), atlasCacheBoot]).then(([, cachedAtlas]) => {
     window.game = new Game(cachedAtlas);
+    { const r0 = _FH.rep; _FH.rep = (s, v) => (r0?.(s, v) || 0) + MW.regardBonus(window.game); }   // what you carry shapes how villagers regard you
+    coreBoot.then(() => setTimeout(() => MW.load(), 2500)).catch(() => {});   // lazy: keeps boot light
     import('./net/client.js').then(m => m.install(globalThis.game)).catch(e => console.log('EW-net', e));   // multiplayer: connect glyph on the title (src/net)
     import('./mcimport.js').catch(e => console.log('EW-import', e));   // world import: glyph on the title (src/mcimport)
   });

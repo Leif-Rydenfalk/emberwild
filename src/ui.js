@@ -21,6 +21,7 @@ import { freshTip } from './magic/freshness.js';   // similar things bundle; eac
 import { PILE_PAGE, tidyPile, pileEmpty } from './pile.js';
 import { itemRarity, itemQuality, qualitySummary, QUALITY_NAMES, RARITY_NAMES5 } from './stacking.js';
 import { itemLines } from './tiplines.js';
+import * as MW from './magic/wire.js';   // magic/lore wiring: rune-weave, deep trade price, abilities screen
 import { GRAPHICS_PRESETS, GRAPHICS_ORDER } from './settings_baseline.js';
 import { effectRows, barTints } from './effectsview.js';
 import { areaStats } from './areastats.js';
@@ -2025,13 +2026,36 @@ export class UI {
         };
         bopts.appendChild(b);
       }
+      weave();
     };
     const bopts = $('div', 'ench-opts book-opts');
+    // rune-weave: the generated enchantment (Rust magic.rs via src/magic/wire.js), shaped by a catalyst; cost in levels + lapis
+    const wopts = $('div', 'ench-opts weave-opts'); let catalyst = 0;
+    const weave = () => {
+      wopts.innerHTML = '';
+      const st = slots[0], d = st && ITEMS[st.id];
+      if (!MW.loaded() || !st || !d || ITEMS[st.id].name === 'enchanted_book' || !MW.mods().P.available()) return;
+      const sel = $('select', 'weave-cat'); MW.catalysts().forEach((c, i) => { const op = $('option', '', esc(c)); op.value = i; sel.appendChild(op); }); sel.value = catalyst;
+      sel.onchange = () => { catalyst = +sel.value; weave(); };
+      const e = MW.previewEnchant(g, st, catalyst, 2, d), c = MW.enchantCost(e);
+      if (!e) return;
+      const can = p.mode === 'creative' || (p.level >= c.levels && (slots[1]?.n || 0) >= c.lapis);
+      const b = $('button', 'ench-btn weave-offer' + (can ? '' : ' off'), `<span class="en">✦ ${esc(e.title)} · ${esc(e.primary)}${e.secondary ? '/' + esc(e.secondary) : ''}${e.forgotten !== null ? ' · Forgotten' : ''}</span> <span class="dim">${e.runes.map(r => r.glyph).join('')} potency ${e.potency} · instability ${e.instability}${e.curses.length ? ' · ' + e.curses.length + ' curse' : ''}${e.synergies.length ? ' · ' + esc(e.synergies[0].name) : ''} · ${c.levels} lv</span>`);
+      b.onclick = () => {
+        if (!can || !slots[0]) return;
+        if (p.mode !== 'creative') { p.spendLevels ? p.spendLevels(c.levels) : (p.level -= c.levels); slots[1].n -= c.lapis; if (!slots[1].n) slots[1] = null; }
+        MW.applyEnchant(g, slots[0], catalyst, 2, d);
+        g.enchantSeed = nextSeed(g.enchantSeed); g.audio.play('enchant'); g.events.emit('flag', 'enchanted');
+        reroll(); scr.redraw(); this.refresh();
+      };
+      const ab = $('button', 'ench-btn weave-abil', 'Abilities'); ab.onclick = () => this.abilityScreen(st);
+      wopts.append(sel, b, ab);
+    };
     const itemG = this.grid(slots, 0, 1, 1, s => enchantability(ITEMS[s.id]) > 0 || ITEMS[s.id].name === 'enchanted_book', reroll);
     const lapG = this.grid(slots, 1, 1, 1, s => s.id === B.azurite, reroll);
     // the table's lore, and your own level on a gilt plaque (the HUD shows no number; here it is what the offers cost against)
     const shelf = $('div', 'dim ench-power', `<img src="${this.icon(B.bookshelf)}" style="height:1.4em;image-rendering:pixelated;vertical-align:middle"> ${esc(tableLore(ep ? ep.power : bookshelves, ep?.luck || 0, playerGrowth(p, ep?.magic || 0)))}<span class="plvl" title="your level">${p.level | 0}</span>`);
-    const row = $('div', 'ench-row'); const left = $('div', 'ench-left'); left.append(itemG, lapG); const col = $('div', 'ench-cols'); col.append(opts, bopts); row.append(left, col);
+    const row = $('div', 'ench-row'); const left = $('div', 'ench-left'); left.append(itemG, lapG); const col = $('div', 'ench-cols'); col.append(opts, bopts, wopts); row.append(left, col);
     redraws.push(itemG.redraw, lapG.redraw);
     if (hall?.rec?.S > 0) panel.append(stationTitle(this, hall.rec));   // a Study, a Library, a Holy hall ... and its meter
     panel.append(shelf, row, this.playerInvSection(redraws));
@@ -2047,6 +2071,20 @@ export class UI {
     };
     scr.onClose = () => { for (const s of slots) this.giveBack(s); };
     reroll();
+  }
+
+  // abilities of a held/enchanted stack, and the tradition's ability tree for its school (Rust magic.rs; src/magic/wire.js)
+  abilityScreen(stack = this.game.player.held?.()) {
+    const g = this.game, panel = $('div', 'panel abilities'), m = MW.abilityModel(g, stack);
+    panel.append($('h3', '', 'Abilities'));
+    if (!m.ready) { panel.append($('div', 'dim', 'The weave is still waking…')); return this.show(panel); }
+    const row = (a, extra = '') => $('div', 'abil-row', `<b>${esc(a.name)}</b> <span class="dim">${esc(a.kind)}${a.trigger ? ' · ' + esc(a.trigger) : ''} · ${esc(a.shape)} · ${a.cost} ${esc(a.resource)} · cd ${a.cooldown}s · power ${a.power}${a.mods.length ? ' · ' + esc(a.mods.join(', ')) : ''}${extra}</span>`);
+    panel.append($('div', 'dim', stack?.pe ? `${esc(stack.pe.t)} · ${esc(m.school)}` : 'This item carries no woven enchantment.'));
+    for (const a of m.own) panel.append(row(a));
+    panel.append($('h4', '', `Tradition: ${esc(m.tradition || '—')}`));
+    for (const a of m.tree) panel.append(row(a, a.prereq.length ? ` · needs #${a.prereq.join(', #')}` : ''));
+    if (m.nearestRuin && m.nearestRuin.distance < 1e6) panel.append($('div', 'dim', `Nearest ruin: dynasty ${m.nearestRuin.index}, ${Math.round(m.nearestRuin.distance)} blocks`));
+    return this.show(panel);
   }
 
   // two inputs and a name; the price is in levels and only shows as a number (X: too expensive)
@@ -2135,7 +2173,8 @@ export class UI {
       const debt = sid ? debtOf(g, sid) : 0, cLim = sid ? creditLimit(g, sid) : 0;
       const allOffers = [...(v.offers || []), ...(v._extraOffers || [])];
       allOffers.forEach((o) => {
-        const cost = price(o, v.rep || 0, o.hero || 0, { stage, grateful }), out = o.uses >= o.max;
+        MW.tradeStock(g, v, o, allOffers.indexOf(o), ITEMS[o.take.id]?.maxStack);
+        const cost = MW.tradeCost(price(o, v.rep || 0, o.hero || 0, { stage, grateful }), o, v), out = o.uses >= o.max;
         const outN = takeAmount(o, stage, grateful);
         const isEmerald = BY_NAME.lumen_shard !== undefined && o.give.id === BY_NAME.lumen_shard;
         const have1 = p.count(o.give.id), short = Math.max(0, cost - have1);

@@ -27,6 +27,7 @@ import { evilScatter } from './structgen/evil_decor.js';
 import './structgen/eye.js';   // thrown void eyes point to the nearest sanctum
 import './structgen/written.js';   // letters from chests can be read
 import { inscription } from './structgen/story.js';
+import { tabletAt as loreRuinTablet, lootAt as loreRuinLoot } from './lore/ruinsite.js';   // dynasty ruins (Rust chronicle)
 import { SCENE_LOOT } from './structgen/teach.js';
 import { makeEss } from './magic/essence.js';
 import { deepLootAt } from './deep/living.js';   // chests below the floor of the world (src/deep)
@@ -713,6 +714,7 @@ export class Structures {
 // ---------- public queries (main thread) ----------
 // Text shown by a tablet / reading stand at (x,y,z): short, worn, ambiguous.
 export function loreAt(x, y, z, dim = 0) {
+  if (dim === 0 && ACTIVE) { const lr = loreRuinTablet(ACTIVE.seed, x, z); if (lr) return lr; }
   if (dim === 0 && ACTIVE) { const u = underLoreAt(ACTIVE.gen, x, y, z); if (u) return u; }
   const s = ACTIVE ? ACTIVE.find(dim, x, z) : null;
   const kind = s ? (s.kind || s.type) : 'wild';
@@ -815,7 +817,9 @@ export function chestStoryAt(x, y, z, dim = 0) {
     story: st ? { names: st.names || null, who: st.who || null, event: st.event || null, state: st.state || null, ruin: st.ruin || null, age: st.age || null, living: !!st.living } : null,
   };
 }
-export function lootAt(x, y, z, dim = 0) { return lootFinish(lootParts(x, y, z, dim, !!LUCK_FN)); }
+export function lootAt(x, y, z, dim = 0) {
+  if (dim === 0 && ACTIVE) { const lr = loreRuinLoot(ACTIVE.seed, x, y, z); if (lr) return lr; }
+  return lootFinish(lootParts(x, y, z, dim, !!LUCK_FN)); }
 // lootAt in two halves (performance round 4): lootParts resolves the chest's place (a cold structure plan: up to seconds
 // for a castle) and can run in the sites worker (src/sitesworker.js loot); lootFinish asks the game's luck (the
 // player's aura, src/systems/parity/souls.js) and lays it on, here. Plain data in between.

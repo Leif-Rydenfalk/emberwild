@@ -10,6 +10,7 @@ import { BY_NAME as B, BLOCKS as BLOCK_DEFS } from './blocks.js';
 import { layoutSublayer } from './structgen/town.js';
 import { Structures, setActiveStructures, loreAt as _loreAt, lootAt as _lootAt, stateAt as _stateAt, chestStoryAt as _chestStoryAt, objectNear as _objectNear } from './structures.js';
 import { TP } from './terrain/params.js';
+import { stampChunk as loreRuinStamp } from './lore/ruinsite.js';   // lore ruins from the Rust chronicle (lazy: nothing computed until a chunk is near one)
 import { placeFeatures, featuresNear, Canvas as FCanvas } from './terrain/features.js';
 import * as COMPOSE from './terrain/compose/index.js';
 import { placeNetworks, networksNear, growthAt } from './terrain/crystal.js';
@@ -28,7 +29,7 @@ import * as flora from './flora.js';
 import * as BG from './terrain/biomes.js';
 import { genCore } from './terrain/gencore.js';   // Rust/WASM kernels (core/src/gen_*.rs): _baseRaw, the cave passes
 
-export const CW = 16, WORLD_H = 384, CH = WORLD_H, SEA = 120, GEN_VERSION = 22;   // 22: architecture pass: house approaches, porches, balconies, villas, cellar stairs, furnished rooms, castle rooms (2026-12-03); 21: the rift trap's dread sigil in rare deadly evil castles (2026-12-03); 20: wet sand at the waterline (2026-11-30)
+export const CW = 16, WORLD_H = 384, CH = WORLD_H, SEA = 120, GEN_VERSION = 23;   // 23: lore ruins from the Rust chronicle at dynasty coordinates (src/lore/ruinsite.js) (2026-12-04); 22: architecture pass: house approaches, porches, balconies, villas, cellar stairs, furnished rooms, castle rooms (2026-12-03); 21: the rift trap's dread sigil in rare deadly evil castles (2026-12-03); 20: wet sand at the waterline (2026-11-30)
 // GEN_VERSION 19 (2026-11-29, rendering owner: castles mismatch or miss pieces up close): chunks find each structure by its plan's true reach (structures.js reachOf / near(..., reach)), not its declared foot; small wayside castles had ~1,500 outer-wall and estate blocks never built
 // GEN_VERSION 11 (Leif 2026-11-29: "bump, I don't care about the saves, wipe it and let me keep the inventory"): new structure siting / composition everywhere
 // GEN_VERSION 13 (2026-11-29): tree log axes settle on the finished wood (flora/arbor.js settleAxes), no ring tiles along branches
@@ -679,6 +680,7 @@ export class WorldGen {
     if (roadsDrawn) roadClearPass(this, d, cx, cz, roadsDrawn);   // trees and plants off the roads, 3 blocks of headroom
     // structures
     this.st.place(d, 0, cx, cz);
+    loreRuinStamp(this, d, cx, cz, WORLD_H, SEA);   // dynasty ruins at their lore coordinates (src/lore/ruinsite.js)
     return d;
   }
 

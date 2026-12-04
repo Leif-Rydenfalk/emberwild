@@ -19,6 +19,7 @@ import { arrowHit } from './content/alchemy.js';
 import { litAt, openLight, lightRGBAt } from './sky.js';
 const DROPFIX = !/[?&]dropfix=0(&|$)/.test(globalThis.location?.search || '');   // hue-keeping readable floor + torch breathing: on by default (Leif: drops were pink / purple); ?dropfix=0 is the old per-channel floor
 import { flicker, FK, flickerSeed } from './flicker.js';   // drops in torch light breathe like the terrain's light (round 15)
+import * as MW from './magic/wire.js';   // deep-property loot (lazy WASM)
 import { rollLoot, beginDeath, deathTick } from './mobs/death.js';   // death by body type, loot where the body rests (README "Horror monsters")
 import { difficulty as diffOf, deepShade } from './spawns.js';
 
@@ -287,7 +288,7 @@ export class Entities {
       const ctx = { difficulty: diffOf(this.game), looting, rng: Math.random, game: this.game };
       for (const [id, n, extra] of rollLoot(e.def, e, ctx, mobDropCount)) {
         const u = (ITEMS[id]?.maxStack || 64) <= 1 ? stampIdentity({ id, n: 1 }, identSeed(this.game.seed | 0, e.pos.x, e.pos.y, e.pos.z, ((this.game.ticks | 0) ^ (e.id | 0)) & 0xffff, id), { place: `on the body of ${/^[aeiou]/i.test(e.type || '') ? 'an' : 'a'} ${String(e.def.display || e.type || 'beast').replace(/_/g, ' ').toLowerCase()}`, origin: e.def.undead || e.def.boss ? 'evil' : null, strong: !!e.def.boss }) : null;   // a unique drop is one of a kind (src/magic/identity.js)
-        loot.push([id, n, u?.ess ? { ...(extra || {}), ess: u.ess } : extra]);
+        { const ex0 = u?.ess ? { ...(extra || {}), ess: u.ess } : extra; loot.push([id, n, u ? MW.lootExtra(this.game, ex0, id, e.pos.x, e.pos.y, e.pos.z, { evil: e.def.undead || e.def.boss ? 1 : 0 }) : ex0]); }
       }
       // classic: experience only for a kill the player took part in (hit within the last 100 ticks), as orbs
       const g = this.game, credit = e.playerHitAt !== undefined && (g.ticks ?? 0) - e.playerHitAt <= PLAYER_KILL_WINDOW;

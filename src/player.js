@@ -1,6 +1,7 @@
 // Player: fixed 20 TPS movement physics (walk, sprint, sneak edge-guard, jump, swim, climb, fly),
 // survival stats and inventory.
 import { normalizeGive } from './itemprops.js';
+import { defenceMul } from './magic/wire.js';   // deep-property defence axis (lazy WASM, neutral until loaded)
 import * as THREE from '../vendor/three.module.js';
 import { BLOCKS, ITEMS, BY_NAME } from './blocks.js';
 import { move, boxFree } from './physics.js';
@@ -127,7 +128,7 @@ export class Player {
     // absorption. Mobs past danger 1 hit harder (dmgMul set at spawn, balance.js dangerMul).
     let dmg = amount * (attacker?.dmgMul || 1);
     if (!BAL.ARMOR_BYPASS.has(cause)) {
-      dmg = BAL.armorReduce(dmg, this.armorPoints(), this.armorToughness());
+      dmg = BAL.armorReduce(dmg, this.armorPoints(), this.armorToughness()) / defenceMul(this.armor);
       for (const a of this.armor) if (a) this.tried.wear.add(a.id);
       const wear = BAL.armorWear(amount);
       for (let i = 0; i < 4; i++) { const a = this.armor[i]; if (a && Math.random() < wearChance(a, true)) { a.dmg = (a.dmg || 0) + wear; if (a.dmg >= statDef(a).durability) this.armor[i] = null; } }

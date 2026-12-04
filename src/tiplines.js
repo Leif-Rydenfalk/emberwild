@@ -12,6 +12,7 @@ import { ITEMS, BY_NAME } from './blocks.js';
 import { EFFECTS } from './effects.js';
 import { itemLore } from './lore/voice.js';
 import { isPlainShelf } from './shelves.js';
+import { deepLines } from './magic/wire.js';
 import { ENCH_BY_KEY } from './enchant.js';
 import { unitsOf } from './magic/essence.js';
 import { identityLines } from './magic/identity.js';
@@ -122,6 +123,7 @@ export function effectLines(st, d) {
   L.push(...charmLines(st, d));
   for (const k in st.ench || {}) L.push(enchantLine(k, st.ench[k] | 0));
   for (const l of identityLines(st.ess?.i, d)) if (l.kind === 'good' || l.kind === 'bad' || l.kind === 'rare') L.push({ text: `${l.kind === 'bad' ? '▾' : '▴'} ${l.text}`, color: l.kind === 'bad' ? BAD : l.kind === 'rare' ? RARITY_TEXT[3] : GOOD });   // a found thing's own make and trait (src/magic/identity.js)
+  L.push(...deepLines(st));   // rune-woven enchantment, abilities, deep properties (src/magic/wire.js)
   if (!st.units) L.push(...essenceLines(st.ess));
   else if (st.aura) L.push(...essenceLines({ a: st.aura.a || st.aura }));
   for (const e of d.eatFx || []) { const [key, level, ticks, chance] = Array.isArray(e) ? e : [e.key, e.level, e.ticks, e.chance]; L.push(effectLine(key, level, ticks, chance)); }
