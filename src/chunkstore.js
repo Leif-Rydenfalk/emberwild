@@ -9,6 +9,7 @@
 
 export const SV = 4096;
 const SP = { 1: 3, 2: 2, 4: 1, 8: 0 };   // log2(voxels per byte)
+import { wasmEncodeSection, wasmDecodeSection } from './core/chunkwasm.js';
 
 export class Section {
   constructor(id = 0) { this.id = id; this.pal = null; this.n = 1; this.bits = 0; this.sp = 0; this.mask = 0; this.d = null; }
@@ -61,6 +62,7 @@ export class Section {
     const d = this.d;
     if (d === null) { out.fill(this.id, off, off + SV); return; }
     if (this.bits === 16) { out.set(d, off); return; }
+    if (wasmDecodeSection(this.bits, this.pal, d, out, off)) return;
     const pal = this.pal, b = this.bits, m = this.mask, per = 8 / b;
     if (b === 8) { for (let i = 0; i < SV; i++) out[off + i] = pal[d[i]]; return; }
     let i = off;
@@ -91,6 +93,14 @@ export class Section {
 const seen = new Int32Array(65536), slot = new Uint16Array(65536);
 let stamp = 0;
 export function buildSection(flat, off = 0) {
+  const w = wasmEncodeSection(flat, off);
+  if (w) {
+    if (w.bits === 0) return new Section(w.id);
+    const s = new Section(0);
+    if (w.bits === 16) { s._setBits(16); s.d = flat.slice(off, off + SV); s.pal = null; s.n = w.n; return s; }
+    s._setBits(w.bits); s.n = w.n; s.pal = w.pal; s.d = w.d;
+    return s;
+  }
   const first = flat[off];
   let i = off + 1;
   const end = off + SV;

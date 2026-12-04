@@ -3,6 +3,7 @@
 // A cold 1500-block tile of near() was 0.5-2.6 s of one frame on Leif's M1 (v0.53.65 tick:audio.far+caves); here it
 // costs nothing on the main thread. Only the matching sites come back, as plain data (no plans, no caches).
 import { SITE_RULES } from './siterules.js';
+import { genLoad } from './core/genwasm.js';
 import './blocks.js';
 import './gameplay_blocks.js';
 import * as WG from './worldgen.js';
@@ -49,6 +50,7 @@ function share(e, reach) {
 }
 self.onmessage = (e) => {
   const m = e.data;
+  if (m?.t === 'wasm') { if (m.gencore) genLoad(true, m.genModule || null, m.genHostHypot ?? null); return; }
   let out = null, err = null;
   try {
     SITE_RULES.v = m.siteRules || 0;

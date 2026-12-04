@@ -236,7 +236,7 @@ export class Lod {
   get farTiles() { let q = null; try { q = new URLSearchParams(location.search); } catch { q = null; } return !!this.game.world?.lvOn && !q?.has('nofartile'); }
   initMsg() {
     const im = this.game.world?._initMsg;
-    return { t: 'init', siteRules: SITE_RULES.v, seed: this.seed, epoch: this.epoch, imported: this.importedMeta(), colours: this.blockColours(), extraBlocks: im?.extraBlocks || [], texNames: im?.texNames || null, lv: this.farTiles, forest: !!this.forest?.on, wsides: /[?&]ringwsides\b/.test(location.search), ringWater: /[?&]ringwater=1\b/.test(location.search) };
+    return { t: 'init', siteRules: SITE_RULES.v, seed: this.seed, epoch: this.epoch, imported: this.importedMeta(), colours: this.blockColours(), extraBlocks: im?.extraBlocks || [], texNames: im?.texNames || null, lv: this.farTiles, forest: !!this.forest?.on, wsides: /[?&]ringwsides\b/.test(location.search), ringWater: /[?&]ringwater=1\b/.test(location.search), gencore: !!im?.gencore, genModule: im?.genModule || null, genHostHypot: im?.genHostHypot ?? null };
   }
   // average top / side colour of every block from the painted atlas (sent to the workers for structure cells)
   blockColours() {

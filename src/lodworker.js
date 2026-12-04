@@ -7,6 +7,7 @@
 // layers). Finished tiles and structure summaries are kept in IndexedDB (seed + GEN_VERSION), so a world
 // revisited shows its far terrain and castles at once.
 import { SITE_RULES } from './siterules.js';
+import { genLoad } from './core/genwasm.js';
 import * as WG from './worldgen.js';
 import { importSource } from './mcimport/blend.js';
 import { structureSteps, roadMask, setBlockColours, treeBoxes, streetTexels, siteList, siteKey, siteSections } from './lod/structures.js';
@@ -714,6 +715,7 @@ if (IS_WORKER) {
     if (m.t === 'init' && m.colours) { setBlockColours(m.colours); setTreeColours(m.colours); setForestColours(m.colours); }
     if (m.t === 'init') FOREST_CELL = m.forest ? 16 : 0;
     if (m.t === 'init') {
+      if (m.gencore) genLoad(true, m.genModule || null, m.genHostHypot ?? null);
       cur = null;
       setupBlocks(m.extraBlocks, m.texNames, !!m.lv); setWaterSides(!!m.wsides); ringWater = !!m.ringWater;                         // block ids and atlas tiles as the main thread has them
       if ((m.siteRules || 0) !== SITE_RULES.v || m.seed !== seed || m.imported !== undefined) { SITE_RULES.v = m.siteRules || 0; seed = m.seed; gen = new WG.WorldGen(seed); if (m.imported) gen.setImported?.(importSource(m.imported)); }   // far terrain over and round an imported world

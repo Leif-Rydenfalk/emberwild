@@ -6,6 +6,7 @@
 
 pub mod acoustics;
 pub mod aura;
+pub mod chunkcodec;
 pub mod cull;
 pub mod fields;
 pub mod fluids;
