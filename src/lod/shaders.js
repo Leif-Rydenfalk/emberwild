@@ -23,7 +23,8 @@ uniform highp sampler2DArray hmap;
 uniform highp sampler2D mask;
 uniform vec3 maskInfo;                    // chunk origin x, z, size
 uniform mat4 lodProj;
-uniform float fogNear, fogFar, sea, fogSky;
+uniform float fogNear, fogFar, sea, fogSky, skyTexOn;
+uniform sampler2D skyTex;
 uniform vec3 skyTop, skyHor, sunDir, sunCol, keyDir, keyRad, fogColor;
 uniform float hfog, hfogH, fogK, scatterK;
 #ifndef SPLIT_N
@@ -46,6 +47,10 @@ float hfogAmt(vec3 cam, vec3 p, float dens, float H){
 varying vec3 vWorld; varying float vFog; varying vec3 vSky; varying float vWet; varying float vDist;
 const int NC = ${N};
 vec3 skyAt(vec3 d) {
+  if (skyTexOn > 0.5) {
+    vec3 u = normalize(vec3(d.x, max(d.y, 0.0), d.z));
+    return texture2D(skyTex, vec2(atan(u.z, u.x) / 6.2831853 + 0.5, asin(clamp(u.y, -1.0, 1.0)) / 3.14159265 + 0.5)).rgb;
+  }
   float t = clamp(d.y * 1.6, 0.0, 1.0);                        // = sky.js SKY_F (horizon colour at and below 0)
   return mix(skyHor, skyTop, pow(t, 0.7)) + sunCol * pow(max(dot(d, sunDir), 0.0), 6.0) * 0.35;
 }
@@ -204,7 +209,11 @@ void main() {
   vTl = vec4(tile.xy, cs, tile.w);
   if (sm > 0.0) {
     float w0, w1, w2, w3;
-    vec3 cc = 0.25 * (colOf(n00, w0) + colOf(n10, w1) + colOf(n01, w2) + colOf(n11, w3));
+    vec3 c00 = colOf(n00, w0), c10 = colOf(n10, w1), c01 = colOf(n01, w2), c11 = colOf(n11, w3);
+    // keep water blue out of dry coastline / sea-stack corners so they never shade as glowing blue land at night
+    float dryN = (1.0 - w0) + (1.0 - w1) + (1.0 - w2) + (1.0 - w3);
+    vec3 cc = dryN > 0.5 ? (c00 * (1.0 - w0) + c10 * (1.0 - w1) + c01 * (1.0 - w2) + c11 * (1.0 - w3)) / dryN : 0.25 * (c00 + c10 + c01 + c11);
+    float cw = dryN > 0.5 ? 0.0 : 1.0;
     // round 10 (spec rule 3; QA: far mountains past ~300 blocks still read as smooth slopes): with colRay the tops-only surface
     // lies on the columns' envelope (the highest of the 4 floored tops at each corner: never under a column) and the fragment
     // shader marches the view ray down through the real columns from it (BOX_FRAG COLRAY): stepped tops and sides, the same
@@ -212,7 +221,7 @@ void main() {
     if (colRay > 0.5) cy = max(max(topOf(n00), topOf(n10)), max(topOf(n01), topOf(n11)));
     y = mix(y, cy, sm);
     vCol = mix(vCol, cc, sm);
-    wet = mix(wet, 0.25 * (w0 + w1 + w2 + w3), sm);
+    wet = mix(wet, cw, sm);
   }
   y -= skirt;
   finish(vec3(xz.x, y, xz.y), hide, wet);
@@ -407,6 +416,7 @@ void main() {
     }
   }
 #endif
+  bool isWater = vWet > 0.5;
 #ifdef COLRAY
   // round 10: the real block columns beyond the cube zone, at no triangle cost. From the envelope surface (BOX_VERT) the view
   // ray steps through the tile's columns (2D DDA over the height texture): the first column it meets is shaded with its own
@@ -414,11 +424,11 @@ void main() {
   // finds nothing within the steps keeps the envelope (silhouette edges: one column at most)
   bool colHit = false; vec3 colN = vec3(0.0, 1.0, 0.0);
   // round 11 (bounded for a weak GPU: Leif's M1): the march's length follows the column's size on screen (pxScale: far-pass
-  // pixels per radian). Under ~0.4 of a far pixel a column's steps cannot show and the envelope stays; under 1 / 2 pixels a
+  // pixels per radian). Under ~0.25 of a far pixel a column's steps cannot show and the envelope stays; under 1 / 2 pixels a
   // miss is at most a pixel or two, so 8 / 16 steps; 24 only where a column is 2+ pixels
   float colPx = vTl.z * pxScale / max(vDist, 1.0);
   int maxK = colPx >= 2.0 ? 24 : colPx >= 1.0 ? 16 : 8;
-  if (colRay > 0.5 && vSm > 0.0 && vWet < 0.5 && colPx > 0.4) {
+  if (colRay > 0.5 && vSm > 0.0 && vWet < 0.99 && colPx > 0.25) {
     float cs = vTl.z; int lay = int(abs(vTl.w) + 0.5) - (vTl.w < 0.0 ? 1 : 0);
     vec3 D = normalize(vWorld - cameraPosition), Pq = vWorld;
     vec2 g = (Pq.xz - vTl.xy) / cs, Dg = D.xz / cs;
@@ -435,14 +445,14 @@ void main() {
       if (Pq.y <= top + 1e-3) {                                   // entered this column below its top: its side; first: on its top, or the facet itself (the cube band)
         if (k > 0) { colHit = true; colN = lastAx == 0 ? vec3(-float(st.x), 0.0, 0.0) : vec3(0.0, 0.0, -float(st.y)); }
         else if (Pq.y > top - 0.02) { colHit = true; colN = vec3(0.0, 1.0, 0.0); }
-        if (colHit) { colS = colR(T); pxD = Pq - vWorld; }
+        if (colHit) { colS = colR(T); pxD = Pq - vWorld; isWater = T.g > 0.0 && mod(T.a, 2.0) < 1.0; }
         break;
       }
       float tx = abs(Dg.x) > 1e-6 ? ((float(c.x) + (st.x > 0 ? 1.0 : 0.0)) - g.x) / Dg.x : 1e9;
       float tz = abs(Dg.y) > 1e-6 ? ((float(c.y) + (st.y > 0 ? 1.0 : 0.0)) - g.y) / Dg.y : 1e9;
       float tn = max(min(tx, tz), 0.0);
       if (D.y < 0.0 && Pq.y + D.y * tn <= top) {                  // comes down onto this column's top
-        float th = (top - Pq.y) / D.y; Pq += D * th; colHit = true; colN = vec3(0.0, 1.0, 0.0); colS = colR(T); pxD = Pq - vWorld;
+        float th = (top - Pq.y) / D.y; Pq += D * th; colHit = true; colN = vec3(0.0, 1.0, 0.0); colS = colR(T); pxD = Pq - vWorld; isWater = T.g > 0.0 && mod(T.a, 2.0) < 1.0;
         break;
       }
       Pq += D * tn; g += Dg * tn;
@@ -460,7 +470,7 @@ void main() {
   if (pxS > 0.0) alb *= 1.0 + (h01(ivec3(ivec2(pxC), int(log2(pxS)) + 40)) - 0.5) * 0.12;   // per-texel value jitter (pixel-art grain)
   vec3 lit = skyLight + ambient, key = keyRad * max(dot(n, keyDir), 0.0) * 0.9;
   vec3 c;
-  if (vWet > 0.99) {
+  if (isWater) {
     // water: the chunk water's surface (lod/watershade.js): the same wave field calming with distance like the chunk,
     // the same Fresnel and glint. Darker body than the sky so it never reads as pale ground.
     vec3 V = normalize(vWorld - cameraPosition);
@@ -596,7 +606,8 @@ uniform float tfade, lodTime;             // tfade: 0 steady, +t fading in since
 uniform highp sampler2D mask;
 uniform vec3 maskInfo;
 uniform mat4 lodProj;
-uniform float fogNear, fogFar, sea, fogSky;
+uniform float fogNear, fogFar, sea, fogSky, skyTexOn;
+uniform sampler2D skyTex;
 uniform vec3 skyTop, skyHor, sunDir, sunCol, keyDir, keyRad, fogColor;
 uniform float hfog, hfogH, fogK, scatterK;
 const float SEA = 120.0;
@@ -607,6 +618,10 @@ float hfogAmt(vec3 cam, vec3 p, float dens, float H){
   return 1.0 - exp(-dens * d * e0 * clamp(k, 0.0, 1e4));
 }
 vec3 skyAt(vec3 d) {
+  if (skyTexOn > 0.5) {
+    vec3 u = normalize(vec3(d.x, max(d.y, 0.0), d.z));
+    return texture2D(skyTex, vec2(atan(u.z, u.x) / 6.2831853 + 0.5, asin(clamp(u.y, -1.0, 1.0)) / 3.14159265 + 0.5)).rgb;
+  }
   float t = clamp(d.y * 1.6, 0.0, 1.0);
   return mix(skyHor, skyTop, pow(t, 0.7)) + sunCol * pow(max(dot(d, sunDir), 0.0), 6.0) * 0.35;
 }

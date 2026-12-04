@@ -206,10 +206,13 @@ void main(){
   vec4 pp = cloudMat * vec4(vNdc, 1.0, 1.0); vec3 d = normalize(pp.xyz / pp.w - camPos);
   vec4 o = vec4(0.0); float tMean = 1200.0; bool hit = false;
   float B1 = cy + 300.0 + 440.0 * clamp(stormBias * 1.6, 0.0, 1.0);          // the slab holds the tallest cell of the hour
-  if (abs(d.y) > 0.004) {
-    float ta = (cy - camPos.y) / d.y, tb = (B1 - camPos.y) / d.y;
-    float t0 = max(min(ta, tb), 0.0), t1 = max(ta, tb);
-    if (t1 > t0 && (d.y > -0.3 || camPos.y > cy)) {   // (above the slab looking up, both are behind: nothing to march)
+  if (abs(d.y) > 1e-4 || (camPos.y >= cy && camPos.y <= B1)) {
+    float t0 = 0.0, t1 = 1100.0;
+    if (abs(d.y) > 1e-4) {
+      float ta = (cy - camPos.y) / d.y, tb = (B1 - camPos.y) / d.y;
+      t0 = max(min(ta, tb), 0.0); t1 = max(ta, tb);
+    }
+    if (t1 > t0 && t0 < 18000.0 && (d.y > -0.3 || camPos.y > cy)) {   // (above the slab looking up, both are behind: nothing to march)
       hit = true; tMean = max(t0, 60.0);
       t1 = min(t1, t0 + 1100.0);   // shorter segments = finer steps (far puffs smaller than a step blinked)
       int N = int(volSteps); float dt = (t1 - t0) / float(N);
@@ -246,8 +249,9 @@ void main(){
       }
       float hz = 1.0 - exp(-t0 * 0.00045), al = 1.0 - tr;   // aerial perspective: distant decks dissolve into the horizon mist
       float horFade = smoothstep(0.0, 0.065, d.y);
+      float farFade = 1.0 - smoothstep(3500.0, 14000.0, t0);   // melt cleanly into the horizon instead of cutting off in a razor slit at d.y = 0
       vec3 fogC = mix(horizon, horizon * 0.9 + sunRad * 0.1 * pow(max(cosT, 0.0), 4.0) * (1.0 - clamp(stormBias, 0.0, 1.0)), 0.5);
-      o = vec4(mix(acc, fogC * al, clamp(hz * 0.88 + (1.0 - horFade) * 0.65, 0.0, 0.96)), al * mix(1.0 - 0.35 * hz, 1.0 - 0.12 * hz, clamp(stormBias, 0.0, 1.0)) * (0.35 + 0.65 * horFade));
+      o = vec4(mix(acc, fogC * al, clamp(hz * 0.88 + (1.0 - horFade) * 0.65, 0.0, 0.96)) * farFade, al * mix(1.0 - 0.35 * hz, 1.0 - 0.12 * hz, clamp(stormBias, 0.0, 1.0)) * (0.35 + 0.65 * horFade) * farFade);
       if (wsum > 1e-4) tMean = tw / wsum;
     }
   }
@@ -480,7 +484,7 @@ void main(){
   float s = max(dot(d, sunDir), 0.0) * (1.0 - below);
   c += sunCol * (pow(s, 64.0) * 0.72 + pow(s, 600.0) * 3.6) * sunVis;
   // volumetric clouds: exact screen-aligned smooth premultiplied composite (zero 6-step checkerboard or divide-by-alpha edge halos)
-  if (volOn > 0.5 && !(deckOn > 0.5 && d.y < 0.0)) {
+  if (volOn > 0.5 && deckOn < 0.5) {   // when deckOn > 0.5, DECK_F owns the whole cloud layer so there is never a horizon seam or double-draw
     vec2 cu = clamp(gl_FragCoord.xy * volRes, volTexel * 0.5, 1.0 - volTexel * 0.5);
     vec4 v = texture2D(volTex, cu);
     c = c * (1.0 - clamp(v.a, 0.0, 1.0)) + v.rgb;
@@ -491,20 +495,38 @@ void main(){
 // THE CLOUD DECK FROM ABOVE: depth-tested volumetric layer composited smoothly when flying at or above the cloud base.
 const DECK_V = `varying vec2 vNdc; void main(){ vNdc = position.xy; gl_Position = vec4(position.xy, 1.0, 1.0); }`;
 const DECK_F = `
-uniform sampler2D volTex; uniform vec2 volRes, volTexel; uniform mat4 cloudMat, deckVP; uniform vec3 camPos; uniform float cy;
+uniform sampler2D volTex; uniform highp sampler2D farDep; uniform vec2 volRes, volTexel, farPadOff; uniform vec4 farDepInfo; uniform mat4 cloudMat, deckVP; uniform vec3 camPos, camFwd; uniform float cy;
 varying vec2 vNdc;
 ${TONE_GLSL}
 void main(){
   vec4 pp = cloudMat * vec4(vNdc, 1.0, 1.0); vec3 d = normalize(pp.xyz / pp.w - camPos);
-  float mid = cy + 120.0, t;
-  if (camPos.y > mid) { if (d.y > -0.004) discard; t = (mid - camPos.y) / d.y; }
-  else t = 2.0;                                                       // in the slab: the mist starts at the eye
+  float mid = cy + 90.0, t;
+  if (camPos.y > mid) {
+    t = d.y < -0.001 ? (mid - camPos.y) / d.y : 2500.0;
+  } else if (camPos.y >= cy) {
+    t = d.y < -0.002 ? max(60.0, (cy - camPos.y) / d.y) : d.y > 0.002 ? max(120.0, (mid - camPos.y) / d.y) : 350.0;
+  } else {
+    if (d.y <= 0.001) discard;
+    t = (cy - camPos.y) / d.y;
+  }
   vec2 cu = clamp(gl_FragCoord.xy * volRes, volTexel * 0.5, 1.0 - volTexel * 0.5);
   vec4 v = texture2D(volTex, cu);
   float a = clamp(v.a, 0.0, 1.0);
   if (a < 0.008) discard;
-  vec3 vc = v.rgb / max(a, 1e-4);
-  vec4 cp = deckVP * vec4(camPos + d * t, 1.0);
+  if (farDepInfo.z > 0.5) {   // occlude clouds softly behind distant mountain peaks from farRT depth
+    ivec2 fsz = textureSize(farDep, 0);
+    ivec2 fp = clamp(ivec2(floor(gl_FragCoord.xy * farDepInfo.w + farPadOff)), ivec2(0), fsz - 1);
+    float fd = texelFetch(farDep, fp, 0).r;
+    if (fd < 0.99999) {
+      float zn = fd * 2.0 - 1.0;
+      float zFar = 2.0 * farDepInfo.x * farDepInfo.y / (farDepInfo.y + farDepInfo.x - zn * (farDepInfo.y - farDepInfo.x));
+      float farDist = zFar / max(dot(d, camFwd), 0.05);
+      a *= smoothstep(t - 120.0, t + 60.0, farDist);
+      if (a < 0.008) discard;
+    }
+  }
+  vec3 vc = v.rgb / max(v.a, 1e-4);
+  vec4 cp = deckVP * vec4(camPos + d * min(t, 12000.0), 1.0);
   gl_FragDepth = clamp(cp.z / cp.w * 0.5 + 0.5, 0.0, 1.0);
   gl_FragColor = vec4(ewOut(vc) * a, a);                              // premultiplied; the mask alpha is kept (blend)
 }`;
@@ -628,6 +650,7 @@ export class Sky {
       cy: { value: 330 },
       windOff: { value: new THREE.Vector2() }, stormBias: { value: 0 }, cphase: { value: 0 },
       volTex: { value: null }, volOn: { value: 0 }, deckOn: { value: 0 }, deckVP: { value: new THREE.Matrix4() }, volRes: { value: new THREE.Vector2(1, 1) }, volTexel: { value: new THREE.Vector2(1, 1) }, cloudMat: { value: new THREE.Matrix4() }, frame: { value: 0 },
+      farDep: { value: null }, farDepInfo: { value: new THREE.Vector4(2, 32768, 0, 1) }, farPadOff: { value: new THREE.Vector2(0, 0) }, camFwd: { value: new THREE.Vector3(0, 0, -1) },
       noise3: { value: null }, litDir: { value: new THREE.Vector3(0, 1, 0) }, boltPos: { value: new THREE.Vector3(0, 0, 0) },   // the cloud noise (makeNoise3), the light that shapes the clouds (sun by day, moon by night), the last bolt
       moonK: { value: 0 }, haze: { value: 0.3 },   // the moon's light by phase x night (sky halo, moonlit clouds); aerosol load (humid biomes, rain)
       exposure: { value: 0.42 }, toneInline: { value: 0 },
@@ -884,7 +907,7 @@ export class Sky {
     u.volTex.value = cur.texture; this.volI ^= 1;
     // the deck over the world from the cloud base up (DECK_F)
     const deck = cam.position.y > u.cy.value - 10; u.deckOn.value = deck ? 1 : 0; if (this.deck) this.deck.visible = deck;
-    if (deck) u.deckVP.value.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
+    if (deck) { u.deckVP.value.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse); u.camFwd.value.set(0, 0, -1).applyQuaternion(cam.quaternion); }
     this._prevVP.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse); this._vpInit = true;
   }
   // (main.js calls this before the frame) bake the sky texture every 3rd frame
@@ -895,6 +918,7 @@ export class Sky {
     if (this.bakeN-- > 0) return;
     this.bakeN = 2;
     const prev = renderer.getRenderTarget(); renderer.setRenderTarget(this.skyRT); renderer.render(this.bakeScene, this.bakeCam); renderer.setRenderTarget(prev);
+    this._skyBaked = true;
   }
 
   // time: 0..24000 (0 = sunrise), returns lighting for the world shader

@@ -34,6 +34,7 @@ float seaFresnel(float cv, float rough){ return min(0.05 + 0.95 * pow(1.0 - clam
 `;
 export const LOD_WATER_GLSL = `
 uniform vec2 windDir; uniform float windStr; uniform float reflOn;
+uniform sampler2D skyTex; uniform float skyTexOn;
 ${WAVE_GLSL}
 // wb: the lit water body (linear); V: the view ray (camera to point, normalised); p: world xz; d: distance to the
 // camera; returns the surface colour. The open sea (rough 1), read at the 1/16-block texel centre like the chunk water.
@@ -45,7 +46,11 @@ vec3 lodWater(vec3 wb, vec3 V, vec2 p, float d) {
   float graze = smoothstep(0.35, 0.9, 1.0 - max(-V.y, 0.0));
   // the chunk water: c = mix(c, refl, fr * 0.92) near, its weight easing to seaFresnel(flat) from 48 to 160 blocks
   float fr = seaFresnel(dot(-V, wn), 1.0) * mix(0.92, 1.0, smoothstep(48.0, 160.0, d));
-  vec3 refl = mix(skyHor, skyTop, pow(clamp(R.y * 1.6, 0.0, 1.0), 0.7)) * mix(1.0, 0.82, graze);
+  // sample the same baked skyRT (atmos + clouds) as chunk water's skyProbe(R) so the chunk-to-LOD sea hand-over has no brightness step
+  vec3 skyR = skyTexOn > 0.5
+    ? texture2D(skyTex, vec2(atan(R.z, R.x) / 6.2832 + 0.5, asin(clamp(R.y, -1.0, 1.0)) / 3.1416 + 0.5)).rgb
+    : mix(skyHor, skyTop, pow(clamp(R.y * 1.6, 0.0, 1.0), 0.7));
+  vec3 refl = skyR * mix(1.0, 0.82, graze);
   if (reflOn > 0.5) {
     // the chunk glint (rough 1: exponent 180, x 18); far out a pixel averages a broad path, so it widens and dims
     float fp = smoothstep(60.0, 400.0, d), tight = mix(180.0, 40.0, fp);

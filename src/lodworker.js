@@ -306,12 +306,16 @@ if (IS_WORKER) {
   // gives way to any terrain job, and pauses while chunk streaming is busy or the near world is not yet playable
   // (pause.all / pause.struct, set by lod.js).
   let hzAt = null, hzGen = null;
-  const treeSent = new Set();   // tree sprite keys this worker sent in this epoch (lod/treesprites.js)
+  const treeSent = new Set(), treeDone = new Set();   // tree sprite keys and completed tiles this worker sent in this epoch (lod/treesprites.js)
   // a near tile's trees (cells <= TREE_CELL blocks: out to ~770 blocks) as sprite instances; coarser tiles keep the canopy layer
   // sliced: one 64 x 64 block of the tile per turn (flora treesIn builds new tree models: up to seconds for a fresh tile),
   // so terrain, the ring and the sites never wait on it
   let treeJobs = [], curTree = null;
-  const postTrees = (job) => { if (job.size / N <= TREE_CELL && gen?.flora?.treesIn) treeJobs.push(job); };
+  const postTrees = (job) => {
+    if (job.dim !== 0 || job.size / N > TREE_CELL || !gen?.flora?.treesIn) return;
+    if (treeDone.has(job.key) || (curTree && curTree.job.key === job.key) || treeJobs.some(q => q.key === job.key)) return;
+    treeJobs.push(job);
+  };
   // a far tile's trees (cells of 8 and 16 blocks: ~770 to ~1540 blocks) as voxel instances on the tile's own ground
   // (lod/forestgen.js), ~40 ms a turn; the tile's heights are copied before its data goes to the main thread
   const postForest = (job, d, lf, fv = null) => {
@@ -364,13 +368,22 @@ if (IS_WORKER) {
     return true;
   };
   const runTrees = async () => {
-    if (!curTree) { const job = treeJobs.shift(); if (!job) return false; curTree = { job, i: 0, inst: [], sprites: [] }; }
+    if (!curTree) {
+      const w = siteWant; let bi = -1, bd = Infinity;
+      for (let i = 0; i < treeJobs.length; i++) {
+        const q = treeJobs[i], d = w ? Math.hypot(q.x + q.size / 2 - w.x, q.z + q.size / 2 - w.z) : i;
+        if (w && d > 2000) { treeJobs.splice(i--, 1); continue; }
+        if (d < bd) { bd = d; bi = i; }
+      }
+      if (bi < 0) return false;
+      const job = treeJobs.splice(bi, 1)[0]; curTree = { job, i: 0, inst: [], sprites: [] };
+    }
     const c = curTree, j = c.job, B = 64, n = Math.ceil(j.size / B);
     if (j.epoch !== epoch) { curTree = null; return true; }
     const bx = c.i % n, bz = Math.floor(c.i / n);
     try { const r = treeSprites(gen, j.x + bx * B, j.z + bz * B, B, treeSent, gen.flora.treesIn); if (r) { c.inst.push(r.inst); c.sprites.push(...r.sprites); } } catch { /* a block that fails shows no trees */ }
     if (++c.i < n * n) return true;
-    curTree = null;
+    curTree = null; treeDone.add(j.key);
     const len = c.inst.reduce((a, b) => a + b.length, 0);
     if (!len) { post({ t: 'trees', key: j.key, epoch: j.epoch, inst: new Float32Array(0), sprites: [] }); return true; }   // no trees here: said, so the far forest stops lending this tile trees
     const inst = new Float32Array(len); let o = 0; for (const a of c.inst) { inst.set(a, o); o += a.length; }
@@ -603,6 +616,7 @@ if (IS_WORKER) {
     if (hit && hit.d && hit.d.length === T * T * 4) {
       drop(job);
       postForest(job, hit.d, hit.lf);
+      postTrees(job);
       post({ t: 'tile', key: job.key, epoch: job.epoch, data: hit.d, minY: hit.minY, maxY: hit.maxY, ms: 0, cached: true }, [hit.d.buffer]);
     } else if (job.pv) {
       job.pv = false;
@@ -616,6 +630,7 @@ if (IS_WORKER) {
         const t = sampleTile(sampler(gen, job.dim), job.x, job.z, job.size, job.box, null);   // roads come with the structure job (route planning is slow)
         if (ck) cachePut('tiles', ck, { d: t.data.slice(), minY: t.minY, maxY: t.maxY, lf: t.lifts });
         postForest(job, t.data, t.lifts, t.fv); t.lifts = undefined; t.fv = undefined;
+        postTrees(job);
         post({ t: 'tile', key: job.key, epoch: job.epoch, ...t }, [t.data.buffer]);
       } catch (err) { post({ t: 'fail', key: job.key, epoch: job.epoch, err: String(err && err.stack || err).slice(0, 300) }); }   // never stall the queue
     }
@@ -702,7 +717,7 @@ if (IS_WORKER) {
       cur = null;
       setupBlocks(m.extraBlocks, m.texNames, !!m.lv); setWaterSides(!!m.wsides); ringWater = !!m.ringWater;                         // block ids and atlas tiles as the main thread has them
       if ((m.siteRules || 0) !== SITE_RULES.v || m.seed !== seed || m.imported !== undefined) { SITE_RULES.v = m.siteRules || 0; seed = m.seed; gen = new WG.WorldGen(seed); if (m.imported) gen.setImported?.(importSource(m.imported)); }   // far terrain over and round an imported world
-      epoch = m.epoch; treeSent.clear(); treeJobs = []; curTree = null; forestJobs = []; curForest = null; treeLib = new TreeLib(); libSent.clear(); queue = []; sent = new Map(); curSite = null; siteCands = null; siteWant = null; surfJobs = []; curSurf = null; siteMem.clear(); surfMem.clear(); rleMem.clear(); litMem.clear();
+      epoch = m.epoch; treeSent.clear(); treeDone.clear(); treeJobs = []; curTree = null; forestJobs = []; curForest = null; treeLib = new TreeLib(); libSent.clear(); queue = []; sent = new Map(); curSite = null; siteCands = null; siteWant = null; surfJobs = []; curSurf = null; siteMem.clear(); surfMem.clear(); rleMem.clear(); litMem.clear();
       pre = m.imported || m.seed == null ? null : String(m.seed) + '|' + (WG.GEN_VERSION ?? 0) + '|' + CACHE_V + '|' + (FOREST_CELL ? 'f' + FOREST_CELL + '|' : '') + (SITE_RULES.v ? 's' + SITE_RULES.v + '|' : '');   // forest tiles keep their canopy lift (lf) with them
       { const t = JSON.stringify([m.texNames || null, (m.extraBlocks || []).map(b => [b.id, b.name]), !!m.lv, !!m.wsides, !!m.ringWater]); let h = 2166136261; for (let i = 0; i < t.length; i++) h = Math.imul(h ^ t.charCodeAt(i), 16777619); meshTag = (h >>> 0).toString(36) + t.length.toString(36); }
     }

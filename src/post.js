@@ -66,8 +66,11 @@ void main(){
   ivec2 sz = textureSize(src, 0), o = ivec2(pxOff), b = ivec2(gl_FragCoord.xy) * BP + o - 2 * BP;
   vec3 acc = vec3(0.0), q4[4] = vec3[4](vec3(0.0), vec3(0.0), vec3(0.0), vec3(0.0)); float ws = 0.0;
   for (int j = 0; j < BP; j++) for (int i = 0; i < BP; i++) {
-    vec4 q = texelFetch(src, clamp(b + ivec2(i, j), ivec2(0), sz - 1), 0); vec3 c = safe(q.rgb);
-    float w = 1.0 - clamp(q.a, 0.0, 1.0); acc += max(c, vec3(0.0)) * w; ws += w;
+    ivec2 tc = b + ivec2(i, j);
+    vec4 q = texelFetch(src, clamp(tc, ivec2(0), sz - 1), 0); vec3 c = safe(q.rgb);
+    if (tc.x >= 0 && tc.y >= 0 && tc.x < sz.x && tc.y < sz.y) {
+      float w = 1.0 - clamp(q.a, 0.0, 1.0); acc += max(c, vec3(0.0)) * w; ws += w;
+    }
     q4[(j * 2 / BP) * 2 + (i * 2 / BP)] += c;
   }
   float qn = 4.0 / float(BP * BP);
@@ -258,7 +261,9 @@ vec3 pxArt(vec3 c, vec2 uv, inout vec2 bu){
   else {
     vec3 acc = vec3(0.0); float ws = 0.0;
     for (int j = 0; j < BP; j++) for (int i = 0; i < BP; i++) {
-      vec4 q = texelFetch(tDiffuse, clamp(b + ivec2(i, j), ivec2(0), sz - 1), 0); float w = 1.0 - clamp(q.a, 0.0, 1.0);
+      ivec2 tc = b + ivec2(i, j);
+      if (tc.x < 0 || tc.y < 0 || tc.x >= sz.x || tc.y >= sz.y) continue;
+      vec4 q = texelFetch(tDiffuse, tc, 0); float w = 1.0 - clamp(q.a, 0.0, 1.0);
       acc += max(q.rgb, vec3(0.0)) * w; ws += w;
     }
     a = acc / max(ws, 1e-4);
@@ -266,7 +271,8 @@ vec3 pxArt(vec3 c, vec2 uv, inout vec2 bu){
   float l = dot(a, vec3(0.299, 0.587, 0.114));
   a = max(mix(vec3(l), a, 1.1), vec3(0.0));                                           // vibrant: a little more colour
   float L = log2(max(l * exposure, 1e-6));
-  a *= exp2(floor(L * 4.0 + 0.5) * 0.25 - L);   // quarter-stop bands, flat (r5: the ordered dither drew a 4 px checkerboard over the far sea and slopes; flat bands are the pixel-art palette look)
+  // fine dithered 1/12-stop bands (~6% step): keeps crisp big-pixel pixel art without harsh contour rings on distant seas/haze
+  a *= exp2(floor(L * 12.0 + pxBay(k)) / 12.0 - L);
   bu = (vec2(b) + 0.5 * float(BP)) / vec2(sz);
   return a;
 }

@@ -155,7 +155,9 @@ export class Impostors {
         else if (im.meshes !== s.meshes) pri = 1e5 - dc;
         else {
           const err = im.eye.distanceTo(P) * R / (dc * dc) * pxS, ls = sigDiff(sig, im.sig), sc = Math.abs(pxS / im.pxS - 1);
-          if (err > ERR_PX || ls > 0.02 || sc > 0.05) pri = 1e3 * Math.min(50, err + ls * 20 + sc * 20);
+          // smooth biome/sky easing creeps ls by ~0.005/frame: gate moderate light shifts behind a 1 s cooldown so stationary views never re-bake continuously
+          const lightDue = ls > 0.25 || (ls > 0.05 && now - im.t >= 1.0);
+          if (err > ERR_PX || lightDue || sc > 0.05) pri = 1e3 * Math.min(50, err + ls * 20 + sc * 20);
           else if (now - im.t > REFRESH_S) pri = 1;
         }
         if (pri > 0 && this.job?.im !== im) cands.push([pri, im]);
@@ -280,7 +282,7 @@ export class Impostors {
     const corners = [[j.txa, j.tya], [j.txb, j.tya], [j.txb, j.tyb], [j.txa, j.tyb]];
     const V = new THREE.Vector3(), M = this._m.makeRotationFromQuaternion(j.q);
     corners.forEach(([tx, ty], i) => { V.set(tx * z, ty * z, -z).applyMatrix4(M).add(j.eye); pa[i * 3] = V.x; pa[i * 3 + 1] = V.y; pa[i * 3 + 2] = V.z; });
-    const us = j.w / im.tex.width, vs = j.h / im.tex.height;
+    const us = Math.max(0, (j.w - 0.01) / im.tex.width), vs = Math.max(0, (j.h - 0.01) / im.tex.height);
     ua.set([0, 0, us, 0, us, vs, 0, vs]);
     g.attributes.position.needsUpdate = true; g.attributes.uv.needsUpdate = true; g.computeBoundingSphere();
     const s = im.site;

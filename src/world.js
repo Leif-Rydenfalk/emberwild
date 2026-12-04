@@ -97,7 +97,8 @@ void main() {
     // (wf: open sea heaves, a pond barely moves) and with the wind; always <= 0 so the top never lifts above the
     // 0.875 block line into the shore blocks. Wavelengths 11 and 19 blocks: a 16-wide merged quad still reads as a swell
     float sw = wf.x / 255.0, dp = wf.y / 255.0;
-    float amp = (0.012 + 0.07 * sw * smoothstep(0.05, 0.45, dp)) * (0.55 + 0.9 * windStr);
+    float wfV = 1.0 - smoothstep(32.0, 84.0, length(wp.xz - cameraPosition.xz));   // calm vertex swell before the chunk-to-LOD sea border
+    float amp = (0.012 + 0.07 * sw * smoothstep(0.05, 0.45, dp)) * (0.55 + 0.9 * windStr) * wfV;
     float ph = dot(wp.xz, windDir);
     float wv = sin(ph * 0.57 + wp.z * 0.11 - time * 1.35) * 0.6 + sin(ph * 0.33 - wp.x * 0.07 - time * 0.9 + 1.7) * 0.4;
     wp.y += (wv - 1.0) * amp;
@@ -1027,9 +1028,9 @@ void main() {
       // Beer-Lambert along the real path: red dies first, then green; a block of water is clear, five are teal, fifteen navy
       // x 0.55: at least 45 % water colour at the surface (Leif 2026-11-29 on v0.53.51: "water is still not visible at
       // all; fix water to have the pixel-art water look"): the floor shows through the shallows, but the water always reads
-      // round 12: the floor fades out with distance (32 -> 96 blocks), so at the edge of the loaded area the chunks' sea is the
+      // round 12: the floor fades out with distance (32 -> 84 blocks), so at the edge of the loaded area the chunks' sea is the
       // LOD sea's opaque body (lod/shaders.js), one look across the hand-over instead of a dark seabed against an opaque sea
-      wT = exp(-vec3(0.62, 0.26, 0.15) * thick) * mix(0.82, 0.55, smoothstep(0.4, 3.0, thick)) * (1.0 - smoothstep(32.0, 96.0, vFog));
+      wT = exp(-vec3(0.62, 0.26, 0.15) * thick) * mix(0.82, 0.55, smoothstep(0.4, 3.0, thick)) * (1.0 - smoothstep(32.0, 84.0, vFog));
       // body colour = the LOD sea's (lod/shaders.js colOf + its lighting) from the real vertical depth, so chunk water,
       // the surface ring's water and the far LOD sea are one colour; the tinted water tile (c) adds its pattern up close
       float dV = thick * abs(Vd.y);
@@ -1074,7 +1075,7 @@ void main() {
       vec3 refl = skyProbe(R) * mix(0.12, 1.0, skyV) * mix(1.0, 0.82, graze);   // the baked sky (clouds) beyond everything; the pale horizon a little deeper at grazing views
       vec3 rv = mat3(viewMatrix) * R;
       // screen-space reflection first: shores, trees, houses and castles exactly as on screen, broken by the ripples
-      if (wCP && reflOn > 0.5) wS = ssrTrace((viewMatrix * vec4(wq.x, vWorld.y + 0.02, wq.y, 1.0)).xyz, rv, 0.12 + vFog * 0.012, QT > 0.5 ? (vFog < 64.0 ? 20 : 14) : 10);
+      if (wCP && reflOn > 0.5) { wS = ssrTrace((viewMatrix * vec4(wq.x, vWorld.y + 0.02, wq.y, 1.0)).xyz, rv, 0.12 + vFog * 0.012, QT > 0.5 ? (vFog < 64.0 ? 20 : 14) : 10); wS.a *= 1.0 - smoothstep(56.0, 88.0, vFog); }
 #else
       vec3 refl = skyAtW(R) * mix(0.12, 1.0, skyV) * mix(1.0, 0.82, graze);
 #endif
@@ -1100,7 +1101,7 @@ void main() {
         }
 #ifdef WATERONLY
         // what escapes: the sky exactly as the camera sees it that way (clouds, sun, moon on screen), else the baked dome
-        if (wCP && wS.a < 0.99) { vec4 sk = screenSky(rv); float ka = sk.a * (1.0 - trA) * (1.0 - wS.a) * mix(0.12, 1.0, skyV); float A = wS.a + ka; if (A > 1e-3) wS = vec4((wS.rgb * wS.a + sk.rgb * ka) / A, A); }
+        if (wCP && wS.a < 0.99) { vec4 sk = screenSky(rv); float ka = sk.a * (1.0 - trA) * (1.0 - wS.a) * mix(0.12, 1.0, skyV) * (1.0 - smoothstep(48.0, 88.0, vFog)); float A = wS.a + ka; if (A > 1e-3) wS = vec4((wS.rgb * wS.a + sk.rgb * ka) / A, A); }
 #endif
       }
       // far out the LOD sea's weight (lod/watershade.js lodWater: seaFresnel of the calm open sea, the same law and cap as
@@ -1156,7 +1157,11 @@ void main() {
   vec3 fc = fogColor + fogSun * pow(max(dot(V, sunDir), 0.0), 6.0) * 0.35 * clamp(dot(fogColor, vec3(0.299, 0.587, 0.114)) * 1.6, 0.0, 1.0);
   // in open air the fog is the sky itself in this direction (gradient + the sun's glow), so terrain melts into
   // the dome exactly at the horizon; under water, in lava or blind it stays the flat fog colour (fogSky = 0)
+#ifdef WATERONLY
+  fc = mix(fc, skyProbe(normalize(vec3(V.x, max(V.y, 0.0), V.z))), fogSky);
+#else
   fc = mix(fc, skyAtW(V), fogSky);
+#endif
   float haze = (1.0 - exp(-vFog / 1000.0)) * 0.55 * mix(1.0, 0.55, clamp((vWorld.y - SEA) / 220.0, 0.0, 1.0));
   // height fog / morning mist (open sky only, so caves stay clear); light shafts at low sun: the key light
   // in-scattered toward the sun (analytic, no raymarch)
