@@ -458,12 +458,15 @@ export function leafSetTables(lf, tile, closed, logt, snow, valid) {
   new Uint8Array(mem.buffer, X.leaf_valid_ptr(), n).set(valid.subarray(0, n));
   return true;
 }
-export function leafPrep(ny) {
-  X.leaf_prepare(ny);
+export function leafViews(ny) {
   return {
     grid: new Uint16Array(mem.buffer, X.leaf_grid_ptr(), 26 * 26 * ny),
     light: new Uint16Array(mem.buffer, X.leaf_light_ptr(), 18 * 18 * (ny + 2)),
   };
+}
+export function leafPrep(ny) {
+  X.leaf_prepare(ny);
+  return leafViews(ny);
 }
 export function leafScan(x0, y0, z0, ny) {
   const n = X.leaf_scan(x0 | 0, y0 | 0, z0 | 0, ny | 0) >>> 0;
@@ -494,13 +497,16 @@ export function grassSetTables(ty, leaf, sway, flags) {
   new Uint8Array(mem.buffer, X.grass_flags_ptr(), n).set(flags.subarray(0, n));
   return true;
 }
-export function grassPrep(nSecs, gridNy) {
-  X.grass_prepare(nSecs | 0, gridNy | 0);
+export function grassViews(nSecs, gridNy) {
   return {
     secKind: new Uint8Array(mem.buffer, X.grass_sec_kind_ptr(), nSecs),
     secUni: new Uint16Array(mem.buffer, X.grass_sec_uni_ptr(), nSecs),
     grid: new Uint16Array(mem.buffer, X.grass_grid_ptr(), 26 * 26 * gridNy),
   };
+}
+export function grassPrep(nSecs, gridNy) {
+  X.grass_prepare(nSecs | 0, gridNy | 0);
+  return grassViews(nSecs, gridNy);
 }
 export function grassScan(cyLo, nSecs, gridY0, gridNy, yBot, yTop, kdx, kdy, kdz) {
   X.grass_scan(cyLo | 0, nSecs | 0, gridY0 | 0, gridNy | 0, yBot | 0, yTop | 0, kdx, kdy, kdz);
@@ -725,14 +731,15 @@ export function navBindWorld(get, freshIfUnbound = false) {
   return null;
 }
 
+const _secDecodeTmp = new Uint16Array(4096);
 export function navFillSection(get, world, cx, cy, cz) {
   if (world?.section) {
     const sec = world.section(cx << 4, cy << 4, cz << 4);
     if (!sec) { X.nav_put_unloaded(cx, cy, cz); return; }
     if (sec.uniform) { X.nav_put_uniform(cx, cy, cz, sec.id); return; }
+    sec.decode(_secDecodeTmp, 0);
     const sp = X.nav_stage_ptr();
-    const stage = new Uint16Array(mem.buffer, sp, 4096);
-    sec.decode(stage, 0);
+    new Uint16Array(mem.buffer, sp, 4096).set(_secDecodeTmp);
     X.nav_put_raw(cx, cy, cz, 1);
     return;
   }
@@ -965,9 +972,9 @@ function physFillSection(world, cx, cy, cz) {
     const sec = world.section(cx << 4, cy << 4, cz << 4);
     if (!sec) { X.phys_put_unloaded(cx, cy, cz); return; }
     if (sec.uniform) { X.phys_put_uniform(cx, cy, cz, sec.id); return; }
+    sec.decode(_secDecodeTmp, 0);
     const sp = X.phys_stage_ptr();
-    const stage = new Uint16Array(mem.buffer, sp, 4096);
-    sec.decode(stage, 0);
+    new Uint16Array(mem.buffer, sp, 4096).set(_secDecodeTmp);
     X.phys_put_raw(cx, cy, cz);
     return;
   }
@@ -1161,9 +1168,9 @@ function auraFillSection(world, cx, cy, cz) {
     const sec = world.section(cx << 4, cy << 4, cz << 4);
     if (!sec) { X.aura_put_unloaded(cx, cy, cz); return; }
     if (sec.uniform) { X.aura_put_uniform(cx, cy, cz, sec.id); return; }
+    sec.decode(_secDecodeTmp, 0);
     const sp = X.aura_stage_ptr();
-    const stage = new Uint16Array(mem.buffer, sp, 4096);
-    sec.decode(stage, 0);
+    new Uint16Array(mem.buffer, sp, 4096).set(_secDecodeTmp);
     X.aura_put_raw(cx, cy, cz, 1);
     return;
   }
@@ -1316,9 +1323,9 @@ function fluidsFillSection(world, cx, cy, cz) {
     const sec = world.section(cx << 4, cy << 4, cz << 4);
     if (!sec) { X.fluids_put_unloaded(cx, cy, cz); return; }
     if (sec.uniform) { X.fluids_put_uniform(cx, cy, cz, sec.id); return; }
+    sec.decode(_secDecodeTmp, 0);
     const sp = X.fluids_stage_ptr();
-    const stage = new Uint16Array(mem.buffer, sp, 4096);
-    sec.decode(stage, 0);
+    new Uint16Array(mem.buffer, sp, 4096).set(_secDecodeTmp);
     X.fluids_put_raw(cx, cy, cz, 1);
     return;
   }

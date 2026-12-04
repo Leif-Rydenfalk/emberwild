@@ -709,7 +709,7 @@ export class GrassField {
       if (this._wasmTbl) {
         const cyHi = cys[0], cyLo = cys[cys.length - 1], nSecs = cyHi - cyLo + 1;
         const gCyHi = Math.max(cyHi, (yTop + 6) >> 4), gCyLo = cyLo, gridY0 = gCyLo * 16, gridNy = (gCyHi - gCyLo + 1) * 16;
-        const { secKind, secUni, grid } = core.grassPrep(nSecs, gridNy);
+        let { secKind, secUni, grid } = core.grassPrep(nSecs, gridNy);
         secKind.fill(0); grid.fill(0);
         const secTmp = this._secTmp || (this._secTmp = new Uint16Array(4096));
         // Center column sections (c.secs across gCyLo..=gCyHi so sun rays up to +6 blocks above yTop see real blocks)
@@ -727,6 +727,7 @@ export class GrassField {
           } else {
             if (si >= 0 && si < nSecs) secKind[si] = 2;
             s.decode(secTmp, 0);
+            if (grid.buffer.byteLength === 0) ({ secKind, secUni, grid } = core.grassViews(nSecs, gridNy));
             for (let ly = 0; ly < 16; ly++) {
               const rb = (ry0 + ly) * 676, sb = ly * 256;
               for (let lz = 0; lz < 16; lz++) grid.set(secTmp.subarray(sb + lz * 16, sb + lz * 16 + 16), rb + (lz + 5) * 26 + 5);
@@ -751,6 +752,7 @@ export class GrassField {
                 }
               } else {
                 ns.decode(secTmp, 0);
+                if (grid.buffer.byteLength === 0) ({ secKind, secUni, grid } = core.grassViews(nSecs, gridNy));
                 for (let ly = 0; ly < 16; ly++) {
                   const rb = (ry0 + ly) * 676, sb = ly * 256;
                   for (let lz2 = az; lz2 <= bz; lz2++) {

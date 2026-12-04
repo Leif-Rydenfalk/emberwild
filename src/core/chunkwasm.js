@@ -50,6 +50,8 @@ export function wasmDecodeSection(bits, pal, d, out, off = 0) {
   v.pal.set(pal.length <= 256 ? pal : pal.subarray(0, 256));
   v.packed.set(d);
   v.X.cc_decode(bits | 0);
-  out.set(v.flat, off);
+  const v2 = views();
+  if (!v2 || out.buffer.byteLength === 0) return false;
+  out.set(v2.flat, off);
   return true;
 }

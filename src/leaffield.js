@@ -377,7 +377,7 @@ export class LeafField {
     if (core.hasLeafScan()) {
       if (!this._wasmTbl) this._wasmTbl = core.leafSetTables(LF, TL, CL, LG, SNOW, this.VALID);
       if (this._wasmTbl) {
-        const { grid, light: lBuf } = core.leafPrep(ny);
+        let { grid, light: lBuf } = core.leafPrep(ny);
         grid.fill(0);
         const secTmp = this._secTmp || (this._secTmp = new Uint16Array(4096));
         // Center chunk sections into [lx+5, lz+5]
@@ -392,6 +392,7 @@ export class LeafField {
             }
           } else {
             s.decode(secTmp, 0);
+            if (grid.buffer.byteLength === 0) ({ grid, light: lBuf } = core.leafViews(ny));
             for (let ly = 0; ly < 16; ly++) {
               const rb = (ry0 + ly) * 676, sb = ly * 256;
               for (let lz = 0; lz < 16; lz++) grid.set(secTmp.subarray(sb + lz * 16, sb + lz * 16 + 16), rb + (lz + 5) * 26 + 5);
@@ -415,6 +416,7 @@ export class LeafField {
               }
             } else {
               ns.decode(secTmp, 0);
+              if (grid.buffer.byteLength === 0) ({ grid, light: lBuf } = core.leafViews(ny));
               for (let ly = 0; ly < 16; ly++) {
                 const rb = (ry0 + ly) * 676, sb = ly * 256;
                 for (let lz2 = az; lz2 <= bz; lz2++) {
@@ -426,6 +428,7 @@ export class LeafField {
           }
         }
         // Light grid 18 x 18 x (ny + 2) for lx in -1..16, lz in -1..16, y in y0-1..y0+ny (0xFFFF = missing)
+        if (lBuf.buffer.byteLength === 0) ({ grid, light: lBuf } = core.leafViews(ny));
         lBuf.fill(0xFFFF);
         const wl = w._light;
         if (light) {
