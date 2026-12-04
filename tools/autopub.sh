@@ -8,6 +8,7 @@ for round in $(seq 1 4000); do
   if [ "${NOSLEEP:-0}" = 1 ]; then NOSLEEP=0; else sleep 1200; fi
   # build when the tree has uncommitted changes OR commits changed the game since the last release (committed work used to
   # sit unreleased: the pile duplication fix and the far-view fix, 2026-12-03)
+  git fetch -q origin main 2>/dev/null && git merge --ff-only origin/main >/dev/null 2>&1 || true
   last=$(cat "$S/last-head" 2>/dev/null)
   if ! git status --porcelain -uall -- src server/src server-mp assets style.css index.html blog | grep -q . && [ -n "$last" ] && git diff --quiet "$last" HEAD -- src assets style.css index.html core/src vendor mods blog 2>/dev/null; then continue; fi
   built_head=$(git rev-parse HEAD)
