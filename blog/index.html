@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Emberwild devlog</title>
+<meta name="description" content="What changed in Emberwild, version by version.">
+<style>
+:root{--bg:#0d0b10;--panel:#16131b;--ink:#d8d0c4;--dim:#8f8798;--ember:#e8903a;--line:#2e2838}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.6 Georgia,"Times New Roman",serif}
+main{max-width:44rem;margin:0 auto;padding:2rem 1rem 4rem}
+h1,h2,h3{font-family:ui-monospace,Menlo,Consolas,monospace;line-height:1.25}
+h1{color:var(--ember);font-size:1.9rem;margin:0 0 .3rem}
+h2{font-size:1.15rem;color:var(--ember);margin:0 0 .2rem}
+h3{font-size:.85rem;color:var(--dim);text-transform:uppercase;letter-spacing:.08em;margin:.8rem 0 .2rem}
+article{background:var(--panel);border:2px solid var(--line);padding:1rem 1.1rem;margin:1.1rem 0;box-shadow:4px 4px 0 #000}
+.when,.sub,footer{color:var(--dim);font-size:.9rem}
+ul{margin:.3rem 0 .4rem;padding-left:1.2rem}
+a{color:var(--ember)}
+code{background:#000;padding:0 .3em;font-size:.9em;overflow-wrap:anywhere}
+</style>
+</head>
+<body>
+<main>
+<h1>Emberwild devlog</h1>
+<p class="sub">A dark fantasy block world, built in the open. Newest first. Times are UTC. <a href="../">Play</a></p>
+
+<article>
+<h2>Where things stand</h2>
+<p>A lot of world and gameplay went in on 3 December. The game is <b>still not smooth</b>, and most of the new features have been checked by tests, not yet by playing. Many of the building changes show only in a <b>new world</b>.</p>
+<h3>Known problems</h3>
+<ul>
+<li>Frame rate is far from 60.</li>
+<li>The distant view looks different from up close: no grass out there, and far trees have the wrong light. Loading still glitches, and there are black spots and lines.</li>
+<li>The Corpse Candle is hard to target and can lead across a drop. Don't trust it yet.</li>
+<li>A few farms on cliffs miss a yard part, and some ruined roofs float.</li>
+</ul>
+</article>
+
+<article>
+<h2>v0.53.167</h2><div class="when">4 December, 00:39</div>
+<ul><li>Fixed the distant view: two settings it needs were being switched off by a coding slip.</li></ul>
+</article>
+
+<article>
+<h2>v0.53.165</h2><div class="when">4 December, 00:01</div>
+<h3>Orchard and kitchen</h3>
+<ul>
+<li>Every fruit and berry now grows on its own plant, from its own cutting, sapling or seed. New ones include apple, strawberry, raspberry, bilberry, elder, quince, fig and cinderberry.</li>
+<li>Each has a short story, kept in an Orchard Ledger.</li>
+<li>Pies, cakes and boards you place and eat by the portion; crates, sacks, cupboards, tomatoes on ropes and mushroom colonies.</li>
+</ul>
+<h3>Speed</h3>
+<ul><li>Far trees waste less drawing work, and one extra screen pass in the distant view is gone. Not yet measured on a laptop.</li></ul>
+</article>
+
+<article>
+<h2>v0.53.164</h2><div class="when">3 December, 23:39</div>
+<ul>
+<li><b>Rooms with a purpose</b> (new worlds): a house is built around who lives there, with a bed for everyone, a hearth, pantry, workshop, washroom, study and shrine, joined by real doors.</li>
+<li>Farms and village yards get water, fuel, food and waste, connected by paths.</li>
+<li>Grapes no longer fall out of tall grass. Grapevines are their own plant on a trellis.</li>
+</ul>
+</article>
+
+<article>
+<h2>v0.53.163</h2><div class="when">3 December, 23:17</div>
+<ul>
+<li><b>Loot that makes sense:</b> it follows the room, the owner's wealth and the building's condition. No fresh bread in an abandoned house.</li>
+<li><b>Beer and wine:</b> brew in a cauldron, age in barrels, drink from mugs, trade with villagers.</li>
+</ul>
+</article>
+
+<article>
+<h2>v0.53.161 and v0.53.162</h2><div class="when">3 December, 22:33 to 22:56</div>
+<ul>
+<li>Food remembers the field it grew in and who cooked it.</li>
+<li>Rare nights with their own creatures, and a procession called the Long Walk.</li>
+<li>A church stair into the Deep that changes as you descend (new worlds).</li>
+<li>Places of power call from far away; workshops strengthen each other.</li>
+<li>Living bookshelves, and village lanterns when they have heard well of you.</li>
+<li>Order house parts to be added to your home.</li>
+<li>Grass draws only what the camera can see.</li>
+<li>Fixed: storage piles could duplicate items; a freeze at noon in some places.</li>
+</ul>
+</article>
+
+<article>
+<h2>v0.53.158 to v0.53.160</h2><div class="when">3 December, 21:04 to 21:50</div>
+<ul>
+<li><b>Storage piles:</b> woodpile, stone stack, coal heap, sack stack and earth heap.</li>
+<li>Shift-click now makes bundles by itself.</li>
+<li>Farmsteads built from parts (field, pen, well, woodpile, shed) with fences and paths; stairs on stilt houses.</li>
+<li>Villagers wear paths into the ground where they walk.</li>
+<li>Distant forests drawn as voxel versions of the real trees; they no longer vanish as you approach.</li>
+<li>A one-time full reset link for players who want to start over.</li>
+</ul>
+</article>
+
+<article>
+<h2>v0.53.157</h2><div class="when">3 December, 20:20</div>
+<p>The first release after two hours of failed builds, so it carries a lot.</p>
+<ul>
+<li>Burning torches and pixel campfire flames; hanging castle lanterns; taller keep windows and balconies.</li>
+<li>Better bark, leaves, birch, sugar cane, ice, clay and rock.</li>
+<li>Golden and iron-bound bookshelves; haunted shelves defend their books.</li>
+<li>Thin ice that creaks and breaks, far lightning, fog, and cold that can freeze you (with warnings; a torch, fire, roof or armour helps).</li>
+<li>Deep shade is as dangerous as night. Snowy shores look right.</li>
+<li>Backup list, a bucket that sloshes and spills, pixel fonts in more menus.</li>
+</ul>
+</article>
+
+<article>
+<h2>v0.53.145 to v0.53.151</h2><div class="when">3 December, 15:52 to 17:57</div>
+<ul>
+<li>New wood-breaking and crossbow sounds; recorded music loads correctly.</li>
+<li>Small savings in the main loop.</li>
+<li>Cold damage switched off for a while because it was unfair (it came back, fixed, in v0.53.157).</li>
+</ul>
+</article>
+
+<article>
+<h2>v0.53.143 and v0.53.144</h2><div class="when">3 December, 15:09 to 15:32</div>
+<ul>
+<li>Natural dirt, sand, snow, mud and clay; richer grass; flower varieties.</li>
+<li>Campfires need fuel; villagers get unstuck; dropped items keep the light's colour.</li>
+<li>Recorded music tracks and a big-reverb switch.</li>
+<li>Far water now matches the water near you.</li>
+</ul>
+</article>
+
+<article>
+<h2>v0.53.140 to v0.53.142</h2><div class="when">3 December, 13:19 to 14:34</div>
+<ul>
+<li>A new release no longer throws away your cached terrain.</li>
+<li>A graphics-only mode (<code>?gfx</code>) for testing the look of the world.</li>
+<li>Safer multiplayer admin rights.</li>
+<li>Sound work spread over frames.</li>
+</ul>
+</article>
+
+<footer><p><a href="../">Back to the game</a></p></footer>
+</main>
+</body>
+</html>

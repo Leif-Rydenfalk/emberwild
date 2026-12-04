@@ -9,7 +9,7 @@ for round in $(seq 1 4000); do
   # build when the tree has uncommitted changes OR commits changed the game since the last release (committed work used to
   # sit unreleased: the pile duplication fix and the far-view fix, 2026-12-03)
   last=$(cat "$S/last-head" 2>/dev/null)
-  if ! git status --porcelain -uall -- src server/src server-mp assets style.css index.html | grep -q . && [ -n "$last" ] && git diff --quiet "$last" HEAD -- src assets style.css index.html core/src vendor mods 2>/dev/null; then continue; fi
+  if ! git status --porcelain -uall -- src server/src server-mp assets style.css index.html blog | grep -q . && [ -n "$last" ] && git diff --quiet "$last" HEAD -- src assets style.css index.html core/src vendor mods blog 2>/dev/null; then continue; fi
   built_head=$(git rev-parse HEAD)
   ok=0; for try in 1 2 3; do SMOKE_WORKER_MS=400000 nice -n 10 npm run smoke > $S/autopub-smoke.log 2>&1 && { ok=1; break; }; echo "$(date +%T) smoke try $try failed (load $(cut -d" " -f1 /proc/loadavg))"; sleep 120; done; [ $ok = 1 ] || { echo "$(date +%T) smoke failed 3 times, skipped"; continue; }
   n=$((n+1)); V=v0.53.$n
