@@ -30,6 +30,7 @@ export function setMode(m) { mode = m === 'js' ? 'js' : 'wasm'; }
 export function getMode() { return mode; }
 export const useWasm = () => mode === 'wasm' && X !== null;
 export const loaded = () => X !== null;
+export const rawExports = () => X;
 
 async function wasmBytes() {
   const url = new URL('./pkg/core_bg.wasm', import.meta.url);
@@ -44,16 +45,24 @@ async function wasmBytes() {
 }
 
 // compile the module once (main thread) and hand it to every worker: ready(module) skips the
-// per-worker fetch + compile
+// per-worker fetch + compile. Memoized so world, audio mixer, acoustics, synthworker and main
+// thread all share a single streaming compile.
+let compiled = null;
 export function compileModule() {
-  const url = new URL('./pkg/core_bg.wasm', import.meta.url);
-  if (url.protocol === 'file:' || !WebAssembly.compileStreaming) return wasmBytes().then(b => WebAssembly.compile(b));
-  return WebAssembly.compileStreaming(fetch(url)).catch(() => wasmBytes().then(b => WebAssembly.compile(b)));
+  if (!compiled) {
+    const url = new URL('./pkg/core_bg.wasm', import.meta.url);
+    compiled = (url.protocol === 'file:' || !WebAssembly.compileStreaming)
+      ? wasmBytes().then(b => WebAssembly.compile(b))
+      : WebAssembly.compileStreaming(fetch(url)).catch(() => wasmBytes().then(b => WebAssembly.compile(b)));
+    compiled.catch(() => { compiled = null; });
+  }
+  return compiled;
 }
 export function ready(module = null) {
   if (!loading) loading = (async () => {
     try {
-      const instance = module instanceof WebAssembly.Module ? await WebAssembly.instantiate(module, {}) : (await WebAssembly.instantiate(await wasmBytes(), {})).instance;
+      const mod = module instanceof WebAssembly.Module ? module : await compileModule();
+      const instance = await WebAssembly.instantiate(mod, {});
       X = instance.exports; mem = X.memory;
       return true;
     } catch (e) {

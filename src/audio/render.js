@@ -4,6 +4,7 @@
 // null until then and falls back (a recording, a JS impulse, or nothing this time). In node (tests, the reel)
 // there is no worker and renders stay synchronous.
 import { synthWorkerURL } from '../synthworker-url.js';
+import { compileModule } from '../core/core.js';
 let worker = null, seq = 1, dead = false;
 const waiting = new Map();          // request id -> done(channels, sr)
 // true in the browser: never render synchronously there (a broken worker means no synth renders, not a freeze)
@@ -13,6 +14,9 @@ export function startRenderWorker() {
   if (worker || typeof Worker === 'undefined' || typeof window === 'undefined') return !!worker;
   try {
     worker = new Worker(synthWorkerURL(), { type: 'module' });
+    const w = worker;
+    // share the already-compiled core_bg.wasm Module so synthworker skips fetching + compiling it again
+    compileModule().then((wasmModule) => { if (worker === w) try { w.postMessage({ t: 'wasm', wasmModule }); } catch {} }, () => {});
     worker.onmessage = (e) => { const m = e.data, f = waiting.get(m.id); if (f) { waiting.delete(m.id); f(m.ch, m.sr); } };
     worker.onerror = (e) => { console.warn('[audio] synth worker failed; synth sounds fall back to recordings', e?.message || ''); worker = null; dead = true; for (const f of waiting.values()) f(null); waiting.clear(); };
   } catch { worker = null; dead = true; }

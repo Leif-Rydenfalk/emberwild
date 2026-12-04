@@ -18,11 +18,9 @@ import { computeHorizon, cellHeights } from './lod/horizon.js';   // horizon occ
 import { patchSteps, patchSource, patchLight, rle, unrle, PATCH } from './lod/surfgen.js';
 import { fateFor } from './structgen/evil.js';   // the evil field's site fates off the main thread (sky.js updateEvil)   // the real-block surface ring
 
-export const N = 64;                       // cells per tile edge
+import { N, TREE_CELL, T, PV } from './lod/constants.js';
+export { N, TREE_CELL, T, PV };
 let FOREST_CELL = 0;                       // tiles with cells up to this many blocks (beyond TREE_CELL) carry their trees as voxel instances (lod/forestgen.js; set by init 'forest'), coarser ones the canopy layer
-export const TREE_CELL = 4;                // tiles with cells up to this many blocks carry their trees as sprites (lod/treesprites.js), coarser ones the canopy layer
-export const T = N + 3;                    // texels per edge: 1-cell apron before, 2 after
-export const PV = 4;                       // preview: one exact sample per PV texels (17 x 17 of 67 x 67)
 const H = WG.WORLD_H || WG.CH || 128, SEA = WG.SEA ?? 62;
 const SNOW = SEA + (H - SEA) * 0.55;       // snow line (above it flat ground turns white)
 const ROCK = [0.5, 0.52, 0.56], SNOWC = [0.93, 0.96, 1.0];

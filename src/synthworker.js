@@ -13,9 +13,11 @@ import { ghostBuffer } from './audio/ghost.js';   // ghost voices (README "Horro
 import { foleyBuffer } from './audio/foleyplay.js';   // wood break, crossbow (src/foley, 10-45 ms)
 import { loopJob } from './audio/loopsynth.js';   // the ambience's procedural loops (audio/loopjobs.js)
 const ctxOf = (sr) => ({ sampleRate: sr, createBuffer(n, len, r = sr) { const d = Array.from({ length: n }, () => new Float32Array(len)); return { numberOfChannels: n, length: len, sampleRate: r, duration: len / r, getChannelData: (c) => d[c] }; } });
-const ready = core.ready().catch(() => false);
+let ready = null;
+const ensureReady = (mod = null) => (ready ||= core.ready(mod).catch(() => false));
 self.onmessage = async (e) => {
-  const { id, sr, job } = e.data; await ready;
+  if (e.data?.t === 'wasm') { ensureReady(e.data.wasmModule || null); return; }
+  const { id, sr, job } = e.data; await ensureReady();
   let b = null;
   try {
     const ctx = ctxOf(sr);

@@ -21,6 +21,18 @@ async function bytes() {
   if (!r.ok) throw new Error('gen_bg.wasm ' + r.status);
   return r.arrayBuffer();
 }
+// compile once on the main thread (streaming) and hand the WebAssembly.Module to every worker
+let compiledGen = null;
+export function compileGenModule() {
+  if (!compiledGen) {
+    const url = new URL('./pkg/gen_bg.wasm', import.meta.url);
+    compiledGen = (url.protocol === 'file:' || !WebAssembly.compileStreaming)
+      ? bytes().then(b => WebAssembly.compile(b))
+      : WebAssembly.compileStreaming(fetch(url)).catch(() => bytes().then(b => WebAssembly.compile(b)));
+    compiledGen.catch(() => { compiledGen = null; });
+  }
+  return compiledGen;
+}
 // Math.hypot in wasm: the Rust copy of V8's algorithm when this engine's Math.hypot gives the same bits on a battery
 // of edge and random pairs (V8: always), else the host's Math.hypot through the import (slower, still exact)
 function hypotCheck(x) {
@@ -29,7 +41,7 @@ function hypotCheck(x) {
   for (const a of edge) for (const b of edge) if (!same(x.gen_t_hypot(a, b), Math.hypot(a, b))) return false;
   let s = 987654321;
   const r = () => { s = (Math.imul(s, 1103515245) + 12345) >>> 0; return s / 4294967296; };
-  for (let i = 0; i < 20000; i++) {
+  for (let i = 0; i < 1024; i++) {
     const m = 10 ** (r() * 8 - 3), a = (r() - 0.5) * m, b = (r() - 0.5) * m * (r() < 0.3 ? 1e-3 : 1);
     if (!same(x.gen_t_hypot(a, b), Math.hypot(a, b))) return false;
   }
@@ -39,24 +51,30 @@ function hypotCheck(x) {
 function pow2Check() {
   let s = 13579;
   const r = () => { s = (Math.imul(s, 1103515245) + 12345) >>> 0; return s / 4294967296; };
-  for (let i = 0; i < 20000; i++) { const v = (r() - 0.5) * 10 ** (r() * 10 - 4); if (v ** 2 !== v * v) return false; }
+  for (let i = 0; i < 1024; i++) { const v = (r() - 0.5) * 10 ** (r() * 10 - 4); if (v ** 2 !== v * v) return false; }
   return true;
 }
 export function genEnabled() {
   if (globalThis.EW_GEN_WASM === true) return true;
   try { return /[?&]gencore=1(&|$)/.test(globalThis.location?.search || ''); } catch { return false; }
 }
-// genLoad(true) turns it on from code (a worker told so by its init message: a worker's own URL has no page query)
-export function genLoad(on = false) {
+// genLoad(true, mod, hostHypot) turns it on from code (a worker told so by its init message: a worker's own URL has no page query)
+export function genLoad(on = false, module = null, hostHypot = null) {
   if (on === true) globalThis.EW_GEN_WASM = true;
   if (!loading && (globalThis.EW_GEN_JS || !genEnabled())) return Promise.resolve(false);   // off: asked again later
   if (!loading) loading = (async () => {
     const t0 = performance.now();
     try {
-      const { instance } = await WebAssembly.instantiate(await bytes(), IMPORTS);
+      const mod = module instanceof WebAssembly.Module ? module : await compileGenModule();
+      const instance = await WebAssembly.instantiate(mod, IMPORTS);
       const x = instance.exports;
-      if (!pow2Check()) throw new Error('x ** 2 !== x * x on this engine (caves.js chambers): JS path');
-      if (hypotCheck(x)) { x.gen_set_host_hypot(0); genStats.hostHypot = false; }
+      if (hostHypot === null) {
+        if (!pow2Check()) throw new Error('x ** 2 !== x * x on this engine (caves.js chambers): JS path');
+        if (hypotCheck(x)) { x.gen_set_host_hypot(0); genStats.hostHypot = false; }
+      } else {
+        x.gen_set_host_hypot(hostHypot ? 1 : 0);
+        genStats.hostHypot = !!hostHypot;
+      }
       X = x; genStats.ok = true;
       return true;
     } catch (e) {

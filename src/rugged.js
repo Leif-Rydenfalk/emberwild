@@ -15,6 +15,7 @@
 //      grime pooling. Light always from the top-left; deep saturated ramps (cool shadows, warm lights), never grey mush.
 // The variant index k (0..7) picks the damage profile; the last two variants of a block are the rare battered ones.
 import { mulberry, seedFromString } from './noise.js';
+import { wasmRuggedMasonry, wasmRuggedAge } from './core/texwasm.js';
 
 const at = (x, y) => ((y & 15) << 4) | (x & 15);
 const clamp = v => v < 0 ? 0 : v > 255 ? 255 : v;
@@ -127,7 +128,17 @@ export function masonry(spec) {
   const pal = spec.pal, alts = spec.alts || [], mort = spec.mortar, cav = spec.cavity || [shade(mort[0], 0.55), shade(mort[0], 0.85), mort[1]];
   const TONES = spec.tones || [0.34, 0.44, 0.52, 0.6, 0.68];
   const mossPal = spec.mossPal || MOSS;
+  const mrSeed = seedFromString(spec.key || 'masonry') >>> 0;
   return (img, r, k = 0) => {
+    const wr = wasmRuggedMasonry(img, r, mrSeed, k, spec, pal, alts, mort, cav, TONES, mossPal);
+    if (wr) {
+      if (spec.after) {
+        const get = (x, y) => { const o = at(x, y) * 4; return [img[o], img[o + 1], img[o + 2], 255]; };
+        const put = (x, y, c) => { const o = at(x, y) * 4; img[o] = clamp(c[0]); img[o + 1] = clamp(c[1]); img[o + 2] = clamp(c[2]); img[o + 3] = 255; };
+        spec.after(img, r, k, { id: wr.id, stones: [], put, get });
+      }
+      return;
+    }
     const mr = mulberry(seedFromString(spec.key || 'masonry'));
     const dmg = Math.min(1.2, (spec.dmg ?? 1) * DMG[k & 7] + (spec.dmgAdd ?? 0));
     const L = spec.layout || { type: 'brick' };
@@ -306,6 +317,7 @@ export function family(spec) {
 export function age(painter, o = {}) {
   return (img, r, k = 0) => {
     painter(img, r, k);
+    if (wasmRuggedAge(img, r, k, o)) { if (o.after) o.after(img, r, k); return; }
     const dark = o.dark ?? 0.82, dmg = DMG[k & 7] * (o.dmg ?? 1);
     // darken with a gentle S: shadows deeper, highlights kept (saturation preserved: scale, do not grey)
     for (let i = 0; i < 256; i++) {

@@ -10,7 +10,7 @@
 // collapsed in the vertex shader (a per-chunk mask texture), so there is no overlap or z-fight.
 import { SITE_RULES } from './siterules.js';
 import * as THREE from '../vendor/three.module.js';
-import { N, T, sampleSteps, sampler } from './lodworker.js';
+import { N, T } from './lod/constants.js';
 import { importSource } from './mcimport/blend.js';
 import { WorldGen, SEA } from './worldgen.js';
 import { BOX_VERT, BOX_FRAG, BOX_FADE_FRAG, FACET_VERT, FACET_FRAG, FACET_FADE_FRAG, STRUCT_VERT, STRUCT_FRAG, LIGHT_VERT, LIGHT_FRAG } from './lod/shaders.js';
@@ -593,20 +593,24 @@ export class Lod {
   key(x, z, s) { return s + ':' + x + ':' + z; }
 
   receive(t0) {
-    // main-thread fallback: advance one tile's sampling for ~2 ms per frame
+    // main-thread fallback (only if workers failed to start): lazy-load lodworker.js and advance one tile ~2 ms/frame
     if (!this.workers.length && (this.fallbackJob || this.fallbackQueue.length)) {
-      if (!this.fallbackGen) { this.fallbackGen = new WorldGen(this.seed); const im = this.importedMeta(); if (im) this.fallbackGen.setImported?.(importSource(im)); }
-      if (!this.fallbackJob) {
-        const job = this.fallbackQueue.shift(), t = this.tiles.get(job.key);
-        if (t && !t.ready) this.fallbackJob = { job, it: sampleSteps(sampler(this.fallbackGen, this.dim), job.x, job.z, job.size, job.box) };
-      }
-      const fj = this.fallbackJob;
-      if (fj) {
-        try {
-          let r;
-          while (!(r = fj.it.next()).done && performance.now() - t0 < 2);
-          if (r.done) { this.fallbackJob = null; this.inbox.push({ t: 'tile', key: fj.job.key, epoch: this.epoch, ...r.value }); }
-        } catch (err) { this.fallbackJob = null; this.inbox.push({ t: 'fail', key: fj.job.key, epoch: this.epoch, err: String(err) }); }
+      if (!this._fallbackMod) {
+        if (!this._fallbackLoading) { this._fallbackLoading = true; import('./lodworker.js').then(m => { this._fallbackMod = m; }, () => { this._fallbackLoading = false; }); }
+      } else {
+        if (!this.fallbackGen) { this.fallbackGen = new WorldGen(this.seed); const im = this.importedMeta(); if (im) this.fallbackGen.setImported?.(importSource(im)); }
+        if (!this.fallbackJob) {
+          const job = this.fallbackQueue.shift(), t = this.tiles.get(job.key);
+          if (t && !t.ready) this.fallbackJob = { job, it: this._fallbackMod.sampleSteps(this._fallbackMod.sampler(this.fallbackGen, this.dim), job.x, job.z, job.size, job.box) };
+        }
+        const fj = this.fallbackJob;
+        if (fj) {
+          try {
+            let r;
+            while (!(r = fj.it.next()).done && performance.now() - t0 < 2);
+            if (r.done) { this.fallbackJob = null; this.inbox.push({ t: 'tile', key: fj.job.key, epoch: this.epoch, ...r.value }); }
+          } catch (err) { this.fallbackJob = null; this.inbox.push({ t: 'fail', key: fj.job.key, epoch: this.epoch, err: String(err) }); }
+        }
       }
     }
     let made = 0;

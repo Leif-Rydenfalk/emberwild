@@ -19,6 +19,7 @@ const ROWS = ATLAS_ROWS || COLS;   // atlas rows: v divides by ROWS, u by COLS
 import { Column, Section, SV, sectionFrom, secKey } from './chunkstore.js';
 import { lightTables, skyLight, blockLight } from './light.js';
 import * as core from './core/core.js';
+import { genLoad } from './core/genwasm.js';
 import { faceTile, rotuv, setTileMap, mapTile } from './core/mesh-js.js';
 import { TEX } from './blocks.js';
 import { registerOrientations } from './orient.js';
@@ -1376,6 +1377,7 @@ onmessage = (e) => {
     core.setMode(m.core === 'js' ? 'js' : 'wasm');
     CORE = false; coreSettled = false;
     coreReady = core.ready(m.wasmModule || null).then((ok) => { CORE = !!ok && core.useWasm(); coreSettled = true; tables(); bootMark('core'); postMessage({ t: 'core', wasm: CORE, lv: LV }); bootSend(); });
+    if (m.gencore) genLoad(true, m.genModule || null, m.genHostHypot ?? null);
     tables();
     for (let d = 0; d < 3; d++) { secs[d].clear(); edits[d].clear(); cols[d].clear(); genCols[d].clear(); colLists[d].clear(); editTops[d].clear(); }
     decoded.clear(); editSeq++; memBytes = 0;

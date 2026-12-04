@@ -1,6 +1,8 @@
 // Emberwild: game loop, input, interaction (mine/place/use/attack), block entities, portals,
 // random ticks, commands, saving.
 import { topProps, foodMulOf } from './itemprops.js';
+import { ready as coreReady } from './core/core.js';
+const coreBoot = coreReady();   // stream-compile core_bg.wasm in parallel with module init so buildAtlas + workers use WASM immediately
 import { endGatewayTick } from './systems/end_gateway.js';
 import * as THREE from '../vendor/three.module.js';
 import { EffectComposer } from '../vendor/jsm/postprocessing/EffectComposer.js';
@@ -85,8 +87,7 @@ import { applyNames } from './names.js';
 import * as WGNS from './worldgen.js';
 import { LORE } from './story.js';
 import { ModHost } from './mods.js';
-import { migrateCheats } from './cheats.js';
-import { installDevkit } from './devkit.js';   // in-game editor (B), devtools (F4), the Mods screen (src/editor, src/devtools)
+import { migrateCheats, installCheats } from './cheats.js';
 import { SMELT, FUEL, registerLogSmelting, finalizeRecipes, smeltSource } from './recipes.js';
 import { statDef, migrateMaterial } from './materials.js';   // per-stack material stats (tools, weapons, armour)
 import { damageBonus, keepsArrow, arrowKnock, waterDigMul, gentleDrop, mendWithXp, sweepShare, countBookshelves, migrateStack, migrateStacks, smeltXp } from './enchant.js';
@@ -105,7 +106,6 @@ import { furnishChestAt } from './magic/chestlore.js';   // no two chests alike
 import './magic/objectlore.js';   // altars, graves, bells, books, statues and wells answer a rite (HOOKS.click)
 import { warmShaders } from './warmup.js';   // compile every built-in material program behind the loading screen
 import * as Profile from './profile.js';   // who you are: shared profile on the server (inventory follows you into any world)
-import { Shots } from './shots.js';   // player screenshots to /api/shot (src/shots.js; Options 'Send Screenshots', F8)
 import { PXG, setPxGrid } from './pxgrid.js';   // the internal pixel grid: the 3D frame at half the canvas on desktop, nearest upscale
 import { runTicks as runTicksClock, renderAlpha as renderAlphaClock } from './ticker.js';   // the 50 ms tick clock; dropped world ticks still move the player (round 6)
 import './drinks_game.js';   // brewing in cauldrons, drink in barrels
@@ -269,16 +269,20 @@ class Game {
     this.bindInput();
     addEventListener('resize', () => this.resize()); this.resize();
     this.mods.start();
-    installDevkit(this);
+    installCheats(this);
     bootMark('mods');
     if (new URLSearchParams(location.search).has('debug')) this.ui.setDebug(true);
     this.last = performance.now(); this.acc = 0;
     if (!this.mobile) this.pacer = new FramePacer(this.frameCap());
     this.perf = new Perf(this); this.perf.instrument(this.renderer, this.composer);
-    this.shots = new Shots(this);
+    this.shots = null;
+    this.ensureShots = () => (this._shotsP ||= import('./shots.js').then(({ Shots }) => (this.shots = new Shots(this))).catch(() => null));
     this.perf.phases([[this.sky.dome, 'sky'], [this.world.mats?.opaque, 'chunks'], [this.world.mats?.opaqueFade, 'chunks'], [this.world.mats?.cutout, 'cutout'], [this.world.mats?.water, 'water'], [this.world.mats?.trans, 'trans']]); this.perf.markScene?.(); this.applyQuality();
     installMobile(this); this.mobileOptions = (sl, tg) => mobileOptions(this, sl, tg);   // mobile hook: touch layer, frame cap, compat
     requestAnimationFrame(t => this.frame(t));
+    // non-boot devkit (editor + devtools) and screenshot reporter load right after first paint
+    import('./devkit.js').then(m => m.installDevkit(this)).catch(e => console.warn('EW-devkit', e));
+    this.ensureShots();
     const q = new URLSearchParams(location.search);
     // a reload goes to the title like any page load (Leif 2026-11-30: "Loading engine...", the title, Start, then the world);
     // only the game's own reloads (the update glyph, a lost GPU context) step straight back into the world (ew-resume)
@@ -663,7 +667,7 @@ class Game {
       if (this.ui.chatOpen) return;
       const k = e.code;
       // Report (src/shots.js): Ctrl+B or Ctrl+Shift+B on Mac and PC, anywhere in the game (the Area panel stays plain B)
-      if (k === 'KeyB' && e.ctrlKey && !e.altKey && !e.metaKey) { e.preventDefault(); if (this.ui.screen?.el?.querySelector?.('.ew-report')) this.ui.close(); else this.shots?.openReport(); return; }
+      if (k === 'KeyB' && e.ctrlKey && !e.altKey && !e.metaKey) { e.preventDefault(); if (this.ui.screen?.el?.querySelector?.('.ew-report')) this.ui.close(); else (this.shots ? Promise.resolve(this.shots) : this.ensureShots()).then(s => s?.openReport()); return; }
       if (['F1', 'F3', 'F5', 'F11', 'Tab', 'Slash'].includes(k)) e.preventDefault();
       if (!this.playing) { if (k === 'Escape' && this.ui.open) this.ui.escape(); return; }   // title: Esc closes its Worlds pop, steps back from Options
       if (k === 'Escape') { if (this.ui.open) this.ui.escape(); return; }   // one step back (options -> pause), else close
@@ -682,7 +686,7 @@ class Game {
       if (k === 'KeyT' || k === 'Enter') { e.preventDefault(); this.ui.openChat(); }
       if (k === 'Slash') { this.ui.openChat('/'); }
       if (k === 'F3') this.ui.setDebug(!this.ui.debugOn);
-      if (k === 'F8') { e.preventDefault(); this.shots?.request('f8', null, true); this.ui.chat('Screenshot sent to the builders', 'sys'); }
+      if (k === 'F8') { e.preventDefault(); (this.shots ? Promise.resolve(this.shots) : this.ensureShots()).then(s => s?.request('f8', null, true)); this.ui.chat('Screenshot sent to the builders', 'sys'); }
       if (k === 'F11') { e.preventDefault(); this.toggleFullscreen(); }
       if (k === 'KeyL') this.ui.advancementsScreen();
       if (k === 'KeyB') this.ui.toggleArea?.();   // the Area panel: numbers for this spot
@@ -2164,6 +2168,9 @@ class Game {
   }
 }
 
-if (wantsReset(location.search)) resetAll(); else window.game = new Game();   // ?reset=all: src/reset.js
-import('./net/client.js').then(m => m.install(globalThis.game)).catch(e => console.log('EW-net', e));   // multiplayer: connect glyph on the title (src/net)
-import('./mcimport.js').catch(e => console.log('EW-import', e));   // world import: glyph on the title (src/mcimport)
+if (wantsReset(location.search)) resetAll();
+else coreBoot.catch(() => false).then(() => {
+  window.game = new Game();
+  import('./net/client.js').then(m => m.install(globalThis.game)).catch(e => console.log('EW-net', e));   // multiplayer: connect glyph on the title (src/net)
+  import('./mcimport.js').catch(e => console.log('EW-import', e));   // world import: glyph on the title (src/mcimport)
+});

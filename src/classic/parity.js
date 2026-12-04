@@ -201,8 +201,7 @@ export function apply(R, opts = {}) {
     if (r.t === 'shaped') R.shaped(r.p, Object.fromEntries(Object.entries(r.k).map(([ch, v]) => [ch, val(v)])), out, r.n, CLASSIC_SRC, { _ref: r });
     else R.shapeless(r.i.map(val), out, r.n, CLASSIC_SRC, { _ref: r });
     // a generic classic recipe must outrank generic package recipes for the same grid: it goes first
-    if (generic && R.RECIPES.length > before) R.RECIPES.unshift(R.RECIPES.pop());
-    R.invalidateRecipes?.();
+    if (generic && R.RECIPES.length > before) { R.RECIPES.unshift(R.RECIPES.pop()); R.invalidateRecipes?.(); }
     st.added++;
   }
   if (fresh) return st;

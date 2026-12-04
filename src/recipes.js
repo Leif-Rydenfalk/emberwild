@@ -146,21 +146,38 @@ const matches = (k, id) => Array.isArray(k) ? (k.length < 4 ? k.includes(id) : s
 // exact: every key is one id (a specific recipe); generic recipes (lists, tags) only win when no exact one fits
 const isExact = r => (r.shapeless || Object.values(r.key)).every(v => !Array.isArray(v));
 const cellsOf = r => r.shapeless ? r.shapeless.length : r.pattern.join('').replace(/ /g, '').length;
+function reqIdOf(r) {
+  if (r.shapeless) return r.shapeless[0];
+  for (const row of r.pattern) for (let i = 0; i < row.length; i++) { const ch = row[i]; if (ch !== ' ') return r.key[ch]; }
+  return undefined;
+}
 
-// recipes by cell count, in RECIPES order (rebuilt when the list changes: length, first or last entry)
-let IDX = null, idxKey = '';
-export function invalidateRecipes() { IDX = null; }
-function bucket(n) {
-  const key = RECIPES.length + ':' + (RECIPES[0]?.out) + ':' + (RECIPES[RECIPES.length - 1]?.out);
-  if (!IDX || key !== idxKey) {
-    IDX = []; idxKey = key;
-    for (const r of RECIPES) { if (r._cells === undefined) { r._cells = cellsOf(r); r._exact = isExact(r); } (IDX[r._cells] ||= []).push(r); }
+// recipes by cell count, split into exact (indexed by a required item id for O(1) lookup) and generic,
+// preserving RECIPES priority order via _ord. Incrementally indexes appended recipes in O(1); rebuilds if mutated.
+let IDX = null, idxLen = 0, idxFirst = null;
+export function invalidateRecipes() { IDX = null; idxLen = 0; idxFirst = null; }
+function indexOne(r, ord) {
+  if (r._cells === undefined) { r._cells = cellsOf(r); r._exact = isExact(r); r._req = r._exact ? reqIdOf(r) : undefined; }
+  r._ord = ord;
+  const b = (IDX[r._cells] ||= { byItem: new Map(), generic: [] });
+  if (r._exact && typeof r._req === 'number') {
+    let arr = b.byItem.get(r._req);
+    if (!arr) b.byItem.set(r._req, arr = []);
+    arr.push(r);
+  } else {
+    b.generic.push(r);
   }
-  return IDX[n] || [];
+}
+function bucket(n) {
+  const len = RECIPES.length, first = RECIPES[0];
+  if (!IDX || len < idxLen || first !== idxFirst) {
+    IDX = []; idxLen = 0; idxFirst = first;
+  }
+  while (idxLen < len) { indexOne(RECIPES[idxLen], idxLen); idxLen++; }
+  return IDX[n] || null;
 }
 // grid: array of item ids (0 empty), w x w. Returns the recipe ({out, n, ...}) or null. A recipe with a
 // resolver (family planks, family shapes, flower dyes) comes back as a copy with its resolved `out`.
-// Cost: one pass over the recipes, skipping on cell count and size before any key test.
 export function matchRecipe(grid, w) {
   finalizeRecipes();
   let minx = w, miny = w, maxx = -1, maxy = -1;
@@ -172,17 +189,37 @@ export function matchRecipe(grid, w) {
     minx = Math.min(minx, x); maxx = Math.max(maxx, x); miny = Math.min(miny, y); maxy = Math.max(maxy, y);
   }
   if (!ids.length) return null;
+  const b = bucket(ids.length);
+  if (!b) return null;
   const gw = maxx - minx + 1, gh = maxy - miny + 1;
-  let generic = null;
-  for (const r of bucket(ids.length)) {
-    if (!r._exact && generic) continue;
+  // 1. Exact recipes: only inspect buckets whose required item id appears in the grid, keeping earliest RECIPES order (_ord)
+  let best = null, bestOrd = 1e9;
+  for (let i = 0; i < ids.length; i++) {
+    const id = ids[i];
+    let dup = false; for (let j = 0; j < i; j++) if (ids[j] === id) { dup = true; break; }
+    if (dup) continue;
+    const list = b.byItem.get(id);
+    if (!list) continue;
+    for (let k = 0; k < list.length; k++) {
+      const r = list[k];
+      if (r._ord >= bestOrd) break;   // list is in ascending _ord
+      if (!fits(r, grid, w, ids, minx, miny, gw, gh)) continue;
+      let hit = r;
+      if (r.resolve) { const out = r.resolve(ids); if (out === null || out === undefined) continue; if (out !== r.out) hit = Object.assign(Object.create(r), { out }); }
+      best = hit; bestOrd = r._ord;
+      break;
+    }
+  }
+  if (best) return best;
+  // 2. Generic (tag / list) recipes: first match in RECIPES order
+  for (let k = 0; k < b.generic.length; k++) {
+    const r = b.generic[k];
     if (!fits(r, grid, w, ids, minx, miny, gw, gh)) continue;
     let hit = r;
     if (r.resolve) { const out = r.resolve(ids); if (out === null || out === undefined) continue; if (out !== r.out) hit = Object.assign(Object.create(r), { out }); }
-    if (r._exact) return hit;
-    generic = hit;
+    return hit;
   }
-  return generic;
+  return null;
 }
 function fits(r, grid, w, ids, minx, miny, gw, gh) {
   if (r.shapeless) {

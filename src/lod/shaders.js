@@ -5,7 +5,7 @@
 // (src/lod/structures.js). FACET (a faceted heightfield) is kept for the placeholder ground only.
 // Cells under loaded voxel chunks are collapsed in the vertex shader (no fragment discard), fog / sky
 // colour are per vertex, so the fragment shader stays small.
-import { N } from '../lodworker.js';
+import { N } from './constants.js';
 import { TONE_GLSL, EVIL_GLSL } from '../sky.js';   // HDR: linear radiance like the chunk shader (ewOut finishes on phones); EVIL_GLSL: the evil field darkens the ground
 import { FLICKER_GLSL } from '../flicker.js';   // distant lights flicker with the same noise as near ones
 import { LOD_WATER_GLSL } from './watershade.js';   // the chunk water's waves, Fresnel and glint for the LOD sea (one look near and far)

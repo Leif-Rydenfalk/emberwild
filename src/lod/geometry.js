@@ -2,7 +2,7 @@
 // integer grid coordinates (stored +1 so the apron at -1 stays non-negative) and a code; the vertex
 // shader (src/lod/shaders.js) pulls heights and colours from the tile's texture layer.
 import * as THREE from '../../vendor/three.module.js';
-import { N } from '../lodworker.js';
+import { N } from './constants.js';
 
 function instAttr(n, size) { const a = new THREE.InstancedBufferAttribute(new Float32Array(n * size), size); a.setUsage(THREE.DynamicDrawUsage); return a; }
 function make(pos, idx, maxInstances) {

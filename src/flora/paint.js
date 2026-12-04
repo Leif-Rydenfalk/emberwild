@@ -3,6 +3,7 @@
 // Painter signature is the textures.js one: fn(img: Uint8ClampedArray(16*16*4), rng: () => [0,1)).
 import { addPainter } from '../textures.js';
 import { mulberry } from '../noise.js';
+import { wasmCalm, wasmBarkRaw, wasmWoodPlanks } from '../core/texwasm.js';
 
 export const FLORA_PAINTERS = {};   // texture name -> painter (only flora textures)
 // Every flora painter is post-processed by calm(): Leif wants discrete, low-contrast natural tiles.
@@ -35,6 +36,7 @@ function rgb2hsl(r, g, b) {
 export function calm(fn, { k = 0.45, wrap = true, step = 0.05 } = {}) {
   return (img, r, vk) => {
     fn(img, r, vk);
+    if (wasmCalm(img, k, wrap, step)) return;
     const H = new Float32Array(256), S = new Float32Array(256), L = new Float32Array(256), G = new Int16Array(256).fill(-1);
     const sums = new Map();
     for (let i = 0; i < 256; i++) {
@@ -197,6 +199,7 @@ export function barkKit(style, base, o = {}) {
 function barkRaw(style, base, o) {
   let TN = null;
   return (img, r) => {
+    if (wasmBarkRaw(img, r, style, base, o)) return;
     TN = TN || barkTones(base, 7, o.lo ?? 0.36, o.hi ?? 1.22);
     const T = new Float32Array(256);   // tone index (0..6, fractional) per pixel
     const at = (x, y) => (y & 15) * 16 + (x & 15);
@@ -316,6 +319,7 @@ function woodRamp(b, cap) {
 export function woodPlanks(base, o = {}) {
   let W = null;
   return (img, r) => {
+    if (wasmWoodPlanks(img, r, base, o)) return;
     W = W || woodRamp(base, o.light ?? 92);
     const sm = t => t * t * (3 - 2 * t);
     const n1 = (g) => { const v = Array.from({ length: g }, () => r()); return (u) => { const f = u * g / 16, i = Math.floor(f), t = sm(f - i); return v[((i % g) + g) % g] * (1 - t) + v[(((i + 1) % g) + g) % g] * t; }; };

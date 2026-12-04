@@ -14,6 +14,7 @@ import { isLeaf, faceTile } from './core/mesh-js.js';
 import * as OR from './orient.js';
 import * as core from './core/core.js';
 const { compileModule } = core;
+import { compileGenModule } from './core/genwasm.js';
 import { meshLocal, meshSections, tablesFor, invalidateTables } from './editmesh.js';
 import { FADE_MS } from './lod.js';
 import * as W from './worldgen.js';
@@ -1291,9 +1292,11 @@ export class World {
     // The workers' byte caps shrink with their number so together they stay near 1 GB (init maxBytes)
     const n = qw || game.mobile?.workers || (cores >= 12 ? Math.min(8, cores - 2) : cores >= 8 ? cores - 3 : Math.max(1, cores - 2));   // mobile: 2-3
     this.workers = [];
-    // compile the wasm core once here; every worker instantiates the same Module (no per-worker fetch)
+    // compile the wasm core & worldgen modules once here; every worker instantiates the same Module (no per-worker fetch)
     this.wasmModule = null;
+    this.genModule = null;
     try { compileModule().then(m => { this.wasmModule = m; core.ready(m); }, () => {}); } catch (e) { /* no wasm */ }
+    try { compileGenModule().then(m => { this.genModule = m; }, () => {}); } catch (e) { /* no wasm */ }
     this._wT = [];
     const mkWorker = () => {
       const w = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
@@ -1522,7 +1525,8 @@ export class World {
     // (Leif's M1, v0.53.134: 0 hits in 1281 lookups). Unbundled dev pages have no fingerprint and key by the version.
     const genCache = gcOff ? null : { key: seed + '|' + (W.GEN_VERSION ?? 0) + '|' + (typeof __EW_GENFP__ === 'string' ? 'g' + __EW_GENFP__ : this.game.version || ''), cap: this.game.mobile ? 100e6 : 300e6 };
     // gencore: the Rust/WASM generator is on by default (Leif 2026-11-29: no shared world to keep identical yet); ?gencore=0 = JS
-    this._initMsg = { t: 'init', texNames: [...TEX.names], seed, extraBlocks, core: this.coreMode, lv: this.lvOn, share: this.share, maxSecs: this.game.mobile?.maxSecs, maxBytes: this.game.mobile ? 0 : Math.min(160e6, 1000e6 / this.workers.length), imported, genCache, gencore: !/[?&]gencore=0(&|$)/.test(globalThis.location?.search || '') && this.game.settings?.gencore !== false, wasmModule: this.coreMode === 'wasm' ? this.wasmModule : null };
+    const gencoreOn = !/[?&]gencore=0(&|$)/.test(globalThis.location?.search || '') && this.game.settings?.gencore !== false;
+    this._initMsg = { t: 'init', texNames: [...TEX.names], seed, extraBlocks, core: this.coreMode, lv: this.lvOn, share: this.share, maxSecs: this.game.mobile?.maxSecs, maxBytes: this.game.mobile ? 0 : Math.min(160e6, 1000e6 / this.workers.length), imported, genCache, gencore: gencoreOn, wasmModule: this.coreMode === 'wasm' ? this.wasmModule : null, genModule: gencoreOn ? this.genModule : null };
     const lt = this._replay.get('leaftiles'); this._replay.clear(); if (lt) this._replay.set('leaftiles', lt);
     this.worker.postMessage(this._initMsg);
   }

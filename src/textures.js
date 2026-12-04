@@ -8,6 +8,7 @@ import { TEX, tex, BLOCKS, ITEMS } from './blocks.js';
 import { mulberry, seedFromString } from './noise.js';
 import { calm, barkPlates as barkPlatesRGB, barkKit, woodPlanks, woodRings, vineStrands } from './flora/paint.js';
 import { ruggedFor, RUGGED_VARIANT } from './rugged_set.js';   // rugged masonry (cobble, bricks, roof slates): darker, damaged, 8 variants   // shared low-contrast post-process (hoisted fn, cycle-safe)
+import { wasmVnoise, wasmFbm, wasmCells, wasmRelief, wasmRock, wasmFinish, wasmSealAlpha, wasmIconVibrance, wasmHarmonisePack, wasmLeafKit } from './core/texwasm.js';
 // licensed pack tiles (assets/textures/LICENSES.md) load on demand: loadTexturePack() below (src/texture_pack_data.js)
 
 export const TILE = 16, COLS = 32;
@@ -51,6 +52,7 @@ const pick = (rp, t) => rp[Math.max(0, Math.min(rp.length - 1, Math.floor(t * rp
 
 // ---------- wrapping fields ----------
 function vnoise(r, gx, gy = gx) {
+  const w = wasmVnoise(r, gx, gy); if (w) return w;
   const v = new Float32Array(gx * gy).map(() => r()), o = new Float32Array(256);
   for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
     const fx = x * gx / 16, fy = y * gy / 16, ix = Math.floor(fx), iy = Math.floor(fy), tx = sm(fx - ix), ty = sm(fy - iy);
@@ -60,6 +62,7 @@ function vnoise(r, gx, gy = gx) {
   return o;
 }
 function fbm(r, specs = [[2, 2, 0.4], [4, 4, 0.35], [8, 8, 0.25]]) {
+  const w = wasmFbm(r, specs); if (w) return w;
   const o = new Float32Array(256); let tw = 0;
   for (const [gx, gy, w] of specs) { const n = vnoise(r, gx, gy); for (let i = 0; i < 256; i++) o[i] += n[i] * w; tw += w; }
   for (let i = 0; i < 256; i++) o[i] /= tw;
@@ -70,6 +73,7 @@ function fbm(r, specs = [[2, 2, 0.4], [4, 4, 0.35], [8, 8, 0.25]]) {
 }
 // toroidal Voronoi: id, nearest and second-nearest distance per pixel
 function cells(r, n, minD = 3) {
+  const w = wasmCells(r, n, minD); if (w) return w;
   const pts = [];
   const td = (ax, ay, bx, by) => { let dx = Math.abs(ax - bx), dy = Math.abs(ay - by); dx = Math.min(dx, 16 - dx); dy = Math.min(dy, 16 - dy); return Math.hypot(dx, dy); };
   for (let tries = 0; pts.length < n && tries < 400; tries++) { const p = [r() * 16, r() * 16, r()]; if (pts.every(q => td(p[0], p[1], q[0], q[1]) >= minD)) pts.push(p); }
@@ -85,6 +89,7 @@ function cells(r, n, minD = 3) {
 const lightOf = (H, x, y) => H[at(x, y)] - H[at(x - 1, y - 1)];
 // quantise a height field onto a ramp with emboss lighting (no per-pixel noise)
 function relief(img, H, rp, k = 1.6, c = 1, o = 0) {
+  if (wasmRelief(img, H, rp, k, c, o)) return;
   for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) px(img, x, y, pick(rp, o + (H[at(x, y)] - 0.5) * c + 0.5 + lightOf(H, x, y) * k));
 }
 // a short random walk; calls f(x, y, step) for each pixel (wraps)
@@ -122,6 +127,7 @@ const OUTLINE = [22, 16, 30];
 // shade sprite edges toward the light and wrap it in a hue-keeping dark outline
 function finish(img, o = {}) {
   const edge = o.edge ?? true, line = o.outline ?? true;
+  if (wasmFinish(img, edge, line)) return;
   const a = (x, y) => x >= 0 && y >= 0 && x < 16 && y < 16 && img[((y << 4) | x) * 4 + 3] > 40;
   const src = new Uint8ClampedArray(img);
   const sg = (x, y) => { const i = ((y << 4) | x) * 4; return [src[i], src[i + 1], src[i + 2], src[i + 3]]; };
@@ -191,6 +197,7 @@ const PAL = {
 
 function rock(rp, o = {}) {
   return (img, r) => {
+    if (wasmRock(img, r, rp, o)) return;
     const H = fbm(r, o.aniso ? [[2, 1, 0.3], [4, 2, 0.4], [8, 4, 0.3]] : [[2, 2, 0.3], [4, 4, 0.45], [8, 8, 0.25]]);
     // a few chunky inset pebbles so the face has readable clusters
     const C = cells(r, o.cells ?? 6, 4.5);
@@ -2475,15 +2482,23 @@ function harmonise(img) {
 }
 // harmoniser strength per family: concrete reads flat, powder keeps its grain, the rest is calmed lightly
 const packCalm = name => /_plaster$/.test(name) ? 0.3 : /_plaster_powder$/.test(name) ? 0.95 : 0.78;
-const packPainter = name => calm((img, r) => {
-  const t = PACK_TILES[name], idx = b64bytes(t.i);
-  for (let k = 0; k < 256; k++) { const h = t.p.substr(idx[k] * 8, 8); img[k * 4] = parseInt(h.slice(0, 2), 16); img[k * 4 + 1] = parseInt(h.slice(2, 4), 16); img[k * 4 + 2] = parseInt(h.slice(4, 6), 16); img[k * 4 + 3] = parseInt(h.slice(6, 8), 16); }
-  harmonise(img);
-  if (/_plaster$/.test(name)) {   // concrete: the pack colour, laid nearly flat with faint soft clusters
-    const m = [0, 1, 2].map(c => { let s = 0; for (let k = 0; k < 256; k++) s += img[k * 4 + c]; return s / 256; }), N = vnoise(r, 4);
-    for (let k = 0; k < 256; k++) { const f = 0.985 + (N[k] > 0.62 ? 0.03 : N[k] < 0.3 ? -0.025 : 0); img[k * 4] = clamp(m[0] * f); img[k * 4 + 1] = clamp(m[1] * f); img[k * 4 + 2] = clamp(m[2] * f); }
-  }
-}, { k: packCalm(name) });
+const packPainter = name => {
+  const isPlaster = /_plaster$/.test(name), ck = packCalm(name);
+  const jsFallback = calm((img, r) => {
+    const t = PACK_TILES[name], idx = b64bytes(t.i);
+    for (let k = 0; k < 256; k++) { const h = t.p.substr(idx[k] * 8, 8); img[k * 4] = parseInt(h.slice(0, 2), 16); img[k * 4 + 1] = parseInt(h.slice(2, 4), 16); img[k * 4 + 2] = parseInt(h.slice(4, 6), 16); img[k * 4 + 3] = parseInt(h.slice(6, 8), 16); }
+    harmonise(img);
+    if (isPlaster) {   // concrete: the pack colour, laid nearly flat with faint soft clusters
+      const m = [0, 1, 2].map(c => { let s = 0; for (let k = 0; k < 256; k++) s += img[k * 4 + c]; return s / 256; }), N = vnoise(r, 4);
+      for (let k = 0; k < 256; k++) { const f = 0.985 + (N[k] > 0.62 ? 0.03 : N[k] < 0.3 ? -0.025 : 0); img[k * 4] = clamp(m[0] * f); img[k * 4 + 1] = clamp(m[1] * f); img[k * 4 + 2] = clamp(m[2] * f); }
+    }
+  }, { k: ck });
+  return (img, r, vk) => {
+    const t = PACK_TILES[name];
+    if (wasmHarmonisePack(img, r, b64bytes(t.i), t.p, isPlaster, ck)) return;
+    jsFallback(img, r, vk);
+  };
+};
 painters.lantern = lanternP;
 for (const f of ['pine', 'birch', 'kapok', 'acacia', 'duskwood', 'emberheart', 'glimmerwood']) for (const top of [true, false]) {
   const n = `${f}_door_${top ? 'top' : 'bottom'}`; painters[n] = doorP(f, top); OURS.add(n);
@@ -2790,14 +2805,18 @@ const LEAF_SPRITES = {
   glow: [['.33.', '3322', '3221', '.21.'], ['33', '21']],
   shard: [['.3.', '332', '321', '.1.']],
 };
+const LEAF_COL_CACHE = new Map();
 function leafColour(base, wood) {
   if (TINT_PLAN[base]) return null;                       // tinted family: neutral base
   if (LEAF_FIXED[wood]) return hex(LEAF_FIXED[wood]);
+  if (LEAF_COL_CACHE.has(base)) return LEAF_COL_CACHE.get(base);
   const p = painters[base]; if (!p) return hex('#4a8a3a');
   const tmp = new Uint8ClampedArray(1024); p(tmp, mulberry(seedFromString(base)));
   const m = [0, 0, 0]; let n = 0;
   for (let q = 0; q < 256; q++) if (tmp[q * 4 + 3] > 40) { const c = [tmp[q * 4], tmp[q * 4 + 1], tmp[q * 4 + 2]]; if (BLOSSOM[wood] && c[0] > c[1] + 30) continue; n++; for (let k = 0; k < 3; k++) m[k] += c[k]; }
-  return n ? m.map(v => v / n) : hex('#4a8a3a');
+  const out = n ? m.map(v => v / n) : hex('#4a8a3a');
+  LEAF_COL_CACHE.set(base, out);
+  return out;
 }
 function leafKit(base) {
   // Leif 2026-11-28 ("leaves look opaque / repeating; rethink the leaf artwork"): a tile is a few bunches of leaf
@@ -2811,6 +2830,7 @@ function leafKit(base) {
     // are lifted toward the body of the leaf and the tips are brighter: no near-black seams, leaves stand off the bark
     const toward = (a, b, t) => [0, 1, 2].map(c => Math.round(a[c] + (b[c] - a[c]) * t)).concat(255);
     const rp = [toward(base5[0], base5[1], 0.8), toward(base5[1], base5[2], 0.4), base5[2], base5[3], toward(base5[4], [255, 255, 215], 0.12)];
+    if (wasmLeafKit(img, r, style, rp, BLOSSOM[wood])) return;
     clear(img);
     // sky gaps: 2-3 clumps (toroidal), an irregular radius each
     const gaps = []; for (let k = 0, n = 1 + (r() < 0.6 ? 1 : 0); k < n; k++) gaps.push([r() * 16, r() * 16, 1.1 + r() * 1.0, r() * 6.283]);   // fewer, smaller sky gaps: coherent leaf masses (Leif 2026-11-29: "so noisy trees")
@@ -2893,7 +2913,7 @@ function leafKit(base) {
 
 const valuableFor = base => USE_VALUABLES[base] !== false && VALUABLE[base];
 
-export function addPainter(name, fn) { painters[name] = fn; }
+export function addPainter(name, fn) { painters[name] = fn; LEAF_COL_CACHE.delete(name); }
 
 // Paints every registered texture name into the atlas canvas; returns the canvas.
 export function buildAtlas(canvas) {
@@ -2901,14 +2921,20 @@ export function buildAtlas(canvas) {
   canvas = canvas || document.createElement('canvas');
   canvas.width = COLS * TILE; canvas.height = Math.max(rows, atlasRows()) * TILE;
   const ctx = canvas.getContext('2d');
-  ctx.clearRect(0, 0, canvas.width, canvas.height);
-  const id = ctx.createImageData(16, 16);
+  const full = ctx.createImageData(canvas.width, canvas.height);
+  const dst = full.data, stride = canvas.width * 4, tileBytes = TILE * 4;
+  const tileImg = new Uint8ClampedArray(1024);
   const asked = packLoad?.done ? null : [];   // before the pack lands: which names each tile's painter consulted
   SOLID_ONLY = solidOnlyTiles(); ICON_ONLY = iconOnlyTiles(); ICON_STYLED.clear();
   TEX.names.forEach((n, k) => {
     if (asked) ASKED = asked[k] = new Set();
-    try { paintTile(ctx, id, n, k); } finally { ASKED = null; }
+    try {
+      paintTileData(tileImg, n, k);
+      const bx = (k % COLS) * tileBytes, by = Math.floor(k / COLS) * TILE;
+      for (let y = 0; y < TILE; y++) dst.set(tileImg.subarray(y * tileBytes, (y + 1) * tileBytes), (by + y) * stride + bx);
+    } finally { ASKED = null; }
   });
+  ctx.putImageData(full, 0, 0);
   canvas.ewPackAsked = asked;
   return canvas;
 }
@@ -2936,6 +2962,7 @@ function solidOnlyTiles() {
   return new Set([...op].filter(n => !non.has(n)));
 }
 function sealAlpha(img) {
+  if (wasmSealAlpha(img)) return;
   const m = [0, 0, 0]; let n = 0;
   for (let i = 0; i < 1024; i += 4) if (img[i + 3] >= 250) { n++; m[0] += img[i]; m[1] += img[i + 1]; m[2] += img[i + 2]; }
   const f = n ? m.map(v => v / n * 0.55) : [40, 36, 34];
@@ -2960,6 +2987,7 @@ function iconOnlyTiles() {
 }
 const lum = (r, g, b) => 0.3 * r + 0.59 * g + 0.11 * b;
 function iconVibrance(img) {
+  if (wasmIconVibrance(img, ICON_VIBRANCE.sat, ICON_VIBRANCE.con)) return;
   const a = (x, y) => x >= 0 && y >= 0 && x < 16 && y < 16 && img[((y << 4) | x) * 4 + 3] > 40;
   let sprite = false; for (let i = 3; i < 1024; i += 4) if (img[i] < 40) { sprite = true; break; }
   // colour: saturation (more for muted pixels) and mid-tone contrast
@@ -2989,8 +3017,7 @@ function iconVibrance(img) {
   }
   if (!outlined) finish(img, { edge: false });
 }
-function paintTile(ctx, id, n, k) {
-  const img = id.data;
+function paintTileData(img, n, k) {
   img.fill(255);
   const r = mulberry(seedFromString(n));
   const hashAt = n.indexOf('#'), base = hashAt > 0 ? n.slice(0, hashAt) : n, vk = hashAt > 0 ? +n.slice(hashAt + 1) : 0;
@@ -3002,6 +3029,9 @@ function paintTile(ctx, id, n, k) {
   } else noisy(img, r, [(seedFromString(n) & 255), (seedFromString(n) >> 8) & 255, (seedFromString(n) >> 16) & 255, 255], 0.2);
   if (SOLID_ONLY.has(base)) sealAlpha(img);
   else if (ICON_VIBRANCE.on && ICON_ONLY.has(base)) { if (!valuableFor(base)) iconVibrance(img); ICON_STYLED.add(base); }
+}
+function paintTile(ctx, id, n, k) {
+  paintTileData(id.data, n, k);
   ctx.putImageData(id, (k % COLS) * TILE, Math.floor(k / COLS) * TILE);
 }
 function noisy(img, r, base, v = 0.12) {

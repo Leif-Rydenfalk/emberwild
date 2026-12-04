@@ -1,13 +1,14 @@
 // Seeded simplex noise (2D/3D) and integer hashing, shared by main thread and worker.
 export function mulberry(seed) {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
+  const f = () => {
+    f.s = (f.s + 0x6d2b79f5) >>> 0;
+    let t = f.s;
     t = Math.imul(t ^ (t >>> 15), t | 1);
     t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
+  f.s = seed >>> 0;
+  return f;
 }
 
 // Position hash with full avalanche (each coordinate mixed separately, then a murmur3-style finaliser).

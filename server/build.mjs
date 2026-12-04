@@ -28,7 +28,7 @@ const t1 = performance.now();
 fs.copyFileSync(path.join(root, 'src/core/pkg/core_bg.wasm'), path.join(out, 'pkg/core_bg.wasm'));
 if (fs.existsSync(path.join(root, 'src/core/pkg/gen_bg.wasm'))) fs.copyFileSync(path.join(root, 'src/core/pkg/gen_bg.wasm'), path.join(out, 'pkg/gen_bg.wasm'));   // world generator kernels (src/core/genwasm.js, ?gencore=1)
 const gz = promisify(zlib.gzip);
-const targets = [...Object.keys(r.metafile.outputs).filter(f => f.endsWith('.js')).map(f => path.join(root, f)), path.join(out, 'pkg/core_bg.wasm'), path.join(root, 'style.css')];
+const targets = [...Object.keys(r.metafile.outputs).filter(f => f.endsWith('.js')).map(f => path.join(root, f)), path.join(out, 'pkg/core_bg.wasm'), ...(fs.existsSync(path.join(out, 'pkg/gen_bg.wasm')) ? [path.join(out, 'pkg/gen_bg.wasm')] : []), path.join(root, 'style.css')];
 let bytes = 0;
 await Promise.all(targets.map(async (f) => { const z = await gz(fs.readFileSync(f), { level: 9 }); bytes += z.length; fs.writeFileSync(f + '.gz', z); }));
 // building elsewhere (a release): bring along the extra files people drop into dist/ (e.g. the audio reel),
@@ -36,11 +36,23 @@ await Promise.all(targets.map(async (f) => { const z = await gz(fs.readFileSync(
 const own = /^(chunk-|main\.|worker\.|backupworker\.|lodworker\.|mcimportworker\.|synthworker\.|sitesworker\.|mobpaintworker\.|acousticsworker\.|three\.module\.|pkg$)/;
 const distDir = path.join(root, 'dist');
 if (out !== distDir && fs.existsSync(distDir)) for (const f of fs.readdirSync(distDir)) if (!own.test(f) && !/\.(wav|map)$/.test(f)) fs.cpSync(path.join(distDir, f), path.join(out, f), { recursive: true, preserveTimestamps: true });
-// modulepreload for every chunk main.js imports statically: the browser fetches them in parallel with main.js
-// instead of one round trip later (slow mobile links, plain http/1.1); npm run iter puts this into index.html
+// modulepreload for every transitive static chunk main.js imports + preload core/gen wasm binaries:
+// the browser fetches the entire static boot graph and WASM in parallel on the first round trip
+// instead of chained waterfalls (slow mobile links, plain http/1.1); npm run iter puts this into index.html
 {
   const mainOut = Object.keys(r.metafile.outputs).find(k => /(^|\/)main\.js$/.test(k));
-  const imps = (r.metafile.outputs[mainOut]?.imports || []).filter(m => m.kind === 'import-statement').map(m => path.basename(m.path));
-  fs.writeFileSync(path.join(out, 'preload.html'), imps.map(f => `<link rel="modulepreload" href="dist/${f}">`).join('\n') + '\n');
+  const seen = new Set([mainOut]), q = [mainOut], imps = [];
+  while (q.length) {
+    const cur = q.shift();
+    for (const m of r.metafile.outputs[cur]?.imports || []) {
+      if (m.kind === 'import-statement' && !seen.has(m.path)) {
+        seen.add(m.path); q.push(m.path); imps.push(path.basename(m.path));
+      }
+    }
+  }
+  const lines = imps.map(f => `<link rel="modulepreload" href="dist/${f}">`);
+  lines.push('<link rel="preload" href="dist/pkg/core_bg.wasm" as="fetch" crossorigin>');
+  if (fs.existsSync(path.join(out, 'pkg/gen_bg.wasm'))) lines.push('<link rel="preload" href="dist/pkg/gen_bg.wasm" as="fetch" crossorigin>');
+  fs.writeFileSync(path.join(out, 'preload.html'), lines.join('\n') + '\n');
 }
 console.log(`build: ${Object.keys(r.metafile.outputs).length} files in ${path.relative(root, out) || '.'}, esbuild ${Math.round(t1 - t0)} ms, gzip ${Math.round(performance.now() - t1)} ms, ${Math.round(bytes / 1024)} KB gzipped`);

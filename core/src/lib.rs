@@ -16,6 +16,7 @@ pub mod noise;
 pub mod phys;
 pub mod synth;
 pub mod tables;
+pub mod texgen;
 pub mod villagers;
 
 use cull::{CullState, ForestCullState};

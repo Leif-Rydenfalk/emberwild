@@ -21,6 +21,8 @@ export function migrateCheats(meta, isNew) {
 export function setCheats(g, on) { if (!g.meta) return false; g.meta.cheats = !!on; if (on) g.meta.cheatsUsed = true; g.saveDirty = true; return g.meta.cheats; }
 // wrap game.command: a cheat command without cheats is refused with one glyph line
 export function installCheats(g) {
+  if (g._cheatsInstalled) return g.command;
+  g._cheatsInstalled = true;
   const run = g.command.bind(g);
   g.command = function (text) {
     if (!g.net && isCheatCommand(text, g.mods) && !cheatsOn(g)) { g.ui?.chat?.('⚑ ✕ cheats are off in this world (pause: ⚑)', 'sys'); return false; }
