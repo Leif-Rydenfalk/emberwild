@@ -19,6 +19,7 @@ import { profOf } from '../trades.js';
 import { mulberry } from '../noise.js';
 import { DECOR, dkey, markDirty } from '../decor.js';
 import { groundAt } from './build.js';
+import { planExpansionJob } from './expand.js';
 
 // ---------- stages & tuning ----------
 export const RESPECT_STAGES = ['stranger', 'helper', 'protector', 'champion', 'leader'];
@@ -1045,21 +1046,30 @@ export function requestVillageProject(g, s, kind, dir = null) {
   const L = Math.hypot(dx, dz) || 1; dx /= L; dz /= L;
   // Snap primary direction to cardinal axis for clean voxel geometry
   if (Math.abs(dx) >= Math.abs(dz)) { dx = dx >= 0 ? 1 : -1; dz = 0; } else { dz = dz >= 0 ? 1 : -1; dx = 0; }
-  const steps = kind === 'wall' ? planPalisade(get, s.bell, dx, dz)
-    : kind === 'watchpost' ? planWatchPost(get, s.bell, dx, dz)
-    : kind === 'farm' ? planVillageFarm(get, s.bell, dx, dz) : [];
-  if (!steps.length) return { ok: false, reason: 'site' };
+  const mapKind = { wall: 'wall', watchpost: 'watch_post', watch_post: 'watch_post', farm: 'farm_terrace', farm_terrace: 'farm_terrace', yard: 'yard', workshop: 'workshop', gatehouse: 'gatehouse' };
+  const expKind = mapKind[kind];
+  let job = null;
+  if (expKind && ['yard', 'workshop', 'gatehouse'].includes(expKind)) {
+    const cx = Math.round(s.bell[0] + dx * 12), cz = Math.round(s.bell[2] + dz * 12);
+    job = planExpansionJob(g, s, expKind, { x: cx, z: cz, dx, dz, claims: g.villagers?.claims });
+  }
+  if (!job) {
+    const steps = kind === 'wall' ? planPalisade(get, s.bell, dx, dz)
+      : (kind === 'watchpost' || kind === 'watch_post') ? planWatchPost(get, s.bell, dx, dz)
+      : (kind === 'farm' || kind === 'farm_terrace') ? planVillageFarm(get, s.bell, dx, dz) : [];
+    if (!steps.length) return { ok: false, reason: 'site' };
+    job = { id: `proj:${kind}:${s.id}:${ticks}`, kind: 'project', project: kind, box: null, y: s.bell[1], steps, i: 0, ap: 0, placed: 0, skipped: 0, scaffold: [], done: false, door: null, beds: 0 };
+  }
   const vx = s.vx || (s.vx = { stock: { wood: 12, stone: 12, craft: 0, raw: 0 }, jobs: [], fields: [] });
   vx.stock ||= { wood: 12, stone: 12, craft: 0, raw: 0 };
-  vx.stock.wood = Math.max(vx.stock.wood || 0, 16);
-  vx.stock.stone = Math.max(vx.stock.stone || 0, 16);
-  const job = { id: `proj:${kind}:${s.id}:${ticks}`, kind: 'project', project: kind, box: null, y: s.bell[1], steps, i: 0, ap: 0, placed: 0, skipped: 0, scaffold: [], done: false, door: null, beds: 0 };
+  vx.stock.wood = Math.max(vx.stock.wood || 0, 20);
+  vx.stock.stone = Math.max(vx.stock.stone || 0, 20);
   (vx.jobs ||= []).push(job);
-  if (kind === 'farm') (vx.fields ||= []).push({ x: Math.round(s.bell[0] + dx * 10), y: s.bell[1] - 1, z: Math.round(s.bell[2] + dz * 10) });
+  if (kind === 'farm' || kind === 'farm_terrace') (vx.fields ||= []).push({ x: Math.round(s.bell[0] + dx * 10), y: s.bell[1] - 1, z: Math.round(s.bell[2] + dz * 10) });
   RESP.projects[pk] = ticks;
-  const labels = { wall: 'a stone palisade', watchpost: 'a watch post', farm: 'a new farm plot' };
+  const labels = { wall: 'a stone palisade', watchpost: 'a watch post', watch_post: 'a watch post', farm: 'a new farm plot', farm_terrace: 'a new farm terrace', yard: 'a work yard', workshop: 'a village workshop', gatehouse: 'a fortified gatehouse' };
   g.ui?.toast?.(`The village builders gather to raise ${labels[kind] || kind}.`, 'realm-say');
-  g.events?.emit?.('respect', 'project', { sid: s.id, kind, steps: steps.length });
+  g.events?.emit?.('respect', 'project', { sid: s.id, kind, steps: job.steps.length });
   return { ok: true, job };
 }
 

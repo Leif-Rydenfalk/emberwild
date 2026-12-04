@@ -448,7 +448,15 @@ export function villSiteGrid(ox, oz, w, h) {
   return {
     heights: new Int16Array(b, X.vill_site_heights(), n),
     flags: new Uint8Array(b, X.vill_site_flags(), n),
+    kinds: X.vill_survey_kinds ? new Uint8Array(b, X.vill_survey_kinds(), n) : null,
   };
+}
+
+export function villSurveyScan(bx, bz, maxTrees = 4, maxRocks = 2, maxClear = 4, maxDark = 2) {
+  if (!hasVillagers() || !X.vill_survey_scan) return null;
+  const n = X.vill_survey_scan(bx | 0, bz | 0, maxTrees | 0, maxRocks | 0, maxClear | 0, maxDark | 0);
+  if (!n) return { items: new Int32Array(0), count: 0 };
+  return { items: new Int32Array(mem.buffer, X.vill_survey_out(), n * 4).slice(), count: n };
 }
 
 export function villFindSite(bx, bz, foot, r0 = 8, r1 = 36, seed = 1) {

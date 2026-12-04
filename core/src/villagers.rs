@@ -59,6 +59,13 @@ pub const PLAN_PATH: u32 = 3;
 pub const PLAN_CLEAR_PLOT: u32 = 4;
 pub const PLAN_WORKSHOP: u32 = 5;
 pub const PLAN_FARM_TERRACE: u32 = 6;
+pub const PLAN_GATEHOUSE: u32 = 7;
+
+// Survey bitmask flags (survey_kind)
+pub const SURV_TREE: u8 = 1 << 0;
+pub const SURV_ROCK: u8 = 1 << 1;
+pub const SURV_BRUSH: u8 = 1 << 2;
+pub const SURV_DARK: u8 = 1 << 3;
 
 // Abstract block role IDs returned by plan_structure (mapped to biome palette in JS)
 pub const ROLE_CLEAR: i32 = 0;
@@ -215,6 +222,8 @@ pub struct VillagerEngine {
     pub site_oz: i32,
     pub site_height: Vec<i16>,
     pub site_flags: Vec<u8>,
+    pub survey_kind: Vec<u8>,
+    pub survey_out: Vec<i32>,     // flat [x, y, z, tag (0=tree,1=rock,2=brush,3=dark), ...]
     pub site_out: [i32; 4],       // [x, y, z, door_dir]
     pub plan_out: Vec<i32>,       // flat [x, y, z, role_id, ...]
     plan_tmp: Vec<(i32, i32, i32, i32)>,
@@ -259,6 +268,8 @@ impl VillagerEngine {
             site_oz: 0,
             site_height: Vec::new(),
             site_flags: Vec::new(),
+            survey_kind: Vec::new(),
+            survey_out: Vec::with_capacity(256),
             site_out: [0; 4],
             plan_out: Vec::with_capacity(2048),
             plan_tmp: Vec::with_capacity(512),
@@ -300,6 +311,7 @@ impl VillagerEngine {
         let clear_spots = c[17];
         let craft_need = c[18] > 0.5;
         let dt = if c[19] > 0.0 { c[19] } else { 10.0 };
+        let build_steps_left = c[20];
 
         let phase = phase_of(time);
         let night = phase == 4;
@@ -471,11 +483,12 @@ impl VillagerEngine {
                 let mut s = scores[a];
                 if s <= -1e8 { continue; }
                 if a as u32 == cur_act { s += STICKY; }
-                // Spread workers across multiple chores in larger villages so all roles run in parallel
+                // Spread workers across multiple chores; large builds (>= 20 steps) allow up to 3 cooperative builders
                 if multi && is_workish(a as u32) && a as u32 != ACT_DEFEND {
                     let cnt = act_counts[a];
-                    if cnt >= 2 {
-                        s -= (cnt - 1) as f32 * 0.22;
+                    let cap = if a as u32 == ACT_BUILD && build_steps_left >= 20.0 { 3 } else { 2 };
+                    if cnt >= cap {
+                        s -= (cnt - cap + 1) as f32 * 0.22;
                     }
                 }
                 if s > best_score {
@@ -816,6 +829,73 @@ impl VillagerEngine {
         if self.site_height.len() != total {
             self.site_height.resize(total, i16::MIN);
             self.site_flags.resize(total, 0);
+            self.survey_kind.resize(total, 0);
+        }
+        total
+    }
+
+    /// Nearest-first village terrain survey over the `site_w x site_h` grid.
+    /// Emits flat `[x, y, z, tag]` (tag: 0=tree, 1=rock, 2=brush, 3=dark) into `survey_out`.
+    pub fn survey_scan(
+        &mut self,
+        bell_x: i32,
+        bell_z: i32,
+        max_trees: u32,
+        max_rocks: u32,
+        max_clear: u32,
+        max_dark: u32,
+    ) -> usize {
+        self.survey_out.clear();
+        let w = self.site_w as i32;
+        let h = self.site_h as i32;
+        if w <= 0 || h <= 0 { return 0; }
+        let max_r = w.max(h) / 2 + 1;
+        let (mut nt, mut nr, mut nc, mut nd) = (0u32, 0u32, 0u32, 0u32);
+        let mut total = 0usize;
+
+        for r in 1..=max_r {
+            if nt >= max_trees && nr >= max_rocks && nc >= max_clear && nd >= max_dark {
+                break;
+            }
+            // Walk perimeter of square ring at Chebyshev radius r (deterministic clockwise order)
+            for side in 0..4 {
+                let steps = r * 2;
+                for s in 0..steps {
+                    let (dx, dz) = match side {
+                        0 => (-r + s, -r),
+                        1 => (r, -r + s),
+                        2 => (r - s, r),
+                        _ => (-r, r - s),
+                    };
+                    let wx = bell_x + dx;
+                    let wz = bell_z + dz;
+                    let lx = wx - self.site_ox;
+                    let lz = wz - self.site_oz;
+                    if lx < 0 || lz < 0 || lx >= w || lz >= h { continue; }
+                    let idx = (lz as usize) * self.site_w + (lx as usize);
+                    let gy = self.site_height[idx];
+                    if gy == i16::MIN { continue; }
+                    let k = self.survey_kind[idx];
+                    if k == 0 { continue; }
+                    let y = gy as i32;
+                    if (k & SURV_TREE) != 0 && nt < max_trees {
+                        self.survey_out.extend_from_slice(&[wx, y + 1, wz, 0]);
+                        nt += 1; total += 1;
+                    }
+                    if (k & SURV_ROCK) != 0 && nr < max_rocks {
+                        self.survey_out.extend_from_slice(&[wx, y, wz, 1]);
+                        nr += 1; total += 1;
+                    }
+                    if (k & SURV_BRUSH) != 0 && nc < max_clear {
+                        self.survey_out.extend_from_slice(&[wx, y + 1, wz, 2]);
+                        nc += 1; total += 1;
+                    }
+                    if (k & SURV_DARK) != 0 && nd < max_dark {
+                        self.survey_out.extend_from_slice(&[wx, y + 1, wz, 3]);
+                        nd += 1; total += 1;
+                    }
+                }
+            }
         }
         total
     }
@@ -1183,6 +1263,60 @@ impl VillagerEngine {
                     }
                 }
             }
+            PLAN_GATEHOUSE => {
+                // Fortified stone-and-timber arched village gatehouse straddling a 3-block road passage
+                // Flanking crenellated pillars at tangent +-2, twin doors at center, overhead walkway & lanterns
+                let gy = self.ground_y(cx, cz, cy);
+                for ti in -2..=2 {
+                    for di in -1..=1 {
+                        let x = cx + tx * ti + dx * di;
+                        let z = cz + tz * ti + dz * di;
+                        for yy in 1..=6 {
+                            self.push_step(x, gy + yy, z, ROLE_CLEAR);
+                        }
+                        if ti.abs() <= 1 {
+                            // Cobblestone road floor under the archway
+                            self.push_step(x, gy, z, ROLE_PATH);
+                        } else {
+                            // Flanking stone & timber buttress towers (ti = +-2)
+                            self.push_step(x, gy, z, ROLE_STONE_BASE);
+                            for yy in 1..=5 {
+                                let role = if di == 0 {
+                                    if yy <= 2 { ROLE_STONE_BASE } else { ROLE_LOG }
+                                } else if yy <= 4 {
+                                    ROLE_STONE_BRICK
+                                } else {
+                                    ROLE_SLAB
+                                };
+                                self.push_step(x, gy + yy, z, role);
+                            }
+                            if di == 0 {
+                                self.push_step(x, gy + 6, z, ROLE_LANTERN);
+                            }
+                        }
+                    }
+                }
+                // Archway span & crenellated bridge over passage (ti = -1..=1, yy = 4..=5)
+                for ti in -1..=1 {
+                    for di in -1..=1 {
+                        let x = cx + tx * ti + dx * di;
+                        let z = cz + tz * ti + dz * di;
+                        self.push_step(x, gy + 4, z, if di == 0 { ROLE_PLANK } else { ROLE_STONE_BRICK });
+                        if di.abs() == 1 && (ti == 0 || di == 1) {
+                            self.push_step(x, gy + 5, z, ROLE_SLAB);
+                        }
+                    }
+                }
+                // Twin wooden gates on the central line + flanking entrance torches
+                for ti in [-1, 0] {
+                    let gx = cx + tx * ti;
+                    let gz = cz + tz * ti;
+                    self.push_step(gx, gy + 1, gz, ROLE_DOOR_BOT);
+                    self.push_step(gx, gy + 2, gz, ROLE_DOOR_TOP);
+                }
+                self.push_step(cx + tx * 2 + dx * 2, gy + 2, cz + tz * 2 + dz * 2, ROLE_TORCH);
+                self.push_step(cx - tx * 2 + dx * 2, gy + 2, cz - tz * 2 + dz * 2, ROLE_TORCH);
+            }
             _ => {}
         }
 
@@ -1473,11 +1607,41 @@ mod tests {
         assert_eq!(sy, 10);
         assert!(!(sx >= 6 && sx <= 20 && sz.abs() <= 10), "avoided player claim");
 
-        // All 7 expansion kinds generate valid sorted steps
-        for kind in [PLAN_WALL, PLAN_YARD, PLAN_WATCH_POST, PLAN_PATH, PLAN_CLEAR_PLOT, PLAN_WORKSHOP, PLAN_FARM_TERRACE] {
+        // All 8 expansion kinds generate valid sorted steps
+        for kind in [PLAN_WALL, PLAN_YARD, PLAN_WATCH_POST, PLAN_PATH, PLAN_CLEAR_PLOT, PLAN_WORKSHOP, PLAN_FARM_TERRACE, PLAN_GATEHOUSE] {
             let n = eng.plan_structure(kind, -12, 10, 0, -1, 0, 4, 4);
             assert!(n > 0, "plan kind {kind} produced steps");
         }
+    }
+
+    #[test]
+    fn survey_scan_returns_nearest_first_resources() {
+        let mut eng = VillagerEngine::new();
+        eng.init_site_grid(-16, -16, 32, 32);
+        eng.site_height.fill(10);
+        eng.survey_kind.fill(0);
+        // Near tree at (3, 0) and far tree at (10, 0), rock at (-4, 0), brush at (0, 2), dark at (2, 2)
+        let put = |eng: &mut VillagerEngine, x: i32, z: i32, flag: u8| {
+            let idx = ((z + 16) as usize) * 32 + ((x + 16) as usize);
+            eng.survey_kind[idx] |= flag;
+        };
+        put(&mut eng, 10, 0, SURV_TREE);
+        put(&mut eng, 3, 0, SURV_TREE);
+        put(&mut eng, -4, 0, SURV_ROCK);
+        put(&mut eng, 0, 2, SURV_BRUSH);
+        put(&mut eng, 2, 2, SURV_DARK);
+        let n = eng.survey_scan(0, 0, 1, 2, 2, 2);
+        assert_eq!(n, 4);
+        // Nearest tree (3, 11, 0) must be picked before far tree (10, 11, 0)
+        let mut found_near_tree = false;
+        for i in 0..n {
+            if eng.survey_out[i * 4 + 3] == 0 {
+                assert_eq!(eng.survey_out[i * 4], 3);
+                assert_eq!(eng.survey_out[i * 4 + 1], 11);
+                found_near_tree = true;
+            }
+        }
+        assert!(found_near_tree);
     }
 
     #[test]

@@ -106,11 +106,12 @@ export function talk(g, e, stack) {
       return true;
     }
   }
-  // A.6: voice in the village — direct request for a watch post (fence) or farm (hoe)
-  if (e.folk?.sid && name && /^(oak_fence|iron_hoe|stone_hoe|wooden_hoe|skycrystal_hoe)$/.test(name)) {
+  // A.6 & Idea #8: voice in the village — leader direct expansion directives (watch post, farm, yard, workshop, gatehouse)
+  const DIRECT_PROJ = { oak_fence: 'watchpost', iron_hoe: 'farm', stone_hoe: 'farm', wooden_hoe: 'farm', skycrystal_hoe: 'farm', oak_log: 'yard', crafting_table: 'workshop', anvil: 'workshop', barrel: 'workshop', oak_door: 'gatehouse' };
+  if (e.folk?.sid && name && DIRECT_PROJ[name]) {
     const fs = g.folk?.state?.settlements?.[e.folk.sid];
-    const kind = name === 'oak_fence' ? 'watchpost' : 'farm';
-    const r = fs ? requestVillageProject(g, fs, kind) : { ok: false, reason: 'none' };
+    const dir = p.yaw !== undefined ? [-Math.sin(p.yaw), -Math.cos(p.yaw)] : null;
+    const r = fs ? requestVillageProject(g, fs, DIRECT_PROJ[name], dir) : { ok: false, reason: 'none' };
     if (r.ok) { say(g, e, answer(true, g.ticks), 'yes'); return true; }
     if (r.reason === 'stage') { say(g, e, answer(false, g.ticks), 'no'); return true; }
   }

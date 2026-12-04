@@ -10,7 +10,7 @@
 import { BLOCKS, BY_NAME as B } from '../blocks.js';
 import {
   hasVillagers, villScheduleBatch, villSpatialAssign,
-  villPathGrid, villPathFind, villSiteGrid, villFindSite, villPlanStructure,
+  villPathGrid, villPathFind, villSiteGrid, villFindSite, villPlanStructure, villSurveyScan,
 } from '../core/core.js';
 import { groundAt } from './build.js';
 import { chooseAction, tickNeeds, freshNeeds, isGuard } from './needs.js';
@@ -31,8 +31,14 @@ export const PROF_IDS = {
 };
 
 export const PLAN_KINDS = {
-  wall: 0, yard: 1, watch_post: 2, path: 3, clear_plot: 4, workshop: 5, farm_terrace: 6,
+  wall: 0, yard: 1, watch_post: 2, path: 3, clear_plot: 4, workshop: 5, farm_terrace: 6, gatehouse: 7,
 };
+
+// Survey bitmask flags (match core/src/villagers.rs)
+export const SURV_TREE = 1 << 0;
+export const SURV_ROCK = 1 << 1;
+export const SURV_BRUSH = 1 << 2;
+export const SURV_DARK = 1 << 3;
 
 // Site grid flags (match core/src/villagers.rs)
 const SITE_NATURAL = 1 << 0;
@@ -152,6 +158,7 @@ export function scheduleVillageBatch(sCtx, entries, tasks = [], dt = 10) {
     CTX_BUF[17] = sCtx.clearSpots || 0;
     CTX_BUF[18] = sCtx.craftNeed ? 1 : 0;
     CTX_BUF[19] = dt;
+    CTX_BUF[20] = sCtx.buildStepsLeft || 0;
 
     for (let i = 0; i < n; i++) {
       const it = entries[i], v = it.v;
@@ -378,7 +385,7 @@ export function planExpansionJob(g, s, kind, opts = {}) {
   if (kindId === undefined || !s?.bell || !g?.world) return null;
   const w = g.world, claims = opts.claims || g.villagers?.claims;
   const taken = opts.taken || [];
-  const foot = kind === 'workshop' ? 9 : kind === 'farm_terrace' ? 7 : kind === 'yard' ? 7 : kind === 'watch_post' ? 5 : 5;
+  const foot = kind === 'workshop' ? 9 : kind === 'farm_terrace' ? 7 : kind === 'yard' ? 7 : kind === 'gatehouse' ? 7 : kind === 'watch_post' ? 5 : 5;
 
   let cx = opts.x, cy = opts.y, cz = opts.z;
   let dx = opts.dx ?? 1, dz = opts.dz ?? 0;
@@ -471,6 +478,7 @@ export function chooseExpansion(s) {
   if (adults >= 5 && p >= 0.42 && doneOf('workshop') < 1) return 'workshop';
   if (adults >= 5 && doneOf('watch_post') < Math.min(EXPAND.maxWatch, 1 + Math.floor(adults / 9))) return 'watch_post';
   if (adults >= 6 && p >= 0.48 && doneOf('wall') < Math.min(EXPAND.maxWalls, 1 + Math.floor((adults - 4) / 2))) return 'wall';
+  if (adults >= 6 && doneOf('wall') >= 2 && doneOf('gatehouse') < 1) return 'gatehouse';
   return null;
 }
 
@@ -519,4 +527,104 @@ export function doClear(w, claims, at) {
   w.set(x, y, z, 0);
   claims?.mark?.(x, y, z);
   return { wood: /_log$/.test(nameOf(id)) ? 2 : 1, stone: 0 };
+}
+
+// ---------- 5. Fast Rust/WASM Village Terrain Survey (1:1 parity with JS fallback) ----------
+// O(1) block-class LUT: bit 0 = natural ground, bit 1 = log, bit 2 = surface rock, bit 3 = brush, bit 4 = light>=10, bit 5 = solid+opaque
+const BCLASS = new Uint8Array(65536);
+const BCLASS_OK = new Uint8Array(65536);
+function blockClass(id) {
+  if (id <= 0 || id >= 65536) return 0;
+  if (BCLASS_OK[id]) return BCLASS[id];
+  const d = BLOCKS[id];
+  let c = 0;
+  if (d) {
+    const n = d.name || '';
+    if (isNaturalGround(id)) c |= 1;
+    if (/_log$/.test(n) && !d.leaves) c |= 2;
+    if (/^(stone|cobblestone|sandstone|granite|andesite|diorite|tuff|duskstone|slate|cobbled_duskstone|red_sandstone)$/.test(n)) c |= 4;
+    if (isBrush(id)) c |= 8;
+    if ((d.light || 0) >= 10) c |= 16;
+    if (d.solid && d.opaque) c |= 32;
+  }
+  BCLASS[id] = c; BCLASS_OK[id] = 1;
+  return c;
+}
+
+export function surveyVillageFast(w, claims, bell, taken = [], { r = 20, maxTrees = 4, maxRocks = 2, maxClear = 4, maxDark = 2 } = {}) {
+  const bx = Math.floor(bell[0]), by = Math.floor(bell[1]), bz = Math.floor(bell[2]);
+  const ox = bx - r, oz = bz - r, size = r * 2 + 1;
+  const get = (x, y, z) => w.get(x, y, z);
+  const useW = hasVillagers();
+  const grid = useW ? villSiteGrid(ox, oz, size, size) : { heights: new Int16Array(size * size), flags: new Uint8Array(size * size), kinds: new Uint8Array(size * size) };
+  const heights = grid.heights, kinds = grid.kinds || new Uint8Array(size * size);
+  heights.fill(-32768);
+  kinds.fill(0);
+
+  // Fill compact 2D surface height + resource bitmask grid
+  for (let lz = 0; lz < size; lz++) {
+    const wz = oz + lz;
+    for (let lx = 0; lx < size; lx++) {
+      const wx = ox + lx, idx = lz * size + lx;
+      const gy = groundAt(get, wx, wz, by + 10);
+      if (gy === -Infinity) continue;
+      heights[idx] = gy;
+      const gId = w.get(wx, gy, wz), uId = w.get(wx, gy + 1, wz);
+      const gc = blockClass(gId), uc = blockClass(uId);
+      let k = 0;
+      const freeUp = !claims || claims.free(w, wx, gy + 1, wz);
+      const freeG = !claims || claims.free(w, wx, gy, wz);
+      if ((uc & 2) && (gc & 1) && freeUp) k |= SURV_TREE;
+      if ((gc & 4) && freeG && !taken.some(b => wx >= b.x0 - 2 && wx <= b.x1 + 2 && wz >= b.z0 - 2 && wz <= b.z1 + 2)) k |= SURV_ROCK;
+      if ((uc & 8) && freeUp) k |= SURV_BRUSH;
+      if (uId === 0 && (gc & 32) && freeUp && (Math.abs(wx - bx) <= 10 && Math.abs(wz - bz) <= 10) && !(uc & 16)) {
+        // Check immediate 4-block cardinal neighbours for a bright torch/lantern
+        let lit = false;
+        for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1], [2, 0], [-2, 0], [0, 2], [0, -2]]) {
+          if (blockClass(w.get(wx + dx, gy + 1, wz + dz)) & 16) { lit = true; break; }
+        }
+        if (!lit) k |= SURV_DARK;
+      }
+      kinds[idx] = k;
+    }
+  }
+
+  const out = { trees: [], rocks: [], clear: [], dark: [], wasm: false };
+  if (useW && grid.kinds) {
+    const res = villSurveyScan(bx, bz, maxTrees, maxRocks, maxClear, maxDark);
+    if (res) {
+      out.wasm = true;
+      for (let i = 0; i < res.count; i++) {
+        const b = i * 4, pos = [res.items[b], res.items[b + 1], res.items[b + 2]], tag = res.items[b + 3];
+        if (tag === 0) out.trees.push(pos);
+        else if (tag === 1) out.rocks.push(pos);
+        else if (tag === 2) out.clear.push(pos);
+        else if (tag === 3) out.dark.push(pos);
+      }
+      return out;
+    }
+  }
+  // Exact 1:1 pure JS fallback (identical clockwise Chebyshev ring scan order as Rust survey_scan)
+  const maxR = Math.floor(size / 2) + 1;
+  let nt = 0, nr = 0, nc = 0, nd = 0;
+  for (let rr = 1; rr <= maxR; rr++) {
+    if (nt >= maxTrees && nr >= maxRocks && nc >= maxClear && nd >= maxDark) break;
+    for (let side = 0; side < 4; side++) {
+      const steps = rr * 2;
+      for (let s = 0; s < steps; s++) {
+        const dx = side === 0 ? -rr + s : side === 1 ? rr : side === 2 ? rr - s : -rr;
+        const dz = side === 0 ? -rr : side === 1 ? -rr + s : side === 2 ? rr : rr - s;
+        const wx = bx + dx, wz = bz + dz, lx = wx - ox, lz = wz - oz;
+        if (lx < 0 || lz < 0 || lx >= size || lz >= size) continue;
+        const idx = lz * size + lx, gy = heights[idx];
+        if (gy === -32768) continue;
+        const k = kinds[idx]; if (!k) continue;
+        if ((k & SURV_TREE) && nt < maxTrees) { out.trees.push([wx, gy + 1, wz]); nt++; }
+        if ((k & SURV_ROCK) && nr < maxRocks) { out.rocks.push([wx, gy, wz]); nr++; }
+        if ((k & SURV_BRUSH) && nc < maxClear) { out.clear.push([wx, gy + 1, wz]); nc++; }
+        if ((k & SURV_DARK) && nd < maxDark) { out.dark.push([wx, gy + 1, wz]); nd++; }
+      }
+    }
+  }
+  return out;
 }

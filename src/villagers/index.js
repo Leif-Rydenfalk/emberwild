@@ -376,7 +376,7 @@ function upkeep(g, s) {
       const sCtx = {
         time: g.time, dusk: ((g.time % 24000) > 10500 && (g.time % 24000) < 13500) || g.daylight < 0.35,
         food: s.food, wood: vx.stock.wood, stone: vx.stock.stone, craft: vx.stock.craft || 0, raw: vx.stock.raw + (vx.potReady ? 3 : 0),
-        build: job && canPay(vx.stock, m ?? null) ? job : null, buildNeeds: lack,
+        build: job && canPay(vx.stock, m ?? null) ? job : null, buildNeeds: lack, buildStepsLeft: job ? Math.max(0, job.steps.length - job.ap) : 0,
         fields: sv.fieldWork, trees: sv.trees.length, rocks: sv.rocks.length + (vx.quarry ? 1 : 0),
         dark: sv.dark.length, torches: vx.stock.wood >= 1, damaged: sv.damaged.length,
         pot: vx.pots.length + vx.hearths.length > 0, seats: (s.seats?.length || 0) + (s.warm?.length || 0),
@@ -996,7 +996,7 @@ function goalFor(g, s, v, act, e) {
     case 'farm': { for (const f of vx.fields) { const t = fieldTask((x, y, z) => g.world.get(x, y, z), f); if (t) { act.t = t; act.f = vx.fields.indexOf(f); return [t.at, 2.2]; } } return null; }
     case 'chop': { const t = sv.trees.shift(); if (!t) return null; act.at = t; return [t, 2.4]; }
     case 'mine': { const r = sv.rocks.shift() || vx.quarry; if (!r) return null; act.at = r; return [r, 2.6]; }
-    case 'build': { const j = vx.jobs.find(j => !j.done && j.ap < j.steps.length); if (!j) return null; act.job = j.id; const st = j.steps[j.ap]; return [[st[0], st[1], st[2]], j.kind === 'house' ? 6 : 3]; }
+    case 'build': { const j = vx.jobs.find(j => !j.done && j.ap < j.steps.length); if (!j) return null; act.job = j.id; const si = Math.min(j.steps.length - 1, j.ap + (v.fid % 3)); const st = j.steps[si]; return [[st[0], st[1], st[2]], j.kind === 'house' || j.kind === 'expand' ? 6 : 3]; }
     case 'cook': { const at = vx.pots[0] || vx.hearths[0]; return at ? [at, 2] : null; }
     case 'repair': { const d = sv.damaged.shift(); if (!d) return null; act.step = d; return [[d[0], d[1], d[2]], 3]; }
     case 'light': { const d = sv.dark.shift(); if (!d) return null; act.at = d; return [d, 2]; }

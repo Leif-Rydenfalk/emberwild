@@ -232,3 +232,66 @@ test('multi-hour Rust coarse simulation gathers, crafts, feeds, and advances bui
   assert.equal(sJ.vx.jobs[0].i, 120, 'JS fallback also completed all 120 steps');
   console.log(`  [bench] 72-hour coarse sim: WASM ${wasmMs.toFixed(2)} ms vs JS ${jsMs.toFixed(2)} ms`);
 });
+
+test('1:1 parity: Rust/WASM surveyVillageFast matches JS fallback bit-for-bit, plus gatehouse & cooperative multi-builder', async () => {
+  await core.ready();
+  const w = flatWorld(10);
+  const claims = new Claims();
+  // Seed deterministic trees, surface rocks, brush, and a player-claimed log to verify skipping
+  w.set(3, 11, 0, B.oak_log);
+  w.set(9, 11, -2, B.oak_log);
+  w.set(-4, 10, 2, B.stone);
+  w.set(-8, 10, -3, B.cobblestone);
+  w.set(0, 11, 3, B.tall_grass ?? B.red_flower);
+  w.set(2, 11, 2, B.oak_log);
+  recordEdit(w, 2, 11, 2, B.oak_log); // player-placed log must be ignored
+
+  core.setMode('wasm');
+  const t0 = performance.now();
+  const sWasm = E.surveyVillageFast(w, claims, [0, 11, 0], [], { r: 14, maxTrees: 4, maxRocks: 2, maxClear: 4, maxDark: 2 });
+  const wasmMs = performance.now() - t0;
+  core.setMode('js');
+  const t1 = performance.now();
+  const sJs = E.surveyVillageFast(w, claims, [0, 11, 0], [], { r: 14, maxTrees: 4, maxRocks: 2, maxClear: 4, maxDark: 2 });
+  const jsMs = performance.now() - t1;
+  core.setMode('wasm');
+
+  assert.equal(sWasm.wasm, true);
+  assert.equal(sJs.wasm, false);
+  assert.deepEqual(sWasm.trees, sJs.trees, '1:1 parity on surveyed trees');
+  assert.deepEqual(sWasm.rocks, sJs.rocks, '1:1 parity on surveyed rocks');
+  assert.deepEqual(sWasm.clear, sJs.clear, '1:1 parity on surveyed clearable brush');
+  assert.deepEqual(sWasm.dark, sJs.dark, '1:1 parity on surveyed dark spots');
+  assert.ok(!sWasm.trees.some(([x, , z]) => x === 2 && z === 2), 'skipped player-claimed log');
+  assert.deepEqual(sWasm.trees[0], [3, 11, 0], 'nearest tree returned first');
+  console.log(`  [bench] surveyVillageFast 1:1 parity: WASM ${wasmMs.toFixed(2)} ms vs JS ${jsMs.toFixed(2)} ms`);
+
+  // Fortified gatehouse planner (PLAN_GATEHOUSE = 7) & progression after 2 walls
+  const s = {
+    id: 'v_gate', bell: [0, 11, 0], folk: Array.from({ length: 6 }, (_, i) => makeFolk(900 + i, 'mason', 'v_gate')),
+    vx: {
+      stock: { wood: 200, stone: 200, craft: 100, raw: 0 }, fields: [], prosperity: 0.6, founded: true,
+      jobs: [
+        { kind: 'house', done: true }, { kind: 'expand', role: 'yard', done: true },
+        { kind: 'expand', role: 'farm_terrace', done: true }, { kind: 'expand', role: 'farm_terrace', done: true },
+        { kind: 'expand', role: 'workshop', done: true }, { kind: 'expand', role: 'watch_post', done: true },
+        { kind: 'expand', role: 'wall', done: true }, { kind: 'expand', role: 'wall', done: true },
+      ],
+    },
+  };
+  assert.equal(E.chooseExpansion(s), 'gatehouse', 'fortified village builds a gatehouse after 2 walls');
+  const g = { world: w, ticks: 100, villagers: { claims }, events: { emit() {} } };
+  const gJob = E.planExpansionJob(g, s, 'gatehouse', { x: -10, z: 0, dx: -1, dz: 0, claims });
+  assert.ok(gJob && gJob.steps.length > 40, 'gatehouse planned with pillars, archway, doors, lanterns');
+  advance(gJob, w, claims, s.vx.stock, gJob.steps.length + 5);
+  assert.equal(gJob.done, true, 'gatehouse constructed into world');
+
+  // Cooperative multi-builder: 3 masons on a 60-step build all pick 'build' simultaneously
+  const bigCtx = { time: 4000, dusk: false, food: 20, wood: 50, stone: 50, craft: 20, raw: 0, build: true, buildStepsLeft: 60, fields: 0, trees: 0, rocks: 0, dark: 0, torches: true, damaged: 0, pot: false, seats: 0, clearSpots: 0, craftNeed: false };
+  const crew = [0, 1, 2].map(i => {
+    const v = makeFolk(950 + i, 'mason', 'v_gate'); v.n = freshNeeds(v.seed); v.n.work = 0.1;
+    return { v, e: { id: i + 1, pos: { x: i * 2, y: 11, z: 0 } }, threat: 0, place: 0.8, others: 2, full: 0, carryNeeded: false, inside: false, hurt: false };
+  });
+  E.scheduleVillageBatch(bigCtx, crew, [], 20);
+  assert.equal(crew.filter(c => c.chosen === 'build').length, 3, 'all 3 builders cooperate on large build (>= 20 steps)');
+});

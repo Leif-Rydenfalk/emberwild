@@ -343,6 +343,9 @@ pub extern "C" fn forest_push(n_trees: u32, f_res: u32, exact: u32, x0: f32, z0:
 #[no_mangle] pub extern "C" fn vill_site_init(ox: i32, oz: i32, w: u32, h: u32) -> u32 { st().villagers.init_site_grid(ox, oz, w as usize, h as usize) as u32 }
 #[no_mangle] pub extern "C" fn vill_site_heights() -> *mut i16 { st().villagers.site_height.as_mut_ptr() }
 #[no_mangle] pub extern "C" fn vill_site_flags() -> *mut u8 { st().villagers.site_flags.as_mut_ptr() }
+#[no_mangle] pub extern "C" fn vill_survey_kinds() -> *mut u8 { st().villagers.survey_kind.as_mut_ptr() }
+#[no_mangle] pub extern "C" fn vill_survey_scan(bx: i32, bz: i32, mt: u32, mr: u32, mc: u32, md: u32) -> u32 { st().villagers.survey_scan(bx, bz, mt, mr, mc, md) as u32 }
+#[no_mangle] pub extern "C" fn vill_survey_out() -> *const i32 { st().villagers.survey_out.as_ptr() }
 #[no_mangle] pub extern "C" fn vill_find_site(bx: i32, bz: i32, foot: i32, r0: i32, r1: i32, seed: u32) -> u32 { st().villagers.find_site(bx, bz, foot, r0, r1, seed) }
 #[no_mangle] pub extern "C" fn vill_site_out() -> *const i32 { st().villagers.site_out.as_ptr() }
 #[no_mangle] pub extern "C" fn vill_plan_structure(kind: u32, cx: i32, cy: i32, cz: i32, dx: i32, dz: i32, p0: i32, p1: i32) -> u32 { st().villagers.plan_structure(kind, cx, cy, cz, dx, dz, p0, p1) as u32 }
