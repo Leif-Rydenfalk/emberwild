@@ -12,7 +12,7 @@
 import fs from 'fs';
 import path from 'path';
 import { Worker } from 'worker_threads';
-import { registerHooks } from 'node:module';
+import * as nodeModule from 'node:module';
 import { pathToFileURL } from 'url';
 
 const root = path.resolve(new URL('..', import.meta.url).pathname);
@@ -73,7 +73,12 @@ function hash(s) { let h = 2166136261; for (let i = 0; i < s.length; i++) h = Ma
 // the browser's import map: bare 'three' (used by vendor/jsm addons) is vendor/three.module.js
 export function mapThree() {
   const three = pathToFileURL(path.join(root, 'vendor/three.module.js')).href;
-  registerHooks({ resolve: (spec, ctx, next) => (spec === 'three' ? { url: three, shortCircuit: true } : next(spec, ctx)) });
+  if (nodeModule.registerHooks) {
+    nodeModule.registerHooks({ resolve: (spec, ctx, next) => (spec === 'three' ? { url: three, shortCircuit: true } : next(spec, ctx)) });
+  } else if (nodeModule.register) {
+    const src = `export async function resolve(s, c, n) { return s === 'three' ? { url: ${JSON.stringify(three)}, shortCircuit: true } : n(s, c); }`;
+    nodeModule.register('data:text/javascript,' + encodeURIComponent(src));
+  }
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname)) {
@@ -108,17 +113,19 @@ if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(im
   // ---------- 4. worker: first ring + meshes (runs in its thread while the atlas paints here) ----------
   const { WorldGen } = await import(path.join(root, 'src/worldgen.js'));
   const sp = new WorldGen(seed).spawnPoint(0), scx = Math.floor(sp[0] / 16), scz = Math.floor(sp[2] / 16), scy = Math.floor(sp[1] / 16);
+  const blocksUrl = pathToFileURL(path.join(root, 'src/blocks.js')).href;
+  const workerUrl = pathToFileURL(path.join(root, 'src/worker.js')).href;
   const shim = `
     import { parentPort } from 'worker_threads';
     globalThis.self = globalThis; globalThis.onmessage = null; globalThis.postMessage = (m) => parentPort.postMessage(m);
     parentPort.on('message', async (d) => {
-      if (d.t === 'fingerprint') { const B = await import(${JSON.stringify(path.join(root, 'src/blocks.js'))}); parentPort.postMessage({ t: 'fp', fp: (${fingerprint.toString()})(B) }); return; }
+      if (d.t === 'fingerprint') { const B = await import(${JSON.stringify(blocksUrl)}); parentPort.postMessage({ t: 'fp', fp: (${fingerprint.toString()})(B) }); return; }
       globalThis.onmessage?.({ data: d });
     });
     function hash(s) { let h = 2166136261; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619); return (h >>> 0).toString(16); }
-    await import(${JSON.stringify(path.join(root, 'src/worker.js'))});
+    await import(${JSON.stringify(workerUrl)});
     parentPort.postMessage({ t: 'ready' });`;
-  const w = new Worker(shim, { eval: true, type: 'module' });
+  const w = new Worker(new URL('data:text/javascript,' + encodeURIComponent(shim)));
   const want = new Set(), got = { mesh: 0, tris: 0 }, list = [scy - 2, scy - 1, scy, scy + 1, scy + 2].filter(y => y >= -4);
   let wfp = null;
   const done = new Promise((resolve) => {

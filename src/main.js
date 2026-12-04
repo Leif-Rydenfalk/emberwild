@@ -1179,7 +1179,7 @@ class Game {
           { const dx = ent.pos.x - p.pos.x, dz = ent.pos.z - p.pos.z, l = Math.hypot(dx, dz) || 1; this.particles.knock?.(ent.pos.x, ent.pos.y + ent.h * 0.6, ent.pos.z, dx / l, dz / l); }
           // a charged, grounded, walking sword swing sweeps the mobs beside the target (Wide Arc adds a share of the hit)
           if (BAL.canSweep({ tool: d?.tool, charge, onGround: p.onGround, sprinting: p.sprint, crit }) && (this.particles.sweep?.(p.pos.x, p.pos.y + p.eye * 0.75, p.pos.z, p.yaw), true)) for (const o of this.entities.list) {
-            if (o === ent || o.dead || o.tamed || o.pos.distanceTo(p.pos) > BAL.SWEEP.playerReach) continue;
+            if (o === ent || o.dead || o.tamed || o.def?.ethereal || o.pos.distanceTo(p.pos) > BAL.SWEEP.playerReach) continue;
             if (Math.hypot(o.pos.x - ent.pos.x, o.pos.z - ent.pos.z) < BAL.SWEEP.radius + (o.w + ent.w) / 2 && Math.abs(o.pos.y - ent.pos.y) < 0.25 + ent.h) this.entities.damage(o, BAL.sweepDamage(dmg, sweepShare(s)), p.pos, BAL.SWEEP.knock);
           }
           if (s) p.tried?.hit.add(s.id);

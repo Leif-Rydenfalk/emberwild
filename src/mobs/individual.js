@@ -85,7 +85,7 @@ export function expected(type, def) {
   const SE = sizeExpect(type); for (const s in SE) E[s] *= SE[s];
   EXPECT.set(k, E); return E;
 }
-export const skip = (e) => !e?.def || e.def.boss || e.def.mini || e.def.folk || e.def.sworn || e.def.vehicle;
+export const skip = (e) => !e?.def || e.def.boss || e.def.mini || e.def.folk || e.def.sworn || e.def.vehicle || e.def.ethereal;
 export function rollIndividual(type, def, rng = Math.random, seed = 0) {
   const base = () => 1 - IND.SPREAD / 2 + IND.SPREAD * ((rng() + rng() + rng()) / 3);
   const stats = Object.fromEntries(STATS.map(s => [s, base()]));

@@ -101,7 +101,7 @@ export function deathTick(E, e) {
       if (d < 18 && d % 3 === 0 && P.flame) P.flame(rx(), ry(0.6), rz(), 1, 0.8);
       if (d === 24) for (let k = 0; k < 8; k++) P.emit?.({ x: rx(), y: e.pos.y + 0.1, z: rz(), vx: (Math.random() - 0.5) * 0.03, vy: 0.01, vz: (Math.random() - 0.5) * 0.03, c: ASH, life: 1.6, size: 0.07, spr: 26, grav: 0.08, drag: 1.5 });
     } else if (st === 'dissolve') {
-      const pale = /ghost|wisp|spirit|shade/.test(String(e.type || ''));
+      const pale = /ghost|wisp|spirit|shade|candle/.test(String(e.type || ''));
       const c = pale ? 0xb8c8d0 : 0x2a1640;
       if (d >= 3 && d <= 28) for (let k = 0; k < 2; k++) {
         const i = P.emit?.({ x: rx(), y: ry(), z: rz(), vx: (Math.random() - 0.5) * 0.01, vy: 0.012 + Math.random() * 0.012, vz: (Math.random() - 0.5) * 0.01, c, life: 1.4 + Math.random() * 0.8, size: 0.06 + Math.random() * 0.04, spr: pale ? 33 : 31, em: pale, grav: -0.02, drag: 1, swirl: 0.6, ox: e.pos.x, oz: e.pos.z, frames: pale ? 2 : 0 });
