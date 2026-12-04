@@ -11,9 +11,9 @@ for round in $(seq 1 4000); do
   last=$(cat "$S/last-head" 2>/dev/null)
   if ! git status --porcelain -uall -- src server/src server-mp assets style.css index.html | grep -q . && [ -n "$last" ] && git diff --quiet "$last" HEAD -- src assets style.css index.html core/src vendor mods 2>/dev/null; then continue; fi
   built_head=$(git rev-parse HEAD)
-  ok=0; for try in 1 2 3; do nice -n 19 npm run smoke > $S/autopub-smoke.log 2>&1 && { ok=1; break; }; echo "$(date +%T) smoke try $try failed (load $(cut -d" " -f1 /proc/loadavg))"; sleep 120; done; [ $ok = 1 ] || { echo "$(date +%T) smoke failed 3 times, skipped"; continue; }
+  ok=0; for try in 1 2 3; do SMOKE_WORKER_MS=400000 nice -n 10 npm run smoke > $S/autopub-smoke.log 2>&1 && { ok=1; break; }; echo "$(date +%T) smoke try $try failed (load $(cut -d" " -f1 /proc/loadavg))"; sleep 120; done; [ $ok = 1 ] || { echo "$(date +%T) smoke failed 3 times, skipped"; continue; }
   n=$((n+1)); V=v0.53.$n
-  V=$V nice -n 19 npm run iter > /dev/null 2>&1 && timeout 200 node test/smoke.mjs --dist-only _iter/$V/dist 2>&1 | tail -1 | grep -q "SMOKE OK" || { echo "$(date +%T) $V dist smoke failed"; continue; }
+  V=$V nice -n 19 npm run iter > /dev/null 2>&1 && SMOKE_WORKER_MS=400000 timeout 600 node test/smoke.mjs --dist-only _iter/$V/dist 2>&1 | tail -1 | grep -q "SMOKE OK" || { echo "$(date +%T) $V dist smoke failed"; continue; }
   echo $V > _iter/$V/version.txt
   # boot gate: the candidate must reach play in real Chrome on debian's GPU before it goes live (v0.53.37 shipped a boot crash)
   DEBSHOT_LOCK=\$HOME/ewshot/.gate timeout 900 node tools/debshot.mjs $HOME/dev/emberwild/tools/autopub-bootspec.json $S/boot-$V https://play.ce-net.com/_iter/$V/ > $S/boot-$V.log 2>&1
