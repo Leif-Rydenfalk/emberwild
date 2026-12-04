@@ -14,7 +14,8 @@ import { CRATES, SACKS, CUPBOARDS } from '../src/kitchen/larderblocks.js';
 import { plantKitchen, pickCrop, feastUse, loadKitchenRecipes, menuCropTick } from '../src/kitchen/install.js';
 import { wildSeedFor } from '../src/kitchen/worldfood.js';
 import { SITE_RULES, ORCHARD_RULE, SITE_RULES_NOW } from '../src/siterules.js';
-import { WorldGen } from '../src/worldgen.js';
+import '../src/worldgen.js';
+import { wildFruit } from '../src/flora/wildfruit.js';
 import { Player } from '../src/player.js';
 
 function world(held) {
@@ -127,22 +128,24 @@ test('a tale is told once, kept in the ledger and saved with the player', () => 
   assert.deepEqual([...q.tales], ['fig']);
 });
 
-test('wild plants stand in new worlds only; grass gives mushrooms only in older ones', () => {
+test('every plant grows wild in some land of new worlds, none of the new ones in older worlds', () => {
   const was = SITE_RULES.v;
-  const scan = rule => {
-    SITE_RULES.v = rule; const g = new WorldGen(31), seen = new Set();
-    const left = {};   // a few chunks of each kind of land, 200 in all at most
-    for (let cx = -90, n = 0; cx <= 90 && n < 200; cx += 7) for (let cz = -90; cz <= 90 && n < 200; cz += 7) {
-      const b = g.column(cx * 16 + 8, cz * 16 + 8).biome; if (/ocean|river|peaks|snowy|frozen/.test(b) || (left[b] = (left[b] || 0) + 1) > 30) continue;
-      n++; for (const id of g.generate(0, cx, cz)) { const c = BLOCKS[id]?.kitchenCrop; if (c) seen.add(c); }
+  const patches = (rule, biome) => {
+    SITE_RULES.v = rule; const seen = new Set(), cols = Array.from({ length: 256 }, () => ({ biome: 0, h: 63, water: -1, settle: 0, road: false }));
+    for (let cx = 0; cx < 1500; cx++) {
+      const d = new Uint16Array(256 * 66); d.fill(B.grass, 256 * 63, 256 * 64);
+      wildFruit({ seed: 31 }, d, cx, 5, cols, [{ name: biome }]);
+      for (let i = 256 * 64; i < 256 * 65; i++) if (d[i]) seen.add(BLOCKS[d[i]].kitchenCrop || BLOCKS[d[i]].name.replace(/_\d$/, ''));
     }
     return seen;
   };
   try {
-    const now = scan(SITE_RULES_NOW), old = scan(ORCHARD_RULE - 1);
-    console.log('wild now', [...now].sort().join(' '));
+    const lands = ['plains', 'meadow', 'forest', 'birch_forest', 'flower_forest', 'dark_forest', 'taiga', 'swamp', 'river', 'savanna', 'badlands', 'desert', 'jungle', 'windswept_hills', 'cherry_grove', 'beach'];
+    const now = new Set(lands.flatMap(b => [...patches(SITE_RULES_NOW, b)])), old = new Set(lands.flatMap(b => [...patches(ORCHARD_RULE - 1, b)]));
+    for (const c of orchard) assert.ok(now.has(c.name), c.name + ' grows nowhere wild');
+    for (const n of ['brown_colony', 'red_colony', 'tomatoes', 'onions', 'cabbages', 'rice', 'bramble_bush']) assert.ok(now.has(n), n);
     for (const c of CROPS.filter(c => c.since)) assert.ok(!old.has(c.name), c.name + ' in an old world');
-    assert.ok(CROPS.filter(c => c.since && now.has(c.name)).length >= 5);
+    for (const n of ['tomatoes', 'bramble_bush']) assert.ok(!old.has(n));
     SITE_RULES.v = ORCHARD_RULE;
     for (let i = 0; i < 200; i++) assert.doesNotMatch(wildSeedFor('forest', null, () => i / 200), /chanterelle|morel/);
   } finally { SITE_RULES.v = was; }
