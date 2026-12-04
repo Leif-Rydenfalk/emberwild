@@ -6,7 +6,11 @@ n=$(ls -d _iter/v0.53.* 2>/dev/null | sed 's/.*v0\.53\.//' | sort -n | tail -1);
 for round in $(seq 1 4000); do
   find "$S" -maxdepth 1 -name 'boot-v*' -mmin +720 -exec rm -rf {} + 2>/dev/null   # keep the disk bounded
   if [ "${NOSLEEP:-0}" = 1 ]; then NOSLEEP=0; else sleep 1200; fi
-  if ! git status --porcelain -uall -- src test server/src server-mp assets style.css index.html | grep -q .; then continue; fi
+  # build when the tree has uncommitted changes OR commits changed the game since the last release (committed work used to
+  # sit unreleased: the pile duplication fix and the far-view fix, 2026-12-03)
+  last=$(cat "$S/last-head" 2>/dev/null)
+  if ! git status --porcelain -uall -- src server/src server-mp assets style.css index.html | grep -q . && [ -n "$last" ] && git diff --quiet "$last" HEAD -- src assets style.css index.html core/src vendor mods 2>/dev/null; then continue; fi
+  built_head=$(git rev-parse HEAD)
   ok=0; for try in 1 2 3; do nice -n 19 npm run smoke > $S/autopub-smoke.log 2>&1 && { ok=1; break; }; echo "$(date +%T) smoke try $try failed (load $(cut -d" " -f1 /proc/loadavg))"; sleep 120; done; [ $ok = 1 ] || { echo "$(date +%T) smoke failed 3 times, skipped"; continue; }
   n=$((n+1)); V=v0.53.$n
   V=$V nice -n 19 npm run iter > /dev/null 2>&1 && timeout 200 node test/smoke.mjs --dist-only _iter/$V/dist 2>&1 | tail -1 | grep -q "SMOKE OK" || { echo "$(date +%T) $V dist smoke failed"; continue; }
@@ -20,6 +24,7 @@ for round in $(seq 1 4000); do
   fi
   if ! grep -q "^playing" $S/boot-$V.log || grep -q "PAGEERROR\|UNCAUGHT\|shader error" $S/boot-$V.log; then echo "$(date +%T) $V failed the boot gate: $(grep -m1 'PAGEERROR\|UNCAUGHT\|shader error\|did not' $S/boot-$V.log | cut -c1-200)"; continue; fi
   ln -sfn _iter/$V emberwild
+  echo "$built_head" > "$S/last-head"
   git status --porcelain -uall -- src test server/src server-mp assets style.css index.html bench vendor tools core/src | grep -v "^ D\|^D " | awk '{print $2}' > $S/autopub-paths.txt
   [ -s $S/autopub-paths.txt ] && git add --pathspec-from-file=$S/autopub-paths.txt && git commit -q -m "$V: builders' work in progress (auto-publish, smoke passed)
 
