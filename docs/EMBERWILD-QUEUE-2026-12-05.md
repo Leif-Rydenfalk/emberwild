@@ -22,7 +22,9 @@ All Emberwild Claude Code jobs are queued at **`p2`–`p1`** (strictly below bus
    - Large-scale, type-safe Rust/WASM Kingdom & Civilization Simulation (`core/src/kingdoms.rs`) deeply unified with `core/src/villagers.rs`, `core/src/loregen.rs`, and the Living Story/Chronicle engine per `docs/IDEAS-2026-12-05-kingdoms-story-lore.md` and `docs/DARK-FANTASY-STORY-ARCHITECTURE.md` (preserving the exact classic Minecraft progression spine in parallel — Leif Rydenfalk endorsed Gemini 4 Neon's 4-layer causal story design verbatim) (all 10 Kingdoms improvements + 10 Story/Lore integration mechanisms).
 6. **`emberwild-magic-lore`** (`claude-opus-5-5`, `p1`, `~/dev/emberwild-wt-darkfantasy`)
    - Deep live gameplay wiring & follow-ups for `core/src/magic.rs`, `core/src/loregen.rs`, `src/magic/procgen.js`, `src/lore/chronicle.js`, and deep `src/itemprops.js` (`ff35b96` ideas + combat/forging/enchanting UI/ruins/relics/trade integration).
-7. **Remaining 1:1 Rust/WASM Conversions & Lane Idea Backlogs**
+7. **`emberwild-vertical-slabs`** (`claude-opus-5-5`, `p2`, `~/dev/emberwild`)
+   - Leif Rydenfalk (2026-12-05, verbatim): `"queue ti add vertical slabs to satisfy and make builders happy"`. Full vertical slabs for all slab materials (wood, stone, brick, deepslate, sandstone, copper, blackstone, etc.) in type-safe Rust/WASM + mesher + collision/raycast + crafting/stonecutter recipes + intuitive face/edge placement snapping (N/S/E/W halves, double-slab merge, AO/lighting & waterlogging parity).
+8. **Remaining 1:1 Rust/WASM Conversions & Lane Idea Backlogs**
    - `docs/IDEAS-2026-12-05-fastload.md` (remaining boot/lazy-load/off-thread atlas items)
    - `docs/IDEAS-2026-12-05-macfps.md` + `macfps-2.md` (remaining M1 GPU/draw-call/audio-scan Rust ports)
    - `docs/IDEAS-2026-12-05-lod.md` (remaining LOD Rust/impostor/FarSurface cliff-skirt items)
