@@ -1,0 +1,830 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Emberwild 3D Physical Room Ambience Simulator</title>
+<style>
+  :root {
+    --bg: #07090e;
+    --panel: #0e141e;
+    --panel-hi: #141d2b;
+    --line: #1e2c40;
+    --line-hi: #304766;
+    --ink: #eaf1fb;
+    --muted: #8496b0;
+    --cyan: #38e8ff;
+    --green: #38f29c;
+    --amber: #ffb02e;
+    --violet: #b685ff;
+    --rose: #fb7185;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Inter", system-ui, sans-serif;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    background: radial-gradient(1100px 680px at 80% -10%, #101e33 0%, var(--bg) 62%);
+    color: var(--ink);
+    font-family: var(--sans);
+    font-size: 13px;
+    line-height: 1.45;
+    min-height: 100vh;
+  }
+  header {
+    position: sticky; top: 0; z-index: 40;
+    background: rgba(7, 9, 14, 0.92);
+    backdrop-filter: blur(14px);
+    border-bottom: 1px solid var(--line);
+    padding: 12px 20px;
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
+  }
+  .brand { display: flex; align-items: center; gap: 12px; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--muted); transition: .2s; }
+  .dot.live { background: var(--green); box-shadow: 0 0 12px var(--green), 0 0 0 3px rgba(56,242,156,.2); }
+  h1 { font-size: 15px; letter-spacing: .04em; text-transform: uppercase; font-weight: 700; }
+  .subtitle { font-family: var(--mono); font-size: 11px; color: var(--muted); }
+  .top-btns { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  a.nav, button {
+    font-family: var(--mono); font-size: 12px; font-weight: 600; letter-spacing: .03em;
+    color: var(--ink); background: var(--panel-hi); border: 1px solid var(--line-hi);
+    border-radius: 8px; padding: 8px 14px; cursor: pointer; text-decoration: none; transition: .14s;
+  }
+  a.nav:hover, button:hover { border-color: var(--cyan); color: #fff; transform: translateY(-1px); }
+  button.primary {
+    background: linear-gradient(135deg, #0ea5e9, #10b981); color: #041016; border-color: transparent;
+    padding: 9px 18px; box-shadow: 0 0 22px rgba(56,232,255,.25);
+  }
+  button.primary.stop { background: linear-gradient(135deg, #ff4d5e, #f97316); color: #fff; }
+
+  main { max-width: 1440px; margin: 0 auto; padding: 18px 20px 64px; display: flex; flex-direction: column; gap: 20px; }
+
+  /* 3D Interactive Stage */
+  .stage-grid { display: grid; grid-template-columns: 1.55fr 1fr; gap: 14px; }
+  @media (max-width: 980px) { .stage-grid { grid-template-columns: 1fr; } }
+  .stage-card {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 14px;
+    display: flex; flex-direction: column; gap: 10px;
+  }
+  .stage-head {
+    display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;
+    font-family: var(--mono); font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .06em;
+  }
+  .stage-head b { color: var(--cyan); }
+  #cvRoom {
+    width: 100%; height: 420px; display: block;
+    background: radial-gradient(circle at 50% 45%, #0c1421, #04060a);
+    border: 1px solid #1a283d; border-radius: 10px; cursor: grab; touch-action: none;
+  }
+  #cvRoom.dragging { cursor: grabbing; }
+  .stage-bar {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 10px;
+    background: #090d14; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px;
+  }
+  .phys-grid {
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px;
+  }
+  .metric {
+    background: #080c13; border: 1px solid var(--line); border-radius: 9px; padding: 8px 10px;
+  }
+  .metric .k { font-family: var(--mono); font-size: 10px; color: var(--muted); text-transform: uppercase; }
+  .metric .v { font-family: var(--mono); font-size: 13px; font-weight: 700; color: var(--cyan); margin-top: 2px; }
+
+  canvas.small { width: 100%; height: 100px; display: block; background: #05070b; border: 1px solid #162030; border-radius: 8px; }
+
+  /* Acoustic Test Pads */
+  .pads { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
+  .pad {
+    display: flex; flex-direction: column; gap: 2px; align-items: flex-start; text-align: left;
+    background: linear-gradient(180deg, #131c29, #0c121b); border: 1px solid var(--line-hi);
+    border-radius: 10px; padding: 9px 12px;
+  }
+  .pad .k { font-family: var(--mono); font-size: 10px; color: var(--amber); }
+  .pad .n { font-size: 12px; font-weight: 700; }
+  .pad.hit { border-color: var(--amber); background: #261c0c; }
+
+  .sec-title {
+    display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 8px;
+    border-bottom: 1px solid var(--line); padding-bottom: 6px; margin-bottom: 10px;
+  }
+  .sec-title h2 { font-family: var(--mono); font-size: 12px; letter-spacing: .1em; text-transform: uppercase; color: var(--cyan); }
+  .sec-title span { font-family: var(--mono); font-size: 11px; color: var(--muted); }
+
+  .presets { display: grid; grid-template-columns: repeat(auto-fill, minmax(265px, 1fr)); gap: 10px; }
+  .preset {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px;
+    cursor: pointer; transition: .15s; display: flex; flex-direction: column; gap: 4px;
+  }
+  .preset:hover { border-color: var(--cyan); background: var(--panel-hi); }
+  .preset.active { border-color: var(--green); background: linear-gradient(180deg, rgba(16,185,129,.12), var(--panel)); }
+  .preset-tag { font-family: var(--mono); font-size: 10px; color: var(--cyan); letter-spacing: .07em; }
+  .preset-name { font-size: 13.5px; font-weight: 700; }
+  .preset-desc { font-size: 11.5px; color: var(--muted); }
+
+  .rack { display: grid; grid-template-columns: repeat(auto-fill, minmax(315px, 1fr)); gap: 12px; }
+  .mod {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 13px 14px;
+    display: flex; flex-direction: column; gap: 9px;
+  }
+  .mod.acoustics { border-color: #254160; background: linear-gradient(180deg, #0f1b2a, var(--panel)); }
+  .mod-head { display: flex; justify-content: space-between; align-items: center; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+  .mod-title { font-family: var(--mono); font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
+  .badge { font-family: var(--mono); font-size: 10px; padding: 2px 7px; border-radius: 99px; background: rgba(56,232,255,.12); color: var(--cyan); border: 1px solid rgba(56,232,255,.25); }
+  .badge.violet { background: rgba(182,133,255,.12); color: var(--violet); border-color: rgba(182,133,255,.28); }
+  .badge.amber { background: rgba(255,176,46,.12); color: var(--amber); border-color: rgba(255,176,46,.28); }
+
+  .ctrl { display: grid; grid-template-columns: 128px 1fr 64px; align-items: center; gap: 8px; }
+  .ctrl label { font-size: 11.5px; color: #c4d2e5; }
+  .ctrl .val { font-family: var(--mono); font-size: 11px; color: var(--cyan); text-align: right; }
+  input[type=range] { width: 100%; accent-color: var(--cyan); cursor: pointer; height: 4px; }
+  .mod.acoustics input[type=range] { accent-color: var(--violet); }
+  .mod.acoustics .val { color: var(--violet); }
+  select {
+    background: #0a0f18; color: var(--ink); border: 1px solid var(--line-hi);
+    border-radius: 6px; padding: 4px 8px; font-family: var(--mono); font-size: 11px; width: 100%;
+  }
+  .src-list { display: flex; flex-direction: column; gap: 5px; }
+  .src-row {
+    display: grid; grid-template-columns: 24px 1fr 56px 56px 52px; align-items: center; gap: 6px;
+    padding: 5px 8px; border-radius: 8px; background: #090e16; border: 1px solid transparent; cursor: pointer;
+    font-family: var(--mono); font-size: 11px;
+  }
+  .src-row.sel { border-color: var(--cyan); background: #101b2c; }
+  .src-row .dim { color: var(--muted); text-align: right; }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <div id="led" class="dot"></div>
+    <div>
+      <h1>3D Physical Room Ambience Simulator</h1>
+      <div class="subtitle">Real-Time Binaural ITD + Skull Shadow ILD · Sabine 3-Band Physics · 6-Wall Materials · 5-Stage FFT Convolution</div>
+    </div>
+  </div>
+  <div class="top-btns">
+    <a class="nav" href="./index.html">← Spaceship Modular Synth</a>
+    <button id="btnPower" class="primary">▶ ENTER 3D ROOM</button>
+    <button id="btnClap">👏 CLAP TEST</button>
+  </div>
+</header>
+
+<main>
+  <!-- 1. INTERACTIVE 3D ROOM VIEWPORT + LIVE PHYSICS HUD -->
+  <section class="stage-grid">
+    <div class="stage-card">
+      <div class="stage-head">
+        <span><b>Interactive 3D Acoustic Room</b> — Drag any source orb or 🎧 Listener · Drag view / Head Yaw below</span>
+        <span id="dragInfo">Headphones recommended for full binaural 3D ITD</span>
+      </div>
+      <canvas id="cvRoom" width="840" height="420"></canvas>
+      <div class="stage-bar">
+        <div class="ctrl">
+          <label>🎧 Head Yaw (360°)</label>
+          <input id="slYaw" type="range" min="-180" max="180" step="1" value="0">
+          <span id="valYaw" class="val">0°</span>
+        </div>
+        <div class="ctrl">
+          <label id="lblSelY">Selected Height (Y)</label>
+          <input id="slSelY" type="range" min="0.05" max="0.95" step="0.01" value="0.55">
+          <span id="valSelY" class="val">1.5m</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="stage-card">
+      <div class="stage-head">
+        <span>Live Sabine Acoustic Physics & 3D Sources</span>
+        <span id="statusTxt">Idle</span>
+      </div>
+      <div class="phys-grid">
+        <div class="metric"><div class="k">Volume</div><div id="mVol" class="v">74.9 m³</div></div>
+        <div class="metric"><div class="k">Sabine RT60 (Mid)</div><div id="mRtM" class="v">0.62 s</div></div>
+        <div class="metric"><div class="k">RT60 Low / High</div><div id="mRtLH" class="v">0.7s / 0.4s</div></div>
+        <div class="metric"><div class="k">Axial Modes (Hz)</div><div id="mModes" class="v">36 · 61 · 28</div></div>
+        <div class="metric"><div class="k">Critical Dist dc</div><div id="mCrit" class="v">0.62 m</div></div>
+        <div class="metric"><div class="k">Wall Steel Ring</div><div id="mRing" class="v">8%</div></div>
+      </div>
+
+      <div id="srcList" class="src-list"></div>
+
+      <div class="stage-head" style="margin-top:4px"><span>Live Spectrum + 5-Stage Room IR</span></div>
+      <canvas id="cvSpec" class="small" width="460" height="100"></canvas>
+    </div>
+  </section>
+
+  <!-- 2. ACOUSTIC IMPULSE & FOLEY TRIGGERS (FIRED AT THE 🪑 FOLEY 3D ORB!) -->
+  <section>
+    <div class="sec-title">
+      <h2>3D Acoustic Room Test Triggers (Fired at 🪑 Foley Orb — Drag It Anywhere!)</h2>
+      <span>Keys 1–6 · Listen to the exact early reflections, skull shadow & Sabine decay change in real time</span>
+    </div>
+    <div class="pads">
+      <button class="pad" data-trig="clap"><span class="k">[1] IR IMPULSE</span><span class="n">👏 Hand Clap in Room</span></button>
+      <button class="pad" data-trig="chair"><span class="k">[2] STICK-SLIP</span><span class="n">🪑 Drag Chair on Floor</span></button>
+      <button class="pad" data-trig="footsteps"><span class="k">[3] IMPACT</span><span class="n">👣 Walk 4 Footsteps</span></button>
+      <button class="pad" data-trig="keys"><span class="k">[4] MODAL METAL</span><span class="n">🔑 Drop Keys on Floor</span></button>
+      <button class="pad" data-trig="door"><span class="k">[5] THRU-WALL</span><span class="n">🚪 Hallway Door Thud</span></button>
+      <button class="pad" data-trig="creak"><span class="k">[6] STRUCTURAL</span><span class="n">🪵 Floorboard Creak</span></button>
+    </div>
+  </section>
+
+  <!-- 3. REAL-WORLD 3D ROOM PRESETS -->
+  <section>
+    <div class="sec-title">
+      <h2>Real-World Room Acoustics Presets (1-Click A/B Comparison)</h2>
+      <span>Compare Carpet Bedroom vs Glass Studio vs Bare Concrete Hall vs Steel Cabin vs Dead Booth</span>
+    </div>
+    <div id="presetGrid" class="presets"></div>
+  </section>
+
+  <!-- 4. ROOM GEOMETRY, WALL MATERIALS & 5-STAGE CONVOLUTION RACK -->
+  <section>
+    <div class="sec-title">
+      <h2>Room Physics, 6-Wall Materials & 5-Stage Convolution Rack</h2>
+      <span>Changing dimensions or materials recalculates Sabine RT60, axial eigenmodes & all 5 FFT convolvers live</span>
+    </div>
+    <div id="roomRack" class="rack"></div>
+  </section>
+
+  <!-- 5. EVERY 3D ROOM ELEMENT'S SOUND PHYSICS -->
+  <section>
+    <div class="sec-title">
+      <h2>3D Room Elements (Individual Physical Synthesis Parameters)</h2>
+      <span>Window glass transmission, rain, wind, ducted HVAC, desk PC, through-wall fridge, clock, Minnaert water drips</span>
+    </div>
+    <div id="elemRack" class="rack"></div>
+  </section>
+</main>
+
+<script type="module">
+import { Room3DEngine, ROOM_PRESETS, MATERIALS, SOURCES_META } from "./room3d-engine.js";
+
+const engine = new Room3DEngine();
+let activePresetId = ROOM_PRESETS[0].id;
+const synthState = { ...ROOM_PRESETS[0].synth };
+let selectedIdx = 0; // 0..6 = source, -1 = listener
+let dragTarget = null;
+const sliderMap = new Map();
+const selectMap = new Map();
+
+engine.applyPresetState(ROOM_PRESETS[0], false);
+
+// ============================================================================
+// INTERACTIVE 3D ISOMETRIC + TOP-DOWN ROOM CANVAS
+// ============================================================================
+const cv = document.getElementById("cvRoom");
+const g = cv.getContext("2d");
+
+// Isometric projection of normalized room (x: 0..1, y: 0..1 height, z: 0..1 depth)
+function project3D(nx, ny, nz) {
+  const W = cv.width, H = cv.height;
+  // Scale by actual aspect ratio of physical room W, H, D!
+  const p = engine.phys;
+  const maxDim = Math.max(p.W, p.D, 6);
+  const sx = (p.W / maxDim) * 340;
+  const sz = (p.D / maxDim) * 340;
+  const sy = (p.H / maxDim) * 230;
+  const cx = (nx - 0.5) * sx;
+  const cz = (nz - 0.5) * sz;
+  const cy = ny * sy;
+  // Clean 35-degree isometric camera
+  const isoX = W * 0.5 + (cx - cz) * 0.86;
+  const isoY = H * 0.64 + (cx + cz) * 0.38 - cy * 0.88;
+  return { x: isoX, y: isoY };
+}
+
+// Inverse floor-plane projection (given canvas px, py and fixed ny -> solve nx, nz!)
+function unprojectFloor(px, py, ny) {
+  const W = cv.width, H = cv.height;
+  const p = engine.phys;
+  const maxDim = Math.max(p.W, p.D, 6);
+  const sx = (p.W / maxDim) * 340;
+  const sz = (p.D / maxDim) * 340;
+  const sy = (p.H / maxDim) * 230;
+  const cy = ny * sy;
+  const A = (px - W * 0.5) / 0.86;        // cx - cz
+  const B = (py - H * 0.64 + cy * 0.88) / 0.38; // cx + cz
+  const cx = 0.5 * (A + B);
+  const cz = 0.5 * (B - A);
+  return { x: Math.max(0.04, Math.min(0.96, cx / sx + 0.5)), z: Math.max(0.04, Math.min(0.96, cz / sz + 0.5)) };
+}
+
+function drawRoom3D() {
+  const W = cv.width, H = cv.height;
+  g.clearRect(0, 0, W, H);
+  const phys = engine.phys;
+  const wallCol = (MATERIALS[engine.room.wallMat] || MATERIALS.drywall).color;
+  const floorCol = (MATERIALS[engine.room.floorMat] || MATERIALS.wood).color;
+
+  // Floor polygon
+  const f00 = project3D(0, 0, 0), f10 = project3D(1, 0, 0), f11 = project3D(1, 0, 1), f01 = project3D(0, 0, 1);
+  const c00 = project3D(0, 1, 0), c10 = project3D(1, 1, 0), c11 = project3D(1, 1, 1), c01 = project3D(0, 1, 1);
+
+  // Back walls (z=0 and x=0) shaded with material tint
+  g.fillStyle = wallCol + "1a";
+  g.beginPath(); g.moveTo(f00.x, f00.y); g.lineTo(f10.x, f10.y); g.lineTo(c10.x, c10.y); g.lineTo(c00.x, c00.y); g.closePath(); g.fill();
+  g.fillStyle = wallCol + "12";
+  g.beginPath(); g.moveTo(f00.x, f00.y); g.lineTo(f01.x, f01.y); g.lineTo(c01.x, c01.y); g.lineTo(c00.x, c00.y); g.closePath(); g.fill();
+
+  // Floor fill + meter grid
+  g.fillStyle = floorCol + "22";
+  g.beginPath(); g.moveTo(f00.x, f00.y); g.lineTo(f10.x, f10.y); g.lineTo(f11.x, f11.y); g.lineTo(f01.x, f01.y); g.closePath(); g.fill();
+
+  g.strokeStyle = "rgba(56,232,255,0.10)";
+  g.lineWidth = 1;
+  const gridN = 6;
+  for (let i = 1; i < gridN; i++) {
+    const u = i / gridN;
+    let a = project3D(u, 0, 0), b = project3D(u, 0, 1);
+    g.beginPath(); g.moveTo(a.x, a.y); g.lineTo(b.x, b.y); g.stroke();
+    a = project3D(0, 0, u); b = project3D(1, 0, u);
+    g.beginPath(); g.moveTo(a.x, a.y); g.lineTo(b.x, b.y); g.stroke();
+  }
+
+  // Wireframe room box
+  g.strokeStyle = "rgba(130, 165, 210, 0.42)";
+  g.lineWidth = 1.3;
+  const edges = [[f00,f10],[f10,f11],[f11,f01],[f01,f00],[c00,c10],[c10,c11],[c11,c01],[c01,c00],[f00,c00],[f10,c10],[f11,c11],[f01,c01]];
+  for (const [a, b] of edges) { g.beginPath(); g.moveTo(a.x, a.y); g.lineTo(b.x, b.y); g.stroke(); }
+
+  // Dimension labels
+  g.fillStyle = "#8496b0";
+  g.font = "11px ui-monospace, Menlo, monospace";
+  g.fillText(`W: ${phys.W.toFixed(1)}m`, (f00.x + f10.x)/2 - 20, (f00.y + f10.y)/2 - 8);
+  g.fillText(`D: ${phys.D.toFixed(1)}m`, (f00.x + f01.x)/2 - 48, (f00.y + f01.y)/2 + 12);
+  g.fillText(`H: ${phys.H.toFixed(1)}m`, c00.x - 46, (f00.y + c00.y)/2);
+
+  const l = engine.listener;
+  const lp = project3D(l.x, l.y, l.z);
+  const lf = project3D(l.x, 0, l.z);
+
+  // Draw acoustic reflection rays from selected source -> walls -> listener!
+  if (selectedIdx >= 0) {
+    const src = engine.sources[selectedIdx];
+    const sp = project3D(src.x, src.y, src.z);
+    // Direct sound ray
+    g.strokeStyle = "rgba(56,242,156,0.55)";
+    g.lineWidth = 1.6;
+    g.setLineDash([4, 4]);
+    g.beginPath(); g.moveTo(sp.x, sp.y); g.lineTo(lp.x, lp.y); g.stroke();
+    g.setLineDash([]);
+
+    // 4 primary 1st-order wall mirror bounces (x=0, x=1, z=0, y=0 floor)
+    const wallBounces = [
+      { wx: 0, wy: (src.y + l.y)*0.5, wz: (src.z + l.z)*0.5 },
+      { wx: 1, wy: (src.y + l.y)*0.5, wz: (src.z + l.z)*0.5 },
+      { wx: (src.x + l.x)*0.5, wy: (src.y + l.y)*0.5, wz: 0 },
+      { wx: (src.x + l.x)*0.5, wy: 0, wz: (src.z + l.z)*0.5 },
+    ];
+    g.strokeStyle = "rgba(182,133,255,0.34)";
+    g.lineWidth = 1.1;
+    for (const wb of wallBounces) {
+      const bp = project3D(wb.wx, wb.wy, wb.wz);
+      g.beginPath(); g.moveTo(sp.x, sp.y); g.lineTo(bp.x, bp.y); g.lineTo(lp.x, lp.y); g.stroke();
+      g.fillStyle = "rgba(182,133,255,0.65)";
+      g.beginPath(); g.arc(bp.x, bp.y, 2.5, 0, Math.PI * 2); g.fill();
+    }
+  }
+
+  // Draw 7 3D Sound Sources (height drop-line to floor + glowing orb + icon)
+  for (let i = 0; i < engine.sources.length; i++) {
+    const s = engine.sources[i];
+    const meta = SOURCES_META[i];
+    const p3 = project3D(s.x, s.y, s.z);
+    const pF = project3D(s.x, 0, s.z);
+    const lvl = meta.levelKey ? (synthState[meta.levelKey] ?? 0.5) : 0.7;
+    const active = lvl > 0.02 || i === 6;
+
+    // Height stalk
+    g.strokeStyle = active ? meta.color + "66" : "rgba(130,147,171,0.22)";
+    g.lineWidth = 1.2;
+    g.beginPath(); g.moveTo(pF.x, pF.y); g.lineTo(p3.x, p3.y); g.stroke();
+    g.fillStyle = active ? meta.color + "55" : "rgba(130,147,171,0.2)";
+    g.beginPath(); g.ellipse(pF.x, pF.y, 6, 3, 0, 0, Math.PI * 2); g.fill();
+
+    // Glowing orb
+    const rad = selectedIdx === i ? 15 : 12;
+    if (active) {
+      g.fillStyle = meta.color + "28";
+      g.beginPath(); g.arc(p3.x, p3.y, rad + 6 + lvl * 5, 0, Math.PI * 2); g.fill();
+    }
+    g.fillStyle = selectedIdx === i ? "#16263d" : "#0b111c";
+    g.strokeStyle = selectedIdx === i ? "#ffffff" : (active ? meta.color : "#475569");
+    g.lineWidth = selectedIdx === i ? 2.4 : 1.6;
+    g.beginPath(); g.arc(p3.x, p3.y, rad, 0, Math.PI * 2); g.fill(); g.stroke();
+
+    g.font = "13px sans-serif";
+    g.textAlign = "center"; g.textBaseline = "middle";
+    g.fillText(meta.icon, p3.x, p3.y + 0.5);
+  }
+
+  // Draw Listener Head + Binaural Look Cone!
+  g.strokeStyle = "rgba(56,242,156,0.5)";
+  g.lineWidth = 1.4;
+  g.beginPath(); g.moveTo(lf.x, lf.y); g.lineTo(lp.x, lp.y); g.stroke();
+
+  // Look direction arrow (yaw=0 looks toward -z)
+  const dirX = Math.sin(l.yaw) * 0.16;
+  const dirZ = -Math.cos(l.yaw) * 0.16;
+  const lookPt = project3D(l.x + dirX, l.y, l.z + dirZ);
+  g.strokeStyle = "#38f29c";
+  g.lineWidth = 2.6;
+  g.beginPath(); g.moveTo(lp.x, lp.y); g.lineTo(lookPt.x, lookPt.y); g.stroke();
+  g.fillStyle = "#38f29c";
+  g.beginPath(); g.arc(lookPt.x, lookPt.y, 4, 0, Math.PI * 2); g.fill();
+
+  g.fillStyle = selectedIdx === -1 ? "#123526" : "#0b1d18";
+  g.strokeStyle = selectedIdx === -1 ? "#ffffff" : "#38f29c";
+  g.lineWidth = 2.4;
+  g.beginPath(); g.arc(lp.x, lp.y, 16, 0, Math.PI * 2); g.fill(); g.stroke();
+  g.font = "14px sans-serif";
+  g.textAlign = "center"; g.textBaseline = "middle";
+  g.fillText("🎧", lp.x, lp.y + 1);
+  g.textAlign = "left";
+}
+
+// Mouse / Touch Dragging inside 3D Room Canvas
+function canvasPos(e) {
+  const r = cv.getBoundingClientRect();
+  return { x: (e.clientX - r.left) * (cv.width / r.width), y: (e.clientY - r.top) * (cv.height / r.height) };
+}
+
+cv.addEventListener("pointerdown", (e) => {
+  const pt = canvasPos(e);
+  // Check listener first
+  const lp = project3D(engine.listener.x, engine.listener.y, engine.listener.z);
+  if (Math.hypot(pt.x - lp.x, pt.y - lp.y) < 22) {
+    selectedIdx = -1;
+    dragTarget = -1;
+    cv.classList.add("dragging");
+    cv.setPointerCapture(e.pointerId);
+    syncSelectionUI();
+    return;
+  }
+  // Check 7 sound sources
+  let best = -2, bestD = 24;
+  for (let i = 0; i < engine.sources.length; i++) {
+    const s = engine.sources[i];
+    const sp = project3D(s.x, s.y, s.z);
+    const d = Math.hypot(pt.x - sp.x, pt.y - sp.y);
+    if (d < bestD) { bestD = d; best = i; }
+  }
+  if (best >= 0) {
+    selectedIdx = best;
+    dragTarget = best;
+    cv.classList.add("dragging");
+    cv.setPointerCapture(e.pointerId);
+    syncSelectionUI();
+  }
+});
+
+cv.addEventListener("pointermove", (e) => {
+  if (dragTarget === null) return;
+  const pt = canvasPos(e);
+  if (dragTarget === -1) {
+    const pos = unprojectFloor(pt.x, pt.y, engine.listener.y);
+    engine.setListener(pos.x, engine.listener.y, pos.z, engine.listener.yaw);
+  } else {
+    const s = engine.sources[dragTarget];
+    const pos = unprojectFloor(pt.x, pt.y, s.y);
+    engine.setSourcePos(dragTarget, pos.x, s.y, pos.z);
+  }
+  updateSourceList();
+  drawRoom3D();
+});
+
+cv.addEventListener("pointerup", () => { dragTarget = null; cv.classList.remove("dragging"); });
+
+// Head Yaw + Selected Height sliders
+const slYaw = document.getElementById("slYaw"), valYaw = document.getElementById("valYaw");
+const slSelY = document.getElementById("slSelY"), valSelY = document.getElementById("valSelY"), lblSelY = document.getElementById("lblSelY");
+
+slYaw.addEventListener("input", () => {
+  const deg = Number(slYaw.value);
+  valYaw.textContent = `${deg}°`;
+  engine.setListener(engine.listener.x, engine.listener.y, engine.listener.z, (deg * Math.PI) / 180);
+  updateSourceList();
+  drawRoom3D();
+});
+
+slSelY.addEventListener("input", () => {
+  const ny = Number(slSelY.value);
+  valSelY.textContent = `${(ny * engine.phys.H).toFixed(2)}m`;
+  if (selectedIdx === -1) engine.setListener(engine.listener.x, ny, engine.listener.z, engine.listener.yaw);
+  else engine.setSourcePos(selectedIdx, engine.sources[selectedIdx].x, ny, engine.sources[selectedIdx].z);
+  updateSourceList();
+  drawRoom3D();
+});
+
+function syncSelectionUI() {
+  const ny = selectedIdx === -1 ? engine.listener.y : engine.sources[selectedIdx].y;
+  lblSelY.textContent = selectedIdx === -1 ? "🎧 Ear Height (Y)" : `${SOURCES_META[selectedIdx].icon} Height (Y)`;
+  slSelY.value = ny;
+  valSelY.textContent = `${(ny * engine.phys.H).toFixed(2)}m`;
+  const deg = Math.round((engine.listener.yaw * 180) / Math.PI);
+  slYaw.value = deg;
+  valYaw.textContent = `${deg}°`;
+  updateSourceList();
+  drawRoom3D();
+}
+
+// ============================================================================
+// PHYSICS TELEMETRY & SOURCE LIST
+// ============================================================================
+function updatePhysicsHUD() {
+  const p = engine.phys;
+  document.getElementById("mVol").textContent = `${p.V.toFixed(1)} m³`;
+  document.getElementById("mRtM").textContent = `${p.rt60Mid.toFixed(2)} s`;
+  document.getElementById("mRtLH").textContent = `${p.rt60Low.toFixed(2)}s / ${p.rt60High.toFixed(2)}s`;
+  document.getElementById("mModes").textContent = p.modes.map(f => Math.round(f)).join(" · ");
+  document.getElementById("mCrit").textContent = `${p.critDist.toFixed(2)} m`;
+  document.getElementById("mRing").textContent = `${Math.round(p.ring * 100)}%`;
+}
+
+function updateSourceList() {
+  const box = document.getElementById("srcList");
+  box.innerHTML = "";
+  for (let i = 0; i < SOURCES_META.length; i++) {
+    const m = SOURCES_META[i];
+    const st = engine.strips[i];
+    const s = engine.sources[i];
+    const dist = st ? st.lastDist : Math.hypot((s.x-engine.listener.x)*engine.phys.W, (s.y-engine.listener.y)*engine.phys.H, (s.z-engine.listener.z)*engine.phys.D);
+    const az = st ? st.lastAzDeg : 0;
+    const delayMs = (dist / 343 * 1000).toFixed(1);
+    const row = document.createElement("div");
+    row.className = "src-row" + (selectedIdx === i ? " sel" : "");
+    row.innerHTML = `<span>${m.icon}</span><span>${m.name}</span><span class="dim">${dist.toFixed(1)}m</span><span class="dim">${delayMs}ms</span><span class="dim">${az>=0?'+':''}${az}°</span>`;
+    row.addEventListener("click", () => { selectedIdx = i; syncSelectionUI(); });
+    box.appendChild(row);
+  }
+}
+
+// ============================================================================
+// PARAMETER RACKS (ROOM ARCHITECTURE + 5-STAGE CONVOLVERS + ELEMENT PHYSICS)
+// ============================================================================
+const matOptions = Object.entries(MATERIALS).map(([k, v]) => ({ k, label: v.name }));
+
+const ROOM_MODULES = [
+  {
+    title: "Room Dimensions & 6-Wall Materials",
+    badge: "SABINE PHYSICS",
+    cls: "acoustics",
+    selects: [
+      { k: "wallMat",  label: "4 Walls Material",  opts: matOptions },
+      { k: "floorMat", label: "Floor Material",    opts: matOptions },
+      { k: "ceilMat",  label: "Ceiling Material",  opts: matOptions },
+    ],
+    controls: [
+      { target: "room", k: "W",        label: "Room Width (X)",  min: 2.0, max: 18.0, step: 0.2, fmt: v => `${v.toFixed(1)}m` },
+      { target: "room", k: "H",        label: "Ceiling Height",  min: 2.0, max: 9.0,  step: 0.1, fmt: v => `${v.toFixed(1)}m` },
+      { target: "room", k: "D",        label: "Room Depth (Z)",  min: 2.2, max: 22.0, step: 0.2, fmt: v => `${v.toFixed(1)}m` },
+      { target: "room", k: "humidity", label: "Air Humidity",    min: 0.05, max: 0.95, step: 0.01, fmt: v => `${Math.round(v*100)}%` },
+      { target: "room", k: "rtScale",  label: "Sabine RT60 ×",   min: 0.35, max: 2.5, step: 0.05, fmt: v => `${v.toFixed(2)}×` },
+    ],
+  },
+  {
+    title: "5-Stage Physical Room Convolution Mix",
+    badge: "5× FFT CONVOLVE",
+    cls: "acoustics",
+    controls: [
+      { target: "fx", k: "directMix",  label: "Direct Binaural",     min: 0, max: 1.3, step: 0.01, fmt: v => `${Math.round(v*100)}%` },
+      { target: "fx", k: "surfaceMix", label: "1. Near-Surface IR",  min: 0, max: 1.4, step: 0.01, fmt: v => `${Math.round(v*100)}%` },
+      { target: "fx", k: "earlyMix",   label: "2. 3D Early Rays IR", min: 0, max: 1.5, step: 0.01, fmt: v => `${Math.round(v*100)}%` },
+      { target: "fx", k: "clusterMix", label: "3. Short Diffuse IR", min: 0, max: 1.5, step: 0.01, fmt: v => `${Math.round(v*100)}%` },
+      { target: "fx", k: "wallMix",    label: "4. Thru-Wall Cavity", min: 0, max: 1.4, step: 0.01, fmt: v => `${Math.round(v*100)}%` },
+      { target: "fx", k: "lateMix",    label: "5. Sabine Late Tail", min: 0, max: 1.5, step: 0.01, fmt: v => `${Math.round(v*100)}%` },
+    ],
+  },
+  {
+    title: "Binaural Head, Air Absorption & Tone",
+    badge: "HRTF + EQ",
+    cls: "acoustics",
+    controls: [
+      { target: "fx",    k: "preDelayMs",    label: "Late Pre-Delay",    min: 1, max: 100, step: 1, fmt: v => `${Math.round(v)}ms` },
+      { target: "fx",    k: "airDamp",       label: "Distance Air Roll", min: 0, max: 1.0, step: 0.01, fmt: v => `${Math.round(v*100)}%` },
+      { target: "fx",    k: "stereoWidth",   label: "Binaural ITD/ILD",  min: 0, max: 1.5, step: 0.02, fmt: v => `${Math.round(v*100)}%` },
+      { target: "synth", k: "modeResonance", label: "Room Eigenmodes",   min: 0, max: 1.2, step: 0.01, fmt: v => `${Math.round(v*100)}%` },
+      { target: "synth", k: "airPressure",   label: "Room Air Floor",    min: 0, max: 1.2, step: 0.01, fmt: v => `${Math.round(v*100)}%` },
+      { target: "fx",    k: "warmthDb",      label: "Low Warmth (110Hz)",min: -6, max: 10, step: 0.5, fmt: v => `${v>=0?'+':''}${v.toFixed(1)}dB` },
+      { target: "fx",    k: "airDb",         label: "Air Sheen (5.5k)",  min: -6, max: 8,  step: 0.5, fmt: v => `${v>=0?'+':''}${v.toFixed(1)}dB` },
+      { target: "fx",    k: "masterGain",    label: "Master Volume",     min: 0, max: 1.4, step: 0.01, fmt: v => `${Math.round(v*100)}%` },
+    ],
+  },
+];
+
+const ELEM_MODULES = [
+  {
+    title: "🪟 Window: Rain, Wind & City (Double-Pane)",
+    badge: "OUTSIDE",
+    controls: [
+      { target: "synth", k: "winLevel", label: "Window Level",    min: 0, max: 1.3, step: 0.01, fmt: v => `${Math.round(v*100)}%` },
+      { target: "synth", k: "winOpen",  label: "Window Open %",   min: 0, max: 1.0, step: 0.01, fmt: v => v < 0.05 ? "SEALED" : `${Math.round(v*100)}%` },
+      { target: "synth", k: "rainAmt",  label: "Rain Intensity",  min: 0, max: 1.2, step: 0.01, fmt: v => `${Math.round(v*100)}%` },
+      { target: "synth", k: "windAmt",  label: "Wind Gusts",      min: 0, max: 1.2, step: 0.01, fmt: v => `${Math.round(v*100)}%` },
+      { target: "synth", k: "cityAmt",  label: "Distant Street",  min: 0, max: 1.2, step: 0.01, fmt: v => `${Math.round(v*100)}%` },
+    ],
+  },
+  {
+    title: "❄️ Wall AC / HVAC Duct & 💻 Desk PC",
+    badge: "AIRFLOW",
+    controls: [
+      { target: "synth", k: "acLevel",   label: "AC Unit Level",  min: 0, max: 1.2, step: 0.01, fmt: v => `${Math.round(v*100)}%` },
+      { target: "synth", k: "acHz",      label: "AC Mains Hum",   min: 40, max: 80, step: 1, fmt: v => `${Math.round(v)}Hz` },
+      { target: "synth", k: "acFanRpm",  label: "AC Fan Rate",    min: 6, max: 60, step: 1, fmt: v => `${Math.round(v)}Hz` },
+      { target: "synth", k: "acDuctRes", label: "Duct Comb Res",  min: 0, max: 1.0, step: 0.01, fmt: v => `${Math.round(v*100)}%` },
+      { target: "synth", k: "pcLevel",   label: "Desk PC Level",  min: 0, max: 1.0, step: 0.01, fmt: v => `${Math.round(v*100)}%` },
+      { target: "synth", k: "pcCoil",    label: "Electronics Hum",min: 0, max: 1.0, step: 0.01, fmt: v => `${Math.round(v*100)}%` },
+    ],
+  },
+  {
+    title: "🧊 Fridge, 🕰 Clock, 💧 Drips & 🪵 Creaks",
+    badge: "ROOM LIFE",
+    badgeCls: "amber",
+    controls: [
+      { target: "synth", k: "fridgeLevel",      label: "Fridge Hum Level", min: 0, max: 1.2, step: 0.01, fmt: v => `${Math.round(v*100)}%` },
+      { target: "synth", k: "fridgeWallMuffle", label: "Thru-Wall Muffle", min: 0, max: 1.0, step: 0.01, fmt: v => `${Math.round(v*100)}%` },
+      { target: "synth", k: "clockLevel",       label: "Wall Clock Level", min: 0, max: 1.2, step: 0.01, fmt: v => `${Math.round(v*100)}%` },
+      { target: "synth", k: "clockBpm",         label: "Clock Escapement", min: 40, max: 110, step: 1, fmt: v => `${Math.round(v)}BPM` },
+      { target: "synth", k: "dripLevel",        label: "Water Drips",      min: 0, max: 1.2, step: 0.01, fmt: v => `${Math.round(v*100)}%` },
+      { target: "synth", k: "dripRate",         label: "Drip Frequency",   min: 0.1, max: 2.0, step: 0.05, fmt: v => `${v.toFixed(2)}/s` },
+      { target: "synth", k: "creakAmt",         label: "Auto Wood Creaks", min: 0, max: 1.0, step: 0.01, fmt: v => `${Math.round(v*100)}%` },
+    ],
+  },
+];
+
+function getVal(target, k) {
+  if (target === "room") return engine.room[k];
+  if (target === "fx") return engine.fx[k];
+  return synthState[k];
+}
+
+function buildRack(containerId, mods) {
+  const el = document.getElementById(containerId);
+  el.innerHTML = "";
+  for (const m of mods) {
+    const card = document.createElement("div");
+    card.className = "mod " + (m.cls || "");
+    card.innerHTML = `<div class="mod-head"><span class="mod-title">${m.title}</span><span class="badge ${m.badgeCls||''}">${m.badge}</span></div>`;
+
+    if (m.selects) {
+      for (const s of m.selects) {
+        const row = document.createElement("div");
+        row.className = "ctrl";
+        row.innerHTML = `<label>${s.label}</label><select>${s.opts.map(o => `<option value="${o.k}">${o.label}</option>`).join("")}</select><span class="val"></span>`;
+        const sel = row.querySelector("select");
+        sel.value = engine.room[s.k];
+        selectMap.set(s.k, sel);
+        sel.addEventListener("change", () => {
+          engine.updateRoomParam(s.k, sel.value);
+          updatePhysicsHUD();
+          drawRoom3D();
+        });
+        card.appendChild(row);
+      }
+    }
+
+    for (const c of m.controls) {
+      const row = document.createElement("div");
+      row.className = "ctrl";
+      const val = getVal(c.target, c.k);
+      row.innerHTML = `<label>${c.label}</label><input type="range" min="${c.min}" max="${c.max}" step="${c.step}" value="${val}"><span class="val">${c.fmt(val)}</span>`;
+      const inp = row.querySelector("input"), vspan = row.querySelector(".val");
+      sliderMap.set(`${c.target}:${c.k}`, { inp, vspan, fmt: c.fmt, target: c.target, k: c.k });
+      inp.addEventListener("input", () => {
+        const v = Number(inp.value);
+        vspan.textContent = c.fmt(v);
+        if (c.target === "room") {
+          engine.updateRoomParam(c.k, v);
+          updatePhysicsHUD();
+          updateSourceList();
+          drawRoom3D();
+        } else if (c.target === "fx") {
+          engine.setFx(c.k, v);
+        } else {
+          synthState[c.k] = v;
+          engine.setSynth(c.k, v);
+          drawRoom3D();
+        }
+      });
+      card.appendChild(row);
+    }
+    el.appendChild(card);
+  }
+}
+
+function syncAllControls() {
+  for (const [, s] of sliderMap) {
+    const v = getVal(s.target, s.k);
+    if (v !== undefined) { s.inp.value = v; s.vspan.textContent = s.fmt(v); }
+  }
+  for (const [k, sel] of selectMap) sel.value = engine.room[k];
+  updatePhysicsHUD();
+  syncSelectionUI();
+}
+
+// Presets
+const presetGrid = document.getElementById("presetGrid");
+function renderPresets() {
+  presetGrid.innerHTML = "";
+  for (const pr of ROOM_PRESETS) {
+    const d = document.createElement("div");
+    d.className = "preset" + (pr.id === activePresetId ? " active" : "");
+    d.innerHTML = `<div class="preset-tag">${pr.tag}</div><div class="preset-name">${pr.name}</div><div class="preset-desc">${pr.desc}</div>`;
+    d.addEventListener("click", async () => {
+      activePresetId = pr.id;
+      Object.assign(synthState, pr.synth);
+      engine.applyPresetState(pr, engine.running);
+      syncAllControls();
+      renderPresets();
+      if (!engine.running) await startAudio();
+      // Give a subtle clap impulse after 180ms so you hear the new room's physics immediately!
+      setTimeout(() => engine.trigger("clap", 0.75), 180);
+    });
+    presetGrid.appendChild(d);
+  }
+}
+
+buildRack("roomRack", ROOM_MODULES);
+buildRack("elemRack", ELEM_MODULES);
+renderPresets();
+syncAllControls();
+
+// Power & Triggers
+const btnPower = document.getElementById("btnPower"), led = document.getElementById("led"), statusTxt = document.getElementById("statusTxt");
+
+async function startAudio() {
+  await engine.start({ ...synthState, roomW: engine.phys.W, roomH: engine.phys.H, roomD: engine.phys.D });
+  btnPower.textContent = "■ LEAVE ROOM";
+  btnPower.classList.add("stop");
+  led.classList.add("live");
+  statusTxt.textContent = "LIVE 48kHz · 7× Binaural 3D + 5× Convolvers";
+  updateSourceList();
+}
+
+btnPower.addEventListener("click", async () => {
+  if (!engine.running) await startAudio();
+  else {
+    await engine.stop();
+    btnPower.textContent = "▶ ENTER 3D ROOM";
+    btnPower.classList.remove("stop");
+    led.classList.remove("live");
+    statusTxt.textContent = "Suspended";
+  }
+});
+
+document.getElementById("btnClap").addEventListener("click", async () => {
+  if (!engine.running) await startAudio();
+  engine.trigger("clap", 1.0);
+});
+
+const pads = [...document.querySelectorAll(".pad")];
+async function fireTrig(what, btn) {
+  if (!engine.running) await startAudio();
+  engine.trigger(what, 1.0);
+  if (btn) { btn.classList.add("hit"); setTimeout(() => btn.classList.remove("hit"), 150); }
+}
+pads.forEach(b => b.addEventListener("click", () => fireTrig(b.dataset.trig, b)));
+window.addEventListener("keydown", (e) => {
+  if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT") return;
+  const idx = Number(e.key) - 1;
+  if (idx >= 0 && idx < pads.length) fireTrig(pads[idx].dataset.trig, pads[idx]);
+});
+
+// Live Spectrum + 5-Stage IR Overlay
+const cvSpec = document.getElementById("cvSpec"), gSpec = cvSpec.getContext("2d");
+const freqData = new Uint8Array(1024);
+function loop() {
+  requestAnimationFrame(loop);
+  const W = cvSpec.width, H = cvSpec.height;
+  gSpec.fillStyle = "#05070b";
+  gSpec.fillRect(0, 0, W, H);
+  if (engine.analyser && engine.running) {
+    engine.analyser.getByteFrequencyData(freqData);
+    const bars = 72, bw = W / bars;
+    for (let i = 0; i < bars; i++) {
+      const bin = Math.floor(Math.pow(i / bars, 1.85) * 400);
+      const v = freqData[bin] / 255;
+      gSpec.fillStyle = `hsla(${195 + (1 - v) * 50}, 92%, 58%, 0.68)`;
+      gSpec.fillRect(i * bw + 1, H - v * (H - 6), bw - 2, v * (H - 6));
+    }
+  }
+  // Overlay live Sabine Late IR envelope curve
+  const ir = engine.irBuffers.late;
+  if (ir) {
+    const d = ir.getChannelData(0);
+    gSpec.strokeStyle = "rgba(182,133,255,0.75)";
+    gSpec.lineWidth = 1.4;
+    gSpec.beginPath();
+    for (let i = 0; i < 120; i++) {
+      const idx = Math.floor((i / 120) * d.length);
+      const x = (i / 119) * W;
+      const y = H - 4 - Math.min(1, Math.abs(d[idx]) * 1.8) * (H - 12);
+      if (i === 0) gSpec.moveTo(x, y); else gSpec.lineTo(x, y);
+    }
+    gSpec.stroke();
+  }
+}
+loop();
+</script>
+</body>
+</html>
