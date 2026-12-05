@@ -20,6 +20,7 @@ pub mod noise;
 pub mod particles;
 pub mod phys;
 pub mod synth;
+pub mod soundlab;
 pub mod tables;
 pub mod texgen;
 pub mod villagers;

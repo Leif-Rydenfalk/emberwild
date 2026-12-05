@@ -1,0 +1,11 @@
+# Emberwild SoundLab declarative patch recipe — render with:
+#   ew-sound eval core/patches/ac-unit-custom.patch /tmp/out.wav
+name ac-unit-custom
+desc Electronic 60/120Hz hum + fan blade noise + scattering metal screws in a room
+duration 5.0
+master drive=0.25 width=1.15
+chamber room rt60=0.55 wet=0.26 damp=3600
+hum start=0 dur=5.0 freq=60 harmonics=9 buzz=0.72 wobble_hz=0.35 wobble_depth=0.004 amp=0.42 pan=-0.15
+hum start=0 dur=5.0 freq=120.7 harmonics=5 buzz=0.45 wobble_hz=1.9 wobble_depth=0.008 amp=0.22 pan=0.2
+noise start=0 dur=5.0 kind=pink cutoff_start=1150 cutoff_end=1350 q=1.3 mode=lp chop_hz=29 chop_depth=0.32 atk=0.25 rel=0.45 amp=0.48
+metal start=1.2 dur=2.2 count=24 freq_lo=1400 freq_hi=5400 decay=0.28 bounces=6 bright=1.0 amp=0.52 spread=0.92
