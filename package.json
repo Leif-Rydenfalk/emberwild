@@ -19,5 +19,8 @@
   "devDependencies": {
     "@shaderfrog/glsl-parser": "^7.0.1",
     "esbuild": "0.24.0"
+  },
+  "dependencies": {
+    "harmony": "github:Leif-Rydenfalk/harmony"
   }
 }
