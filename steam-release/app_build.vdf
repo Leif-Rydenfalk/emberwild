@@ -1,0 +1,12 @@
+"AppBuild"
+{
+  "AppID" "REPLACE_WITH_STEAM_APP_ID"
+  "Desc" "Emberwild Official Release Build (Leif Rydenfalk)"
+  "BuildOutput" "./output"
+  "ContentRoot" "../dist"
+  "SetLive" "default"
+  "Depots"
+  {
+    "REPLACE_WITH_STEAM_DEPOT_ID" "depot_build.vdf"
+  }
+}

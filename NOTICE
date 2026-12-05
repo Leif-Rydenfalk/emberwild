@@ -1,0 +1,12 @@
+Emberwild — Third-Party Attributions & Notices
+
+- three.js r170 (`vendor/three.module.js`, `vendor/jsm/`): MIT License (three.js authors)
+- Pixel Perfection tiles (`assets/textures/ppce/`, baked into `src/texture_pack_data.js`):
+  "Pixel Perfection by XSSheep and the Pixel Perfection CE contributors, CC-BY-SA-4.0"
+  (Share-alike applies to these tiles only; see `assets/textures/LICENSES.md`)
+- Recorded sound samples (`assets/sfx/`): CC0 1.0 (see `assets/sfx/LICENSES.md`)
+- Harmony real-time audio synthesis dependency (`https://github.com/Leif-Rydenfalk/harmony`):
+  MIT License — independent open-source project, not owned by Emberwild
+- Monocraft font (`vendor/fonts/Monocraft*.otf`): SIL Open Font License 1.1 (Idrees Hassan)
+- Pixelify Sans & Silkscreen fonts (`vendor/fonts/*.woff2`): SIL Open Font License 1.1
+- esbuild (dev build tool): MIT License (Evan Wallace)
