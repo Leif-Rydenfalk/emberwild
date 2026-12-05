@@ -1,0 +1,36 @@
+# systemd user unit for the Rust Emberwild multiplayer server (emberwild-mp-rs).
+# Currently runs side-by-side on 127.0.0.1:8768 so live emberwild-mp.service (8766) is untouched.
+#
+# Install & start (127.0.0.1:8768):
+#   cp ~/dev/emberwild/server-mp-rs/emberwild-mp-rs.service ~/.config/systemd/user/
+#   systemctl --user daemon-reload && systemctl --user enable --now emberwild-mp-rs.service
+#
+# Swap to production port 8766 when ready:
+#   Option A (zero-edit upstream redirect): set EW_MP_UPSTREAM=127.0.0.1:8768 on emberwild-public.service
+#   Option B (swap ports directly):
+#     1. systemctl --user stop emberwild-mp.service
+#     2. Change `--port 8768` below to `--port 8766` (or set Environment=EW_MP_PORT=8766)
+#     3. systemctl --user daemon-reload && systemctl --user restart emberwild-mp-rs.service
+#
+# Health:  curl -s http://127.0.0.1:8768/health
+# Metrics: curl -s http://127.0.0.1:8768/metrics  (or ?format=prom for Prometheus)
+[Unit]
+Description=Emberwild Rust Multiplayer Server (world "shared", 127.0.0.1:8768)
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/dev/emberwild/server-mp-rs
+ExecStart=%h/dev/emberwild/server-mp-rs/target/release/emberwild-mp-rs --host 127.0.0.1 --port 8768 --world shared --seed 20261127
+Environment=EW_MP_OPS=Leif
+Restart=on-failure
+RestartSec=3
+KillSignal=SIGTERM
+TimeoutStopSec=10
+MemoryMax=512M
+CPUQuota=200%
+StandardOutput=append:%h/.local/state/emberwild-mp-rs.log
+StandardError=append:%h/.local/state/emberwild-mp-rs.log
+
+[Install]
+WantedBy=default.target
