@@ -1,0 +1,29 @@
+Emberwild Dual-License & Ecosystem License
+Copyright (c) 2026 Leif Rydenfalk / ce-net
+
+1. OPEN SOURCE LICENSE — GNU Affero General Public License v3.0 or later (AGPL-3.0-or-later)
+   This program is free software: you can redistribute it and/or modify it under the
+   terms of the GNU Affero General Public License as published by the Free Software
+   Foundation, either version 3 of the License, or (at your option) any later version
+   (full text: https://www.gnu.org/licenses/agpl-3.0.txt).
+
+   Because AGPL-3.0 includes the network copyleft clause, anyone running a modified
+   Emberwild server for players must share their engine/server improvements back to
+   the community — preventing closed-source poaching and strengthening the network.
+
+2. MODDING, WORLDS & PLUGIN EXCEPTION (Additional Permission under Section 7 of AGPL-3.0)
+   Creators, modders, and third-party builders who create mods, worlds, textures,
+   shaders, or plugins that communicate with Emberwild solely through its public
+   modding/plugin APIs may license, distribute, and monetize their mods/plugins under
+   ANY license of their choice (MIT, Apache-2.0, CC-BY, or commercial).
+
+3. COMMERCIAL DUAL-LICENSE OPTION (Fueling the Circle Effect)
+   Organizations wishing to run proprietary or closed-source modified deployments
+   without AGPL-3.0 disclosure obligations may obtain a commercial license from
+   Leif Rydenfalk / ce-net. Commercial licensing revenue feeds directly back into
+   open-source development, contributor bounties, and creator payouts.
+
+4. INDEPENDENT EXTERNAL AUDIO DEPENDENCY — HARMONY (MIT)
+   Real-time audio synthesis is provided via the standalone open-source Harmony
+   component (https://github.com/Leif-Rydenfalk/harmony, MIT License), which is
+   an independent project and not owned by Emberwild.
