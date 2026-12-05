@@ -61,9 +61,22 @@ export function install() {
       const r = next(url, ctx);
       if (url === MAIN_URL) {
         let src = String(r.source);
-        if (!/window\.game\s*=\s*new Game\(\)/.test(src)) throw new Error('hooks.js: main.js no longer ends with window.game = new Game()');
-        // everything from the bootstrap line on is browser start-up (the game, title glyphs): dropped
-        src = src.replace(/^[^\n]*window\.game\s*=\s*new Game\(\)[\s\S]*$/m, 'export { Game };\n');   // the whole line: it may sit behind an if/else
+        const m = /window\.game\s*=\s*new Game\(/.exec(src);
+        if (!m) throw new Error('hooks.js: main.js no longer boots with window.game = new Game(...)');
+        // drop the browser boot block (e.g. `if (wantsReset(...)) ... else { ... window.game = new Game(...); ... }`)
+        const before = src.slice(0, m.index);
+        const resetIdx = before.lastIndexOf('\nif (wantsReset(');
+        let cut = resetIdx !== -1 ? resetIdx + 1 : before.lastIndexOf('\n') + 1;
+        if (resetIdx === -1) {
+          // walk back to the start of the top-level statement after the previous top-level `}`
+          const prevClose = before.lastIndexOf('\n}\n');
+          if (prevClose !== -1) {
+            const after = before.slice(prevClose + 3);
+            const topStmt = after.search(/^[^\s/]/m);
+            if (topStmt !== -1) cut = prevClose + 3 + topStmt;
+          }
+        }
+        src = src.slice(0, cut) + 'export { Game };\n';
         return { ...r, source: src };
       }
       return r;
