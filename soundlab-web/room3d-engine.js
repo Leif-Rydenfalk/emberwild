@@ -92,23 +92,46 @@ function normalizeIR(buf, targetRms) {
 // 5 PHYSICAL ROOM CONVOLUTION IR BUILDERS
 // ============================================================================
 
-/** Stage 1: Near-Field Surface & Furniture Bounce IR (18–45 ms) */
+/** Stage 1: Universal Vocal-Booth Short Stereo Reverb IR (0.27s) — adds realistic crisp stereo punch to EVERY room! */
 function buildSurfaceIR(ctx, phys) {
   const sr = ctx.sampleRate;
-  const dur = 0.042;
+  const dur = 0.27;
   const len = Math.floor(dur * sr);
   const buf = ctx.createBuffer(2, len, sr);
   const L = buf.getChannelData(0), R = buf.getChannelData(1);
-  const rand = makeRng(11);
-  const refl = 1 - phys.aH;
+  const rand = makeRng(777);
+  const taps = [
+    [0.0042, 0.85, -0.55], [0.0068, 0.72, 0.62], [0.0095, 0.64, -0.35],
+    [0.0131, 0.55, 0.48],  [0.0174, 0.46, -0.72], [0.0221, 0.38, 0.70],
+    [0.0278, 0.30, -0.25], [0.0345, 0.24, 0.35],
+  ];
+  for (const [t, g, pan] of taps) {
+    const itd = pan * 0.00038;
+    const iL = Math.floor((t - itd * 0.5) * sr);
+    const iR = Math.floor((t + itd * 0.5) * sr);
+    const sgn = rand() < 0.5 ? 1 : -1;
+    const gL = g * (0.7 - 0.3 * pan) * sgn;
+    const gR = g * (0.7 + 0.3 * pan) * sgn;
+    for (let k = 0; k < 24 && iL + k < len && iR + k < len; k++) {
+      const e = Math.exp(-k / 6);
+      L[iL + k] += gL * e;
+      R[iR + k] += gR * e;
+    }
+  }
+  const aHi = clamp(0.45 - phys.aH * 0.30, 0.10, 0.45);
+  let lpL = 0, lpR = 0;
   for (let i = 0; i < len; i++) {
     const t = i / sr;
-    const env = Math.exp(-t * 78);
-    const ring = phys.ring * 0.45 * Math.sin(TAU * (380 + phys.modes[1] * 3) * t) * Math.exp(-t * 42);
-    L[i] = (rand() * 2 - 1) * env * refl + ring;
-    R[i] = (rand() * 2 - 1) * env * refl + ring * 0.96;
+    const env = (t < 0.006 ? t / 0.006 : 1) * Math.exp(-t * 26.5);
+    const ring = phys.ring * 0.20 * Math.sin(TAU * (380 + phys.modes[1] * 3) * t) * Math.exp(-t * 36);
+    const wL = (rand() * 2 - 1) * env * 0.55;
+    const wR = (rand() * 2 - 1) * env * 0.55;
+    lpL += aHi * (wL - lpL);
+    lpR += aHi * (wR - lpR);
+    L[i] += lpL + ring;
+    R[i] += lpR + ring * 0.96;
   }
-  normalizeIR(buf, 0.38);
+  normalizeIR(buf, 0.50);
   return buf;
 }
 

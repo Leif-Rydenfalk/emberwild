@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>Lighthugger Deck · Walkable Multi-Room Spaceship Acoustic Simulator</title>
+<title>Lighthugger Deck · Walkable Spaceship Acoustics + Live Jazz & 360° Symphony</title>
 <style>
   :root {
     --bg: #06080d;
@@ -17,7 +17,7 @@
     --green: #38f29c;
     --amber: #ffb02e;
     --violet: #b685ff;
-    --red: #ff5c6c;
+    --gold: #facc15;
     --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
     --sans: -apple-system, BlinkMacSystemFont, "Inter", system-ui, sans-serif;
   }
@@ -55,6 +55,7 @@
   }
   button.primary.stop { background: linear-gradient(135deg, #ff4d5e, #f97316); color: #fff; }
   button.sealed { border-color: var(--amber); color: var(--amber); background: #261a08; }
+  button.symphony { border-color: var(--violet); color: var(--violet); background: #1e1330; }
 
   main { max-width: 1440px; margin: 0 auto; padding: 16px 18px 60px; display: flex; flex-direction: column; gap: 18px; }
 
@@ -70,9 +71,9 @@
   }
   .card-head b { color: var(--cyan); }
   #cvShip {
-    width: 100%; height: 430px; display: block;
+    width: 100%; height: 440px; display: block;
     background: radial-gradient(circle at 50% 50%, #0b1422, #04060a);
-    border: 1px solid #1b2a40; border-radius: 10px; cursor: crosshair; touch-action: none;
+    border: 1px solid #1b2a40; border-radius: 10px; cursor: grab; touch-action: none;
   }
   .room-pills { display: flex; gap: 6px; flex-wrap: wrap; }
   .rpill { font-size: 11px; padding: 5px 10px; border-radius: 99px; }
@@ -86,16 +87,21 @@
   .room-banner .rd { font-size: 11.5px; color: var(--muted); }
   .room-banner .rm { font-family: var(--mono); font-size: 11px; color: var(--violet); }
 
-  .obj-list { display: flex; flex-direction: column; gap: 5px; }
+  .obj-list { display: flex; flex-direction: column; gap: 4px; max-height: 235px; overflow-y: auto; }
   .obj-row {
-    display: grid; grid-template-columns: 24px 1fr 78px 66px 76px; gap: 6px; align-items: center;
-    padding: 6px 8px; border-radius: 8px; background: #080d15; border: 1px solid var(--line);
-    font-family: var(--mono); font-size: 11px;
+    display: grid; grid-template-columns: 22px 1fr 74px 62px 72px; gap: 6px; align-items: center;
+    padding: 5px 8px; border-radius: 7px; background: #080d15; border: 1px solid var(--line);
+    font-family: var(--mono); font-size: 10.5px;
   }
+  .obj-row.music { border-color: #2f2348; background: #0d0b1a; }
   .obj-row .dim { color: var(--muted); text-align: right; }
   .obj-row .tag { color: var(--cyan); text-align: right; }
+  .obj-row.music .tag { color: var(--gold); }
 
-  canvas.spec { width: 100%; height: 96px; display: block; background: #04060a; border: 1px solid #162233; border-radius: 8px; }
+  canvas.spec { width: 100%; height: 92px; display: block; background: #04060a; border: 1px solid #162233; border-radius: 8px; }
+
+  .mood-bar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .mood-btn.on { border-color: var(--gold); color: var(--gold); background: rgba(250,204,21,.12); }
 
   .pads { display: grid; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); gap: 8px; }
   .pad {
@@ -120,18 +126,22 @@
     display: flex; flex-direction: column; gap: 9px;
   }
   .mod.space-tier { border-color: #254160; background: linear-gradient(180deg, #0f1b2a, var(--panel)); }
+  .mod.music-tier { border-color: #3e2b60; background: linear-gradient(180deg, #161028, var(--panel)); }
   .mod-head { display: flex; justify-content: space-between; align-items: center; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
   .mod-title { font-family: var(--mono); font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
   .badge { font-family: var(--mono); font-size: 10px; padding: 2px 7px; border-radius: 99px; background: rgba(56,232,255,.12); color: var(--cyan); border: 1px solid rgba(56,232,255,.25); }
   .badge.violet { background: rgba(182,133,255,.12); color: var(--violet); border-color: rgba(182,133,255,.28); }
+  .badge.gold { background: rgba(250,204,21,.12); color: var(--gold); border-color: rgba(250,204,21,.28); }
   .badge.amber { background: rgba(255,176,46,.12); color: var(--amber); border-color: rgba(255,176,46,.28); }
 
-  .ctrl { display: grid; grid-template-columns: 138px 1fr 58px; align-items: center; gap: 8px; }
+  .ctrl { display: grid; grid-template-columns: 142px 1fr 58px; align-items: center; gap: 8px; }
   .ctrl label { font-size: 11.5px; color: #c4d2e5; }
   .ctrl .val { font-family: var(--mono); font-size: 11px; color: var(--cyan); text-align: right; }
   input[type=range] { width: 100%; accent-color: var(--cyan); cursor: pointer; height: 4px; }
   .mod.space-tier input[type=range] { accent-color: var(--violet); }
   .mod.space-tier .val { color: var(--violet); }
+  .mod.music-tier input[type=range] { accent-color: var(--gold); }
+  .mod.music-tier .val { color: var(--gold); }
 </style>
 </head>
 <body>
@@ -139,194 +149,205 @@
   <div class="brand">
     <div id="led" class="dot"></div>
     <div>
-      <h1>Walkable Multi-Room Spaceship Acoustic Engine</h1>
-      <div class="subtitle">Tier 1: Per-Object Short Cavity Convolvers · Tier 2: 360° True-Stereo Cross-Dispersing Ship Space · Brickwall Volume Limiter</div>
+      <h1>Lighthugger Deck · ISS Metal Resonance + Live Jazz & 360° Symphony</h1>
+      <div class="subtitle">Universal Vocal-Booth Short Reverb (0.27s) · Nonlinear Bass/Loud Isogrid Metal Resonance · Multi-Room Live Jazz & Symphony</div>
     </div>
   </div>
   <div class="top-btns">
     <a class="nav" href="./room3d.html">🧊 3D Room</a>
-    <a class="nav" href="./index.html">🎛 Synth Rack</a>
+    <a class="nav" href="./index.html">🎛 Synth</a>
+    <button id="btnLayout">🎵 Music: Hi-Fi in Quarters</button>
     <button id="btnDoors">🚪 Bulkheads: OPEN</button>
     <button id="btnPower" class="primary">▶ BOARD SPACESHIP</button>
   </div>
 </header>
 
 <main>
-  <!-- 1. WALKABLE 5-ROOM SHIP FLOORPLAN + LIVE ACOUSTIC DISPERSION TELEMETRY -->
+  <!-- 1. WALKABLE 5-ROOM SHIP FLOORPLAN (DRAG PLAYER OR DRAG ANY INSTRUMENT INTO ANY ROOM!) -->
   <section class="deck-grid">
     <div class="card">
       <div class="card-head">
-        <span><b>Walkable Spaceship Deck</b> — Drag 🧑‍🚀 or use W A S D / Arrows to walk between rooms</span>
-        <span>Hear occlusion & 360° reverb disperse around both ears!</span>
+        <span><b>Walkable Spaceship Deck</b> — Drag 🧑‍🚀 (or WASD) to walk · Drag 🎹🎻🎷 instruments into any room!</span>
+        <span>Tight Vocal-Booth punch + Nonlinear Metal Bass Ring</span>
       </div>
-      <canvas id="cvShip" width="820" height="430"></canvas>
+      <canvas id="cvShip" width="820" height="440"></canvas>
       <div id="roomPills" class="room-pills"></div>
     </div>
 
     <div class="card">
       <div class="card-head">
-        <span>Current Room Acoustics & Per-Object Convolution Matrix</span>
+        <span>Current Module Acoustics & Per-Object Convolvers</span>
         <span id="statusTxt">Idle</span>
       </div>
       <div class="room-banner">
         <div>
-          <div id="curRoomName" class="rn">Command Bridge</div>
-          <div id="curRoomDesc" class="rd">Panoramic tactical consoles, damped acoustic panels</div>
+          <div id="curRoomName" class="rn">Crew Quarters & Hi-Fi</div>
+          <div id="curRoomDesc" class="rd">Soft stowage bags & insulated cabin — vocal-booth intimacy + warm jazz Hi-Fi</div>
         </div>
-        <div id="curRoomMeta" class="rm">RT60 1.9s · Steel 42%</div>
+        <div id="curRoomMeta" class="rm">RT60 0.4s · Booth 0.27s</div>
       </div>
 
       <div id="objList" class="obj-list"></div>
 
       <div class="card-head" style="margin-top:2px">
-        <span>Live Master Output Spectrum (True-Peak Limited @ -2.5 dBFS)</span>
-        <span>Zero Clipping · Capped PA Alert</span>
+        <span>Live Output Spectrum (Brickwall Limited @ -2.0 dBFS)</span>
+        <span>Bass/Loud -> Isogrid Hull Resonance</span>
       </div>
-      <canvas id="cvSpec" class="spec" width="460" height="96"></canvas>
+      <canvas id="cvSpec" class="spec" width="460" height="92"></canvas>
     </div>
   </section>
 
-  <!-- 2. MANUAL SPACE BATTLE & SHIP EVENT TRIGGERS -->
-  <section>
-    <div class="sec-title">
-      <h2>Live Ship & Space Battle Cues (Keys 1–7)</h2>
-      <span>Walk into Crew Quarters + seal bulkheads vs stand on Gun Deck and press [1] or [2] to hear the physics!</span>
+  <!-- 2. EASY LIVE JAZZ & SYMPHONY COMPOSER BAR + SHIP EVENT PADS -->
+  <section class="card">
+    <div class="card-head">
+      <span><b>Easy Live Ship Music Player & Symphony Composer</b> — Plays live in real time through the rooms (Zero WAVs!)</span>
+      <span>Walk out of Crew Quarters or toggle "360° Walkable Symphony" to walk inside the ensemble!</span>
     </div>
-    <div class="pads">
-      <button class="pad" data-trig="cannon"><span class="k">[1] ARMORED HULL</span><span class="n">💥 Broadside Impact</span></button>
-      <button class="pad" data-trig="torpedo"><span class="k">[2] SEISMIC SUB</span><span class="n">🚀 Torpedo Shockwave</span></button>
+    <div class="mood-bar">
+      <button id="btnMusicToggle" class="mood-btn on">♫ Music: ON</button>
+      <button class="mood-btn prog-btn on" data-prog="0">🎷 Midnight Space Jazz (Dm9–G13–Cmaj9–A7)</button>
+      <button class="mood-btn prog-btn" data-prog="1">🌌 Revelation Space Noir (Cm9–Ab–Fm9–G7)</button>
+      <button class="mood-btn prog-btn" data-prog="2">🎻 Symphonic Space Odyssey (Dm–Bb–F–C)</button>
+    </div>
+    <div class="pads" style="margin-top:4px">
+      <button class="pad" data-trig="cannon"><span class="k">[1] EXCITES HULL</span><span class="n">💥 Broadside Impact</span></button>
+      <button class="pad" data-trig="torpedo"><span class="k">[2] SUB METAL RING</span><span class="n">🚀 Torpedo Shockwave</span></button>
       <button class="pad" data-trig="laser"><span class="k">[3] TURRET BAY</span><span class="n">⚡ Point-Def Burst</span></button>
-      <button class="pad" data-trig="ui"><span class="k">[4] CONSOLE IR</span><span class="n">🎛 Tactical Telemetry</span></button>
-      <button class="pad" data-trig="alert"><span class="k">[5] CAPPED PA</span><span class="n">🚨 Distant PA Alert</span></button>
-      <button class="pad" data-trig="groan"><span class="k">[6] STRUCTURAL</span><span class="n">🔩 Hull Stress Groan</span></button>
+      <button class="pad" data-trig="ui"><span class="k">[4] CONSOLE IR</span><span class="n">🎛 Tactical Click</span></button>
+      <button class="pad" data-trig="alert"><span class="k">[5] NASA CHIME</span><span class="n">🔔 Soft Caution Bell</span></button>
+      <button class="pad" data-trig="groan"><span class="k">[6] ISOGRID</span><span class="n">🔩 Hull Stress Groan</span></button>
       <button class="pad" data-trig="airlock"><span class="k">[7] BULKHEAD</span><span class="n">🚪 Airlock Cycle</span></button>
     </div>
   </section>
 
-  <!-- 3. TWO-TIER SPACE & SUBSYSTEM MIXER RACK -->
+  <!-- 3. MULTI-LAYER ACOUSTIC PHYSICS, MUSIC COMPOSER & SHIP SUBSYSTEM RACKS -->
   <section>
     <div class="sec-title">
-      <h2>Two-Tier Acoustic Space Controls & Ship Subsystems</h2>
-      <span>Every sound convolves inside its own object first, then disperses 360° through the global ship space filter</span>
+      <h2>Multi-Layer Reverb, ISS Metal Resonance Physics & Live Symphony Mixer</h2>
+      <span>Vocal-Booth Short Reverb + Isogrid Rib Damping + Stowage Bag HF Absorption + Nonlinear Loud/Bass Metal Conduction</span>
     </div>
     <div id="rack" class="rack"></div>
   </section>
 </main>
 
 <script type="module">
-import { ShipEngine, SHIP_ROOMS, SHIP_OBJECTS } from "./ship-engine.js";
+import { ShipEngine, SHIP_ROOMS, SHIP_OBJECTS, roomAt } from "./ship-engine.js";
 
 const engine = new ShipEngine();
 const synthState = {
-  battleIntensity: 0.72,
-  uiLevel: 0.62,
-  uiRate: 0.85,
-  ventLevel: 0.65,
+  battleIntensity: 0.35,
+  uiLevel: 0.52,
+  uiRate: 0.72,
+  ventLevel: 0.54,
   ventFanHz: 21,
-  reactorLevel: 0.78,
-  pumpRate: 0.62,
-  cannonLevel: 0.90,
-  laserLevel: 0.72,
-  alertLevel: 0.24,
-  hullBedLevel: 0.82,
+  reactorLevel: 0.68,
+  pumpRate: 0.58,
+  cannonLevel: 0.88,
+  laserLevel: 0.65,
+  alertLevel: 0.0,
+  hullBedLevel: 0.72,
+  musicOn: 1,
+  musicLevel: 0.78,
+  progression: 0,
+  bpm: 84,
+  swing: 0.58,
+  rhodesLevel: 0.82,
+  bassLevel: 0.85,
+  drumsLevel: 0.65,
+  hornLevel: 0.62,
+  stringsLevel: 0.45,
+  vinylCrackle: 0.16,
 };
 
 // ============================================================================
-// WALKABLE SPACESHIP FLOORPLAN CANVAS
+// WALKABLE FLOORPLAN (DRAG 🧑‍🚀 OR ANY INSTRUMENT / SOUND SOURCE!)
 // ============================================================================
 const cv = document.getElementById("cvShip");
 const g = cv.getContext("2d");
-let dragging = false;
+let dragWhat = null; // "player" or strip index 0..8
 const keysDown = new Set();
+
+function getObjPos(i) {
+  if (engine.strips[i]) return { x: engine.strips[i].x, y: engine.strips[i].y };
+  return { x: SHIP_OBJECTS[i].x, y: SHIP_OBJECTS[i].y };
+}
 
 function drawShip() {
   const W = cv.width, H = cv.height;
   g.clearRect(0, 0, W, H);
 
-  // Subtle starfield outside the hull!
   g.fillStyle = "rgba(180,210,255,0.22)";
-  for (let i = 0; i < 42; i++) {
-    const sx = ((i * 197.3) % 1) * W;
-    const sy = ((i * 311.7) % 1) * H;
-    g.fillRect(sx, sy, 1.5, 1.5);
-  }
+  for (let i = 0; i < 42; i++) g.fillRect(((i * 197.3) % 1) * W, ((i * 311.7) % 1) * H, 1.5, 1.5);
 
-  // Draw the 5 ship rooms
   for (const r of SHIP_ROOMS) {
     const x = r.x0 * W, y = r.y0 * H, w = (r.x1 - r.x0) * W, h = (r.y1 - r.y0) * H;
     const isCur = r.id === engine.curRoom.id;
     g.fillStyle = isCur ? r.color + "22" : "#0b111c";
     g.strokeStyle = isCur ? r.color : "#273a55";
     g.lineWidth = isCur ? 2.4 : 1.5;
-    g.fillRect(x, y, w, h);
-    g.strokeRect(x, y, w, h);
-
-    // Room label
+    g.fillRect(x, y, w, h); g.strokeRect(x, y, w, h);
     g.fillStyle = isCur ? "#ffffff" : "#7e92ae";
     g.font = "700 11px ui-monospace, Menlo, monospace";
-    g.fillText(`${r.short} (${r.rt60.toFixed(1)}s)`, x + 10, y + 18);
+    g.fillText(`${r.short} (${(r.rt60 * engine.global.rtScale).toFixed(2)}s)`, x + 10, y + 18);
   }
 
-  // Draw bulkhead doorways between corridor & adjacent rooms
+  // Bulkhead doorways
   const doors = [
-    { x: 0.50, y: 0.30, horiz: true },  // Bridge <-> Corridor
-    { x: 0.50, y: 0.68, horiz: true },  // Corridor <-> Reactor
-    { x: 0.36, y: 0.50, horiz: false }, // Quarters <-> Corridor
-    { x: 0.64, y: 0.50, horiz: false }, // Gun Deck <-> Corridor
+    { x: 0.50, y: 0.30, horiz: true }, { x: 0.50, y: 0.68, horiz: true },
+    { x: 0.36, y: 0.50, horiz: false }, { x: 0.64, y: 0.50, horiz: false },
   ];
   for (const d of doors) {
     const px = d.x * W, py = d.y * H;
     g.strokeStyle = engine.doorsSealed ? "#ffb02e" : "#38f29c";
-    g.lineWidth = engine.doorsSealed ? 5 : 4;
+    g.lineWidth = 4.5;
     g.beginPath();
     if (d.horiz) { g.moveTo(px - 22, py); g.lineTo(px + 22, py); }
     else { g.moveTo(px, py - 22); g.lineTo(px, py + 22); }
     g.stroke();
   }
 
-  // Draw 360° Acoustic Dispersion rings around player + propagation lines to objects!
   const px = engine.player.x * W, py = engine.player.y * H;
-  for (let r = 1; r <= 3; r++) {
-    g.strokeStyle = `rgba(182,133,255,${0.26 / r})`;
-    g.lineWidth = 1.2;
-    g.beginPath();
-    g.arc(px, py, r * 42 * (0.5 + engine.global.dispersion360 * 0.65), 0, Math.PI * 2);
-    g.stroke();
-  }
+  // Tight vocal-booth halo + 360° dispersion halo around player
+  g.strokeStyle = "rgba(56,242,156,0.28)";
+  g.lineWidth = 1.3;
+  g.beginPath(); g.arc(px, py, 32, 0, Math.PI * 2); g.stroke();
+  g.strokeStyle = "rgba(182,133,255,0.18)";
+  g.beginPath(); g.arc(px, py, 82 * (0.5 + engine.global.dispersion360 * 0.6), 0, Math.PI * 2); g.stroke();
 
+  // Draw all 9 objects (6 Ship + 3 Live Music Instruments)
   for (let i = 0; i < SHIP_OBJECTS.length; i++) {
     const o = SHIP_OBJECTS[i];
+    const pos = getObjPos(i);
     const st = engine.strips[i];
-    const ox = o.x * W, oy = o.y * H;
+    const ox = pos.x * W, oy = pos.y * H;
     const sameRoom = st ? st.lastHops === 0 : o.room === engine.curRoom.id;
 
-    // Acoustic coupling line
-    g.strokeStyle = sameRoom ? o.color + "77" : "rgba(130,147,171,0.22)";
-    g.lineWidth = sameRoom ? 1.5 : 1.0;
+    g.strokeStyle = sameRoom ? o.color + "70" : "rgba(130,147,171,0.18)";
+    g.lineWidth = sameRoom ? 1.4 : 1.0;
     g.setLineDash(sameRoom ? [] : [4, 5]);
     g.beginPath(); g.moveTo(ox, oy); g.lineTo(px, py); g.stroke();
     g.setLineDash([]);
 
-    // Object orb
+    const rad = o.isMusic ? 14 : 12;
     g.fillStyle = o.color + "24";
-    g.beginPath(); g.arc(ox, oy, 19, 0, Math.PI * 2); g.fill();
-    g.fillStyle = "#0b111c";
+    g.beginPath(); g.arc(ox, oy, rad + 6, 0, Math.PI * 2); g.fill();
+    g.fillStyle = o.isMusic ? "#150e26" : "#0b111c";
     g.strokeStyle = o.color;
-    g.lineWidth = 1.8;
-    g.beginPath(); g.arc(ox, oy, 13, 0, Math.PI * 2); g.fill(); g.stroke();
+    g.lineWidth = o.isMusic ? 2.1 : 1.6;
+    g.beginPath(); g.arc(ox, oy, rad, 0, Math.PI * 2); g.fill(); g.stroke();
 
     g.font = "13px sans-serif";
     g.textAlign = "center"; g.textBaseline = "middle";
     g.fillText(o.icon, ox, oy + 0.5);
-    g.font = "10px ui-monospace, Menlo, monospace";
-    g.fillStyle = "#c7d4e6";
-    g.fillText(o.irKind.toUpperCase() + " IR", ox, oy + 23);
+    g.font = "9.5px ui-monospace, Menlo, monospace";
+    g.fillStyle = o.isMusic ? "#fde68a" : "#b8c7dc";
+    g.fillText(o.isMusic ? o.id.toUpperCase() : o.irKind.toUpperCase(), ox, oy + 22);
     g.textAlign = "left";
   }
 
-  // Player astronaut marker
+  // Player astronaut
   g.fillStyle = "rgba(56,242,156,0.22)";
-  g.beginPath(); g.arc(px, py, 22, 0, Math.PI * 2); g.fill();
+  g.beginPath(); g.arc(px, py, 21, 0, Math.PI * 2); g.fill();
   g.fillStyle = "#0c221b";
   g.strokeStyle = "#38f29c";
   g.lineWidth = 2.6;
@@ -339,11 +360,12 @@ function drawShip() {
 
 function updateHUD() {
   const r = engine.curRoom;
+  const gPar = engine.global;
   document.getElementById("curRoomName").textContent = r.name;
   document.getElementById("curRoomDesc").textContent = r.desc;
-  document.getElementById("curRoomMeta").textContent = `RT60 ${(r.rt60 * engine.global.rtScale).toFixed(1)}s · Steel ${Math.round(r.steel * 100)}% · Space LP ${Math.round(Math.min(engine.global.globalDepthHz, r.globalLP))}Hz`;
+  document.getElementById("curRoomMeta").textContent =
+    `Booth 0.27s + Room ${(r.rt60 * gPar.rtScale).toFixed(2)}s · Metal Ring ${(2.85 - gPar.isogridDamp * 1.55).toFixed(1)}s`;
 
-  // Room jump pills
   const pills = document.getElementById("roomPills");
   pills.innerHTML = "";
   for (const rm of SHIP_ROOMS) {
@@ -352,48 +374,62 @@ function updateHUD() {
     b.textContent = rm.name;
     b.addEventListener("click", () => {
       engine.updatePlayer((rm.x0 + rm.x1) * 0.5, (rm.y0 + rm.y1) * 0.5);
-      updateHUD();
-      drawShip();
+      updateHUD(); drawShip();
     });
     pills.appendChild(b);
   }
 
-  // Object acoustic table
   const list = document.getElementById("objList");
   list.innerHTML = "";
   for (let i = 0; i < SHIP_OBJECTS.length; i++) {
     const o = SHIP_OBJECTS[i];
     const st = engine.strips[i];
-    const occ = st ? `${st.lastOccHz >= 1000 ? (st.lastOccHz/1000).toFixed(1)+"k" : st.lastOccHz+"Hz"}` : "—";
-    const disp = st ? `${100 - st.lastDirectPct}% 360°` : "—";
+    const occ = st ? (st.lastOccHz >= 1000 ? `${(st.lastOccHz/1000).toFixed(1)}k` : `${st.lastOccHz}Hz`) : "—";
+    const disp = st ? `${100 - st.lastDirectPct}% wet` : "—";
     const row = document.createElement("div");
-    row.className = "obj-row";
+    row.className = "obj-row" + (o.isMusic ? " music" : "");
     row.innerHTML = `<span>${o.icon}</span><span>${o.name}</span><span class="tag">${o.irKind} IR</span><span class="dim">${occ}</span><span class="dim">${disp}</span>`;
     list.appendChild(row);
   }
 }
 
-// Pointer drag to walk
-function movePointer(e) {
+cv.addEventListener("pointerdown", (e) => {
   const r = cv.getBoundingClientRect();
-  const x = (e.clientX - r.left) / r.width;
-  const y = (e.clientY - r.top) / r.height;
-  engine.updatePlayer(x, y);
-  updateHUD();
-  drawShip();
-}
-cv.addEventListener("pointerdown", (e) => { dragging = true; cv.setPointerCapture(e.pointerId); movePointer(e); });
-cv.addEventListener("pointermove", (e) => { if (dragging) movePointer(e); });
-cv.addEventListener("pointerup", () => { dragging = false; });
+  const nx = (e.clientX - r.left) / r.width, ny = (e.clientY - r.top) / r.height;
+  // Check if user grabbed one of the 9 objects (e.g. dragging an instrument into another room!)
+  let hitObj = null, bestD = 0.036;
+  for (let i = 0; i < SHIP_OBJECTS.length; i++) {
+    const p = getObjPos(i);
+    const d = Math.hypot(nx - p.x, ny - p.y);
+    if (d < bestD) { bestD = d; hitObj = i; }
+  }
+  dragWhat = hitObj !== null ? hitObj : "player";
+  cv.setPointerCapture(e.pointerId);
+  if (dragWhat === "player") engine.updatePlayer(nx, ny);
+  updateHUD(); drawShip();
+});
 
-// WASD / Arrow walking loop
+cv.addEventListener("pointermove", (e) => {
+  if (dragWhat === null) return;
+  const r = cv.getBoundingClientRect();
+  const nx = Math.max(0.05, Math.min(0.95, (e.clientX - r.left) / r.width));
+  const ny = Math.max(0.05, Math.min(0.95, (e.clientY - r.top) / r.height));
+  if (dragWhat === "player") {
+    engine.updatePlayer(nx, ny);
+  } else if (engine.strips[dragWhat]) {
+    engine.strips[dragWhat].x = nx;
+    engine.strips[dragWhat].y = ny;
+    engine.strips[dragWhat].room = roomAt(nx, ny).id;
+    engine.updateAllStrips();
+  }
+  updateHUD(); drawShip();
+});
+cv.addEventListener("pointerup", () => { dragWhat = null; });
+
 window.addEventListener("keydown", (e) => {
   if (e.target.tagName === "INPUT") return;
   const k = e.key.toLowerCase();
-  if (["w","a","s","d","arrowup","arrowdown","arrowleft","arrowright"].includes(k)) {
-    keysDown.add(k);
-    e.preventDefault();
-  }
+  if (["w","a","s","d","arrowup","arrowdown","arrowleft","arrowright"].includes(k)) { keysDown.add(k); e.preventDefault(); }
   const idx = Number(e.key) - 1;
   const pads = [...document.querySelectorAll(".pad")];
   if (idx >= 0 && idx < pads.length) fireTrig(pads[idx].dataset.trig, pads[idx]);
@@ -401,46 +437,56 @@ window.addEventListener("keydown", (e) => {
 window.addEventListener("keyup", (e) => keysDown.delete(e.key.toLowerCase()));
 
 // ============================================================================
-// TWO-TIER SPACE & SUBSYSTEM MIXER RACK
+// RACKS: ISS RESONANCE & VOCAL-BOOTH REVERB + LIVE JAZZ/SYMPHONY + SHIP SYSTEMS
 // ============================================================================
 const MODULES = [
   {
-    title: "Tier 1 & 2: Two-Tier Convolution & 360° Dispersion",
-    badge: "4-CH TRUE STEREO",
+    title: "Multi-Layer Reverb & ISS Metal Resonance Physics",
+    badge: "BOOTH + ISOGRID",
     cls: "space-tier",
     controls: [
-      { tgt: "global", k: "objConvAmt",    label: "1. Per-Object Body IR", min: 0, max: 1.5, step: 0.01, fmt: v => `${Math.round(v*100)}%` },
-      { tgt: "global", k: "dispersion360", label: "2. 360° Cross-Ear Disp",min: 0, max: 1.0, step: 0.01, fmt: v => `${Math.round(v*100)}%` },
-      { tgt: "global", k: "shortSpaceMix", label: "Global Short Cluster",  min: 0, max: 1.4, step: 0.01, fmt: v => `${Math.round(v*100)}%` },
-      { tgt: "global", k: "lateSpaceMix",  label: "Global Cavernous Tail", min: 0, max: 1.5, step: 0.01, fmt: v => `${Math.round(v*100)}%` },
-      { tgt: "global", k: "globalDepthHz", label: "Global Space LP Depth", min: 900, max: 12000, step: 100, fmt: v => v>=1000 ? `${(v/1000).toFixed(1)}k` : `${v}Hz` },
-      { tgt: "global", k: "rtScale",       label: "Ship Reverb RT60 ×",    min: 0.4, max: 1.8, step: 0.05, fmt: v => `${v.toFixed(2)}×` },
-      { tgt: "global", k: "subDepthDb",    label: "Hull Sub Depth (68Hz)", min: -4, max: 12, step: 0.5, fmt: v => `${v>=0?'+':''}${v.toFixed(1)}dB` },
-      { tgt: "global", k: "masterVol",     label: "Master (Limited)",      min: 0, max: 1.2, step: 0.01, fmt: v => `${Math.round(v*100)}%` },
+      { tgt: "global", k: "boothShortMix", label: "★ Vocal-Booth Short IR", min: 0, max: 1.4, step: 0.01, fmt: v => `${Math.round(v*100)}%` },
+      { tgt: "global", k: "objConvAmt",    label: "Per-Object Cavity IR",   min: 0, max: 1.5, step: 0.01, fmt: v => `${Math.round(v*100)}%` },
+      { tgt: "global", k: "metalResMix",   label: "Bass/Loud Metal Ring",   min: 0, max: 1.5, step: 0.01, fmt: v => `${Math.round(v*100)}%` },
+      { tgt: "global", k: "isogridDamp",   label: "Isogrid Rib Damping",    min: 0, max: 1.0, step: 0.01, fmt: v => `${Math.round(v*100)}%` },
+      { tgt: "global", k: "stowageDamp",   label: "Stowage Bag HF Damp",    min: 0, max: 1.0, step: 0.01, fmt: v => `${Math.round(v*100)}%` },
+      { tgt: "global", k: "roomSpaceMix",  label: "360° Room Reverb",       min: 0, max: 1.3, step: 0.01, fmt: v => `${Math.round(v*100)}%` },
+      { tgt: "global", k: "dispersion360", label: "Cross-Ear Dispersion",   min: 0, max: 1.0, step: 0.01, fmt: v => `${Math.round(v*100)}%` },
+      { tgt: "global", k: "rtScale",       label: "Room Decay Length ×",    min: 0.4, max: 1.8, step: 0.05, fmt: v => `${v.toFixed(2)}×` },
+      { tgt: "global", k: "chorusMix",     label: "Analog Space Chorus",    min: 0, max: 0.9, step: 0.01, fmt: v => `${Math.round(v*100)}%` },
+      { tgt: "global", k: "masterVol",     label: "Master (Limited)",       min: 0, max: 1.2, step: 0.01, fmt: v => `${Math.round(v*100)}%` },
     ],
   },
   {
-    title: "Space Battle, Armored Hull & Alert Ceiling",
-    badge: "BATTLE + SAFETY",
+    title: "Live Jazz & Symphonic Ensemble Composer",
+    badge: "LIVE INSTRUMENTS",
+    badgeCls: "gold",
+    cls: "music-tier",
+    controls: [
+      { tgt: "synth", k: "musicLevel",   label: "Music Master Level",  min: 0, max: 1.2, step: 0.01, fmt: v => `${Math.round(v*100)}%` },
+      { tgt: "synth", k: "bpm",          label: "Tempo (BPM)",         min: 56, max: 132, step: 1,   fmt: v => `${Math.round(v)}` },
+      { tgt: "synth", k: "swing",        label: "Jazz Swing Feel",     min: 0.50, max: 0.68, step: 0.01, fmt: v => `${Math.round(v*100)}%` },
+      { tgt: "synth", k: "rhodesLevel",  label: "🎹 Rhodes Felt Piano",min: 0, max: 1.2, step: 0.01, fmt: v => `${Math.round(v*100)}%` },
+      { tgt: "synth", k: "bassLevel",    label: "🎻 Upright Bass",     min: 0, max: 1.2, step: 0.01, fmt: v => `${Math.round(v*100)}%` },
+      { tgt: "synth", k: "drumsLevel",   label: "🥁 Brush Drums/Ride", min: 0, max: 1.2, step: 0.01, fmt: v => `${Math.round(v*100)}%` },
+      { tgt: "synth", k: "hornLevel",    label: "🎷 Muted Jazz Horn",  min: 0, max: 1.2, step: 0.01, fmt: v => `${Math.round(v*100)}%` },
+      { tgt: "synth", k: "stringsLevel", label: "🎻 Symphonic Strings",min: 0, max: 1.2, step: 0.01, fmt: v => `${Math.round(v*100)}%` },
+      { tgt: "synth", k: "vinylCrackle", label: "📀 Vinyl Warmth",     min: 0, max: 0.8, step: 0.01, fmt: v => `${Math.round(v*100)}%` },
+    ],
+  },
+  {
+    title: "Spaceship Systems, Space Battle & Soft Chime",
+    badge: "SHIP + BATTLE",
     badgeCls: "amber",
     controls: [
-      { tgt: "synth", k: "battleIntensity", label: "Space Battle Intensity", min: 0, max: 1.0, step: 0.01, fmt: v => v < 0.05 ? "CRUISE" : `${Math.round(v*100)}%` },
-      { tgt: "synth", k: "cannonLevel",     label: "Thru-Hull Broadsides",   min: 0, max: 1.2, step: 0.01, fmt: v => `${Math.round(v*100)}%` },
-      { tgt: "synth", k: "laserLevel",      label: "Point-Def Lasers",       min: 0, max: 1.1, step: 0.01, fmt: v => `${Math.round(v*100)}%` },
-      { tgt: "synth", k: "alertLevel",      label: "PA Alert (Soft-Capped)", min: 0, max: 0.55, step: 0.01, fmt: v => v < 0.02 ? "OFF" : `${Math.round(v*100)}%` },
-      { tgt: "synth", k: "hullBedLevel",    label: "Deep Hull Pressure Bed", min: 0, max: 1.2, step: 0.01, fmt: v => `${Math.round(v*100)}%` },
-    ],
-  },
-  {
-    title: "Bridge Consoles, HVAC Fans & Reactor Pumps",
-    badge: "SHIP LIFE",
-    controls: [
-      { tgt: "synth", k: "uiLevel",      label: "Bridge Console Clicks", min: 0, max: 1.0, step: 0.01, fmt: v => `${Math.round(v*100)}%` },
-      { tgt: "synth", k: "uiRate",       label: "Telemetry Activity",    min: 0, max: 1.8, step: 0.05, fmt: v => `${Math.round(v*100)}%` },
-      { tgt: "synth", k: "ventLevel",    label: "HVAC Ducts & Fans",     min: 0, max: 1.2, step: 0.01, fmt: v => `${Math.round(v*100)}%` },
-      { tgt: "synth", k: "ventFanHz",    label: "Fan Blade RPM",         min: 8, max: 55, step: 1, fmt: v => `${Math.round(v)}Hz` },
-      { tgt: "synth", k: "reactorLevel", label: "Reactor & Coolant Bay", min: 0, max: 1.2, step: 0.01, fmt: v => `${Math.round(v*100)}%` },
-      { tgt: "synth", k: "pumpRate",     label: "Hydraulic Pump Cycle",  min: 0.25, max: 1.8, step: 0.02, fmt: v => `${v.toFixed(2)}Hz` },
+      { tgt: "synth", k: "battleIntensity", label: "Space Battle Rate",    min: 0, max: 1.0, step: 0.01, fmt: v => v < 0.05 ? "PEACEFUL" : `${Math.round(v*100)}%` },
+      { tgt: "synth", k: "cannonLevel",     label: "Thru-Hull Broadsides", min: 0, max: 1.2, step: 0.01, fmt: v => `${Math.round(v*100)}%` },
+      { tgt: "synth", k: "laserLevel",      label: "Point-Def Lasers",     min: 0, max: 1.1, step: 0.01, fmt: v => `${Math.round(v*100)}%` },
+      { tgt: "synth", k: "alertLevel",      label: "NASA Soft Chime",      min: 0, max: 0.65, step: 0.01, fmt: v => v < 0.02 ? "OFF" : `${Math.round(v*100)}%` },
+      { tgt: "synth", k: "uiLevel",         label: "Bridge Consoles",      min: 0, max: 1.0, step: 0.01, fmt: v => `${Math.round(v*100)}%` },
+      { tgt: "synth", k: "ventLevel",       label: "HVAC Ducts & Fans",    min: 0, max: 1.2, step: 0.01, fmt: v => `${Math.round(v*100)}%` },
+      { tgt: "synth", k: "reactorLevel",    label: "Reactor & Pumps",      min: 0, max: 1.2, step: 0.01, fmt: v => `${Math.round(v*100)}%` },
+      { tgt: "synth", k: "hullBedLevel",    label: "Deep Hull Pressure",   min: 0, max: 1.2, step: 0.01, fmt: v => `${Math.round(v*100)}%` },
     ],
   },
 ];
@@ -467,15 +513,16 @@ for (const m of MODULES) {
   rackEl.appendChild(card);
 }
 
-// Power, Bulkheads & Triggers
-const btnPower = document.getElementById("btnPower"), btnDoors = document.getElementById("btnDoors"), led = document.getElementById("led"), statusTxt = document.getElementById("statusTxt");
+// Header & Composer Controls
+const btnPower = document.getElementById("btnPower"), btnDoors = document.getElementById("btnDoors"), btnLayout = document.getElementById("btnLayout");
+const btnMusicToggle = document.getElementById("btnMusicToggle"), led = document.getElementById("led"), statusTxt = document.getElementById("statusTxt");
 
 async function startAudio() {
   await engine.start(synthState);
   btnPower.textContent = "■ LEAVE SHIP";
   btnPower.classList.add("stop");
   led.classList.add("live");
-  statusTxt.textContent = "LIVE 48kHz · 6× Object IRs + 8× 360° Space IRs";
+  statusTxt.textContent = "LIVE 48kHz · Booth + Isogrid + Live Jazz";
   updateHUD();
 }
 btnPower.addEventListener("click", async () => {
@@ -493,8 +540,31 @@ btnDoors.addEventListener("click", () => {
   engine.setDoorsSealed(!engine.doorsSealed);
   btnDoors.textContent = engine.doorsSealed ? "🔒 Bulkheads: SEALED" : "🚪 Bulkheads: OPEN";
   btnDoors.classList.toggle("sealed", engine.doorsSealed);
-  updateHUD();
-  drawShip();
+  updateHUD(); drawShip();
+});
+
+btnLayout.addEventListener("click", () => {
+  engine.setMusicLayout(!engine.symphonySpread);
+  btnLayout.textContent = engine.symphonySpread ? "🎼 Music: 360° Walkable Symphony" : "🎵 Music: Hi-Fi in Quarters";
+  btnLayout.classList.toggle("symphony", engine.symphonySpread);
+  updateHUD(); drawShip();
+});
+
+btnMusicToggle.addEventListener("click", () => {
+  synthState.musicOn = synthState.musicOn ? 0 : 1;
+  engine.setSynth("musicOn", synthState.musicOn);
+  btnMusicToggle.textContent = synthState.musicOn ? "♫ Music: ON" : "♫ Music: OFF";
+  btnMusicToggle.classList.toggle("on", !!synthState.musicOn);
+});
+
+document.querySelectorAll(".prog-btn").forEach((b) => {
+  b.addEventListener("click", async () => {
+    document.querySelectorAll(".prog-btn").forEach(x => x.classList.remove("on"));
+    b.classList.add("on");
+    synthState.progression = Number(b.dataset.prog);
+    engine.setSynth("progression", synthState.progression);
+    if (!engine.running) await startAudio();
+  });
 });
 
 async function fireTrig(what, btn) {
@@ -504,7 +574,7 @@ async function fireTrig(what, btn) {
 }
 document.querySelectorAll(".pad").forEach(b => b.addEventListener("click", () => fireTrig(b.dataset.trig, b)));
 
-// Main Animation Loop (WASD smooth walking + live spectrum!)
+// Animation loop (WASD walk + spectrum)
 const cvSpec = document.getElementById("cvSpec"), gSpec = cvSpec.getContext("2d");
 const freqData = new Uint8Array(1024);
 
@@ -516,11 +586,7 @@ function tick() {
     if (keysDown.has("d") || keysDown.has("arrowright")) dx += 0.008;
     if (keysDown.has("w") || keysDown.has("arrowup")) dy -= 0.008;
     if (keysDown.has("s") || keysDown.has("arrowdown")) dy += 0.008;
-    if (dx || dy) {
-      engine.updatePlayer(engine.player.x + dx, engine.player.y + dy);
-      updateHUD();
-      drawShip();
-    }
+    if (dx || dy) { engine.updatePlayer(engine.player.x + dx, engine.player.y + dy); updateHUD(); drawShip(); }
   }
   const W = cvSpec.width, H = cvSpec.height;
   gSpec.fillStyle = "#04060a"; gSpec.fillRect(0, 0, W, H);
