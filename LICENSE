@@ -1,57 +1,47 @@
-Emberwild Open-Source, Anti-Steam-Clone & Ecosystem License
+Emberwild Open-Source, Free-to-Play & Open Creator Commerce License
 Copyright (c) 2026 Leif Rydenfalk / ce-net
 
 ===============================================================================
-1. SOURCE CODE LICENSE — GNU Affero General Public License v3.0 or later
+1. FREE TO PLAY, BUILD, MOD & EARN (AGPL-3.0-or-later + Open Commerce)
 ===============================================================================
+All official Emberwild releases on https://play.ce-net.com are 100% FREE.
 The Emberwild source code is licensed under the GNU Affero General Public
-License v3.0 or later (AGPL-3.0-or-later; full text at
-https://www.gnu.org/licenses/agpl-3.0.txt).
+License v3.0 or later (AGPL-3.0-or-later; https://www.gnu.org/licenses/agpl-3.0.txt).
 
-Under AGPL-3.0:
-- Anyone may study, modify, compile, host, and contribute to the source code.
-- Any modified network/multiplayer server or distributed binary MUST make its
-  complete corresponding source code available under AGPL-3.0 — preventing
-  closed-source forks or private poaching of the community network.
-
-===============================================================================
-2. MODDING, WORLDS & PLUGIN EXCEPTION (AGPL-3.0 Section 7 Additional Permission)
-===============================================================================
-Creators, modders, and third-party developers who create mods, worlds, custom
-textures, or plugins interfacing solely through Emberwild's public modding and
-plugin APIs may license, distribute, and monetize their mods/plugins under ANY
-license they choose (MIT, Apache-2.0, CC-BY, or commercial).
+YES — EVERYONE MAY EARN MONEY AND SELL:
+Creators, studios, modders, and community publishers are explicitly permitted to
+build, monetize, and sell mods, worlds, derivatives, and community builds of
+Emberwild on Steam, itch.io, Epic Games Store, GOG, Apple App Store, Google Play,
+or any platform — SUBJECT TO THE MANDATORY ATTRIBUTION TERMS BELOW.
 
 ===============================================================================
-3. TRADEMARK, BRAND & OFFICIAL STOREFRONT RESERVATION (ANTI-STEAM-CLONE POLICY)
+2. MANDATORY CE-NET & MARKETPLACE ATTRIBUTION (AGPL-3.0 Section 7(b) Terms)
 ===============================================================================
-The AGPL-3.0 source code license grants NO trademark, brand, or storefront
-distribution rights.
+Every person or organization that distributes, hosts, monetizes, or sells
+Emberwild, a derivative game, or a build/mod based on it MUST prominently
+preserve and display clear attribution crediting:
 
-The name "Emberwild", its logos, promotional artwork, official lore/brand
-identity, and official compiled storefront builds are exclusively reserved by
-Leif Rydenfalk / ce-net.
+  1. ce-net (https://ce-net.com)
+  2. The ce-net Open Game & Entertainment Marketplace (https://play.ce-net.com)
+  3. Harmony Real-Time Audio Platform (https://music.ce-net.com)
+  4. The original open-source repository (https://github.com/Leif-Rydenfalk/emberwild)
 
-WITHOUT AN EXPLICIT WRITTEN STOREFRONT / COMMERCIAL LICENSE FROM LEIF RYDENFALK:
-- You MAY NOT upload, publish, list, or sell Emberwild (or any confusingly
-  similar build, re-upload, or clone using the Emberwild name, branding, or
-  official promotional/brand assets) on Steam, Epic Games Store, Apple App
-  Store, Google Play, PlayStation Store, Xbox Store, Nintendo eShop, or itch.io.
-- Anyone building a legitimate AGPL-3.0 fork MUST completely rebrand it with a
-  distinct name, logo, and identity, and MUST publish full AGPL-3.0 source code
-  for every distributed build (see TRADEMARK-AND-STOREFRONT-POLICY.md).
+Required attribution placement:
+  - Storefront listing / product description (Steam, itch.io, Epic, App Store, etc.)
+  - In-game title/splash screen OR prominently accessible Credits screen
+  - Source repository README (with corresponding AGPL-3.0 source code link)
 
-===============================================================================
-4. COMMERCIAL DUAL-LICENSE & EXPONENTIAL CIRCLE EFFECT
-===============================================================================
-Commercial storefront licenses and enterprise dual-licenses are available
-exclusively from Leif Rydenfalk / ce-net. Revenue from official Steam/storefront
-releases and commercial licensing feeds directly back into open-source
-development, contributor bounties, and creator payouts (see REVENUE-CIRCLE.md).
+Recommended badge text:
+  "Powered by ce-net (ce-net.com) · Play free & explore open-source games at
+   play.ce-net.com · Audio powered by Harmony (music.ce-net.com)"
 
 ===============================================================================
-5. STANDALONE EXTERNAL AUDIO DEPENDENCY — HARMONY (MIT)
+3. HONEST LABELING & MODDING EXCEPTION
 ===============================================================================
-Real-time audio synthesis is powered by Harmony (https://github.com/Leif-Rydenfalk/harmony,
-https://music.ce-net.com), an independent MIT-licensed open-source audio engine
-and DAW component NOT owned by Emberwild.
+- Community / commercial storefront editions must clearly label themselves as a
+  Community Edition or distinct title powered by ce-net (do not impersonate the
+  official free ce-net release).
+- Mods, worlds, and plugins interfacing strictly through Emberwild's public
+  modding APIs may use ANY license (MIT, commercial, etc.) with ce-net credit.
+- Core engine and multiplayer server modifications remain AGPL-3.0-or-later so
+  every builder makes the shared open-source network stronger.

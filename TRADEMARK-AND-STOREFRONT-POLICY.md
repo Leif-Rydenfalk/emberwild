@@ -1,8 +1,11 @@
-# Emberwild Trademark & Storefront Distribution Policy
+# Emberwild Open Storefront & Attribution Policy (Steam, itch.io, Epic, GOG, Mobile)
 
-**Copyright & Brand Owner:** Leif Rydenfalk / ce-net
+**All official games on https://play.ce-net.com are 100% FREE — and we WANT creators to build, publish, and earn money everywhere!**
 
-1. **Official Releases Only on Storefronts:** Only Leif Rydenfalk / ce-net (or explicitly authorized licensees) may publish "Emberwild" on Steam, Epic Games Store, Apple App Store, Google Play, console stores, or commercial game marketplaces.
-2. **Zero Unauthorized Steam Re-Uploads:** Uploading this repository or a compiled build of it to Steam under the name "Emberwild" (or any confusingly similar name, logo, capsule art, or description) violates trademark and copyright law and will be subject to immediate DMCA / Steamworks takedown.
-3. **Permitted Open-Source Forks:** You are welcome to fork the AGPL-3.0 code for learning, self-hosting, contributing pull requests, or building a distinctly named project — provided you (a) remove all Emberwild trademarks, logos, and official brand assets, and (b) comply strictly with AGPL-3.0 source disclosure for any distributed or network-hosted builds.
-4. **Permitted Mods & Creator Monetization:** Under the Section 7 Modding Exception in `LICENSE`, community mods, worlds, and Harmony audio packs may be licensed and monetized freely!
+## How to Publish & Sell Legally (3 Simple Rules)
+1. **Credit & Mention ce-net Prominently:** Every storefront listing (Steam, itch.io, Epic, GOG, App Store, Google Play, web) AND in-game credits/splash screen MUST clearly mention and link:
+   - **ce-net** (`https://ce-net.com`)
+   - **ce-net Open Game Marketplace** (`https://play.ce-net.com`)
+   - **Harmony Music & Audio Marketplace** (`https://music.ce-net.com`)
+2. **Label Clearly:** Do not impersonate the official free ce-net build — label commercial/modified releases clearly (e.g. `"<Your Title> — Powered by Emberwild & ce-net"` or `"Emberwild: <Your Edition> (Community Edition)"`).
+3. **Keep Core Engine Improvements Open:** Share your AGPL-3.0 engine/server source modifications cleanly (while keeping full freedom to license & monetize your own mods, worlds, and Harmony audio packs!).
