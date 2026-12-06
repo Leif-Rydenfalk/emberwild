@@ -10,7 +10,7 @@ Open-source 3D voxel dark-fantasy world and zero-dependency Rust authoritative m
 
 <p align="center">
   <a href="https://play.ce-net.com/emberwild/"><strong>Play Live in Browser</strong></a> ·
-  <a href="https://github.com/Leif-Rydenfalk/emberwild/releases/latest"><strong>Watch 1080p Launch Trailer</strong></a> ·
+  <a href="https://youtu.be/XsGUh6CjjSs"><strong>Watch 1080p Launch Trailer</strong></a> ·
   <a href="https://play.ce-net.com"><strong>Open Game Hub</strong></a> ·
   <a href="https://github.com/Leif-Rydenfalk/harmony"><strong>Harmony Audio Engine</strong></a>
 </p>
